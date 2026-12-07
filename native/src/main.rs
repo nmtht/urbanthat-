@@ -1,5 +1,7 @@
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel}};
 use serde::Deserialize;
+mod editor;
+use editor::*;
 
 #[derive(Resource)]
 struct Orbit { yaw:f32, pitch:f32, distance:f32, target:Vec3 }
@@ -15,11 +17,11 @@ fn main() {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .add_systems(Startup,setup).add_systems(Update,camera).run();
+    .init_resource::<ImportState>().add_systems(Startup,(setup,setup_ui)).add_systems(Update,(camera,editor_input,poll_import)).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
-    c.spawn((Mesh3d(m.add(Cuboid::new(s.x,s.y,s.z))),MeshMaterial3d(a),Transform::from_translation(p)));
+    c.spawn((CityGeometry,Mesh3d(m.add(Cuboid::new(s.x,s.y,s.z))),MeshMaterial3d(a),Transform::from_translation(p)));
 }
 fn material(a:&mut Assets<StandardMaterial>,rgb:[f32;3],rough:f32)->Handle<StandardMaterial>{
     a.add(StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),perceptual_roughness:rough,..default()})
@@ -53,7 +55,7 @@ fn prism(poly:&[Vec2],height:f32)->Option<Mesh>{
 fn road(c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<StandardMaterial>,a:Vec2,b:Vec2,width:f32,y:f32){
     let d=b-a;if d.length()<0.01{return}
     let mid=(a+b)*0.5;
-    c.spawn((Mesh3d(m.add(Cuboid::new(width,0.04,d.length()))),MeshMaterial3d(mat),
+    c.spawn((CityGeometry,Mesh3d(m.add(Cuboid::new(width,0.04,d.length()))),MeshMaterial3d(mat),
         Transform::from_xyz(mid.x,y,mid.y).with_rotation(Quat::from_rotation_y(d.x.atan2(d.y)))));
 }
 fn osm(lat:f64,lon:f64)->Result<Osm,String>{
@@ -79,7 +81,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     let wall=material(&mut a,[0.72,0.65,0.55],0.88);
     let glass=material(&mut a,[0.12,0.24,0.31],0.25);
     let roof=material(&mut a,[0.30,0.31,0.32],0.82);
-    cube(&mut c,&mut m,grass,Vec3::new(0.,-0.25,0.),Vec3::new(2000.,0.4,2000.));
+    c.spawn((Mesh3d(m.add(Cuboid::new(2000.,0.4,2000.))),MeshMaterial3d(grass),Transform::from_xyz(0.,-0.25,0.)));
     c.insert_resource(AmbientLight{color:Color::srgb(0.78,0.85,1.),brightness:350.,..default()});
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
     c.spawn((Camera3d::default(),Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
@@ -94,7 +96,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
                         if tags.contains_key("building"){
                             if poly.first()==poly.last(){poly.pop();}
                             let h=tags.get("height").and_then(|s|s.trim_end_matches(" m").parse::<f32>().ok()).or_else(||tags.get("building:levels").and_then(|s|s.parse::<f32>().ok()).map(|n|n*3.2)).unwrap_or(9.);
-                            if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));}
+                            if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));}
                         }else if tags.contains_key("highway"){
                             let w=match tags["highway"].as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
                             for pair in poly.windows(2){road(&mut c,&mut m,asphalt.clone(),pair[0],pair[1],w,0.02);}
@@ -137,15 +139,15 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
 }
 fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>){
     for e in motion.read(){
-        if buttons.pressed(MouseButton::Right){orbit.yaw-=e.delta.x*0.005;orbit.pitch=(orbit.pitch+e.delta.y*0.005).clamp(0.15,1.5);}
+        if buttons.pressed(MouseButton::Right){orbit.yaw-=e.delta.x*0.0018;orbit.pitch=(orbit.pitch+e.delta.y*0.0018).clamp(0.15,1.5);}
         if buttons.pressed(MouseButton::Middle){
             let right=Vec3::new(orbit.yaw.cos(),0.,-orbit.yaw.sin());
             let forward=Vec3::new(orbit.yaw.sin(),0.,orbit.yaw.cos());
-            let scale=orbit.distance*0.0015;
+            let scale=orbit.distance*0.0009;
             orbit.target+=(-right*e.delta.x+forward*e.delta.y)*scale;
         }
     }
-    for e in scroll.read(){orbit.distance=(orbit.distance*(-e.y*0.12).exp()).clamp(15.,2000.);}
+    for e in scroll.read(){orbit.distance=(orbit.distance*(-e.y*0.035).exp()).clamp(15.,2000.);}
     for mut t in &mut q {
         let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;
         *t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);
