@@ -16,31 +16,37 @@ cargo test --manifest-path native/Cargo.toml
 ```
 The editor starts with empty terrain. Import map is optional.
 
-## Workspaces
-- **Mobility:** Select (V), Straight (R, two clicks), Curve (C, three points), Freehand (F, drag), Edit nodes (M), transit stops and surface parking. Select an existing street to edit it. Set the default cross-section before drawing.
-- **Structures:** bridge, viaduct, tunnel and object inspector. Set the height, target ramp grade, pier spacing/width, deck thickness, barriers, structural style and cross-section before drawing two points. Inspect an existing structure to modify its parameters and endpoint coordinates. Girder, cable-stayed and side-truss conceptual forms.
-- **Land use:** zone drawing and inspection. Choose land use, typology, FAR, height, floor height, coverage, setback, green share, lot module and internal access width. Enter or click the first vertex to finish the polygon.
-- **Project:** draw a project boundary and press Enter. It scopes analytics and clips generated zoning/parking geometry. Context outside the boundary remains visible. Clear boundary for whole-scene metrics. Define the boundary after OSM import because import replaces scene content.
+## View and navigation
+T or the top-bar Perspective / Top control switches between perspective and true orthographic top view. Right drag orbits in perspective and pans in top view; Shift+right drag pans, Cmd/Ctrl+right drag zooms, wheel or trackpad scroll zooms. WASD moves horizontally, Shift accelerates. Fog and precipitation are disabled in top view.
 
-## Mobility and navigation
-Perspective: right-drag orbit, Shift+right-drag pan, Cmd/Ctrl+right-drag zoom, Option+middle-drag orbit, wheel or trackpad scroll zoom. WASD moves the camera horizontally in view-relative directions, Shift accelerates. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo/redo street operations. Escape cancels the tool.
-Street profiles support automobile lanes, bus lanes, BRT (two 3.75 m lanes), two cycle tracks with independent width control per profile (symmetric), two-track light rail or heavy rail, sidewalks, parking and planting. Select the Railway preset for a rail-only alignment. Rail geometry is schematic and not a turnout or signalling design. Stops support bus, BRT, light rail and rail platform lengths and shelters. Snap controls: endpoints, intersections, midpoints, centerlines, road edges and grid.
-OSM import includes basic rail, light_rail, tram and subway ways; individual OSM track ways are simplified to corridor profiles and may overrepresent tracks.
+## Unified tools
+- **Edit:** V selects any supported design object; M edits vertices/endpoints; Delete removes it. In the right inspector, Scene objects permits explicit selection even where geometry overlaps. Elevated deck picking also tests the 3D surface. Properties depend on the selected object. Completed objects are selected automatically. Vertex edits preview before mouse release and reject invalid polygons.
+- **Mobility:** Straight (R), Curve (C), Freehand (F), transit stops, surface parking. Edit street cross-sections via the shared inspector. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo/redo street operations only.
+- **Structures:** bridge, viaduct and tunnel. Choose type, cross-section, height/depth, ramp grade, pier spacing/width, deck thickness, barriers and structural style. Click two endpoints. Modify later using the shared inspector or M.
+- **Land use:** zone drawing and inspection. Choose land use, morphology, FAR, height, floor height, coverage, setback, greenery, module size, seed and internal access width. Enter or click the first vertex to finish polygons.
+- **Project:** draw the project boundary and press Enter. It scopes analytics and clips generated zoning/parking geometry. Context outside remains visible. Importing OSM replaces scene content; set boundary afterward.
+
+## Mobility and structures
+Street profiles support automobile lanes, bus lanes, BRT, cycle tracks, light rail/heavy rail, sidewalks, parking and planting. Stop creation requires a compatible road or track with sufficient arclength and acceptable curvature; the platform is projected onto the corridor. Orphan stops are hidden and excluded from metrics until they have a compatible location again. No operational routing or timetable simulation.
+Bridge and tunnel sections use continuous swept meshes rather than overlapping boxes, with smooth cubic vertical ramps. Bridge carriageway, edge bands, rails and barriers follow the same height profile. Peak ramp grade is displayed and short spans can exceed the requested grade. Structural forms are illustrative, not structural analysis.
 
 ## Generation
-Five conceptual morphologies: perimeter courtyard blocks, seeded variable footprints, point buildings, elongated corridor buildings and clustered groups. Fifth mode (cluster) was selected as a design default. Roads/junctions, existing footprints and prior allocations are excluded. Dedicated green polygons are reserved, followed by internal access corridors. Larger sites use connected orthogonal grids within each buildable component; narrow sites use an edge lane. The largest connected internal access polygon is retained. Building footprints are checked against the remaining region, with FAR, setbacks, height and coverage limits. Building floor area is distributed across selected footprints. Actual FAR may be below target.
-Internal access is conceptual only: connection to public roads, emergency vehicle turning radius, gradient, and regulatory fire-service access are not validated. Nonrectangular sites may yield incomplete perimeter forms or no buildings where constraints cannot be met.
+Five distinct conceptual morphologies:
+- Perimeter: boundary-following inset building band, courtyard, internal access loop and gate. Interior exclusion holes do not create extra building rings. Building depth is adjustable.
+- Corridor: parallel elongated buildings oriented to the longest original zone edge.
+- Point: at most one building across all developable components in a zone, density accumulated vertically within the height limit.
+- Random: seeded variable footprints and rotations with buffered containment and separation tests.
+- Cluster: compact groups around local open space.
+Buildings use extruded polygon geometry, including courtyard contours. FAR, height, footprint cap, setback, road and existing building exclusions remain in effect. Green areas reserve dedicated polygons; natural planting uses reproducible rejection sampling and spacing, with optional grid planting. Internal access is conceptual only; public-road connectivity, emergency vehicle manoeuvrability and fire-code compliance are not validated. Actual FAR and green share may be below target on constrained sites.
 
 ## Analytics
-Open Analytics from the top bar. Switch Mobility / Land use. Road lengths are clipped to the project polygon, junctions and stops counted within it, zoning/parking metrics are generated inside it. Chart bars have tooltips; land use has zone selection and achieved/target FAR comparisons. Existing footprint totals are reported separately. Street profile area and lamp counts are gross estimates, not a unioned cadastral area; bridge/viaduct and tunnel lengths are reported separately.
+Open Analytics. Mobility and Land use tabs, boundary-clipped lengths, zone filtering, achieved/target FAR, estimated profile areas, stops and parking counts. Street surface area remains a gross estimate rather than a polygon union.
 
-## Graphics
-Low: no dynamic street lights, trees or solar shadows. Medium: shadows, vegetation, up to 48 nearby active lights. High: up to 128 nearby lights, procedural tiled surface materials, sleeper detail, facade glazing geometry and finer structure mesh segments. Dawn/dusk use continuous solar elevation, warm twilight colour, enhanced ambient illumination and light intensity. Material textures are illustrative, not calibrated scanned PBR assets. No guaranteed FPS benchmark.
-Performance: shared street material batches, cached procedural textures and road exclusion polygons, cached mobility totals, batched building walls/roofs/glazing, no mesh rebuild just for street selection, deferred expensive updates during slider drags. Geometry changes still rebuild the full relevant layer.
+## Graphics and environment
+Low, Medium and High modes retain previous performance/detail tradeoffs. Environment window has spring/summer/autumn/winter palettes and artistic seasonal solar path, clear/overcast/rain/snow weather, precipitation intensity, and distance fog (linear or exponential, range, opacity and tint). Snowy ground/roofs and foliage colours depend on season. Precipitation uses animated scene lines in medium/high; no accumulation, wetness physics or meteorological simulation. Fog and weather are visual effects, not geographically calibrated conditions. The solar model is an illustrative northern-temperate approximation.
 
 ## Limitations
-- Symmetric profiles; no detailed traffic simulation, routable lane graph, exact railway turnout geometry or exact civil engineering fillets. Very short or tightly clustered junctions may still need geometry refinement.
-- Structures are separate conceptual objects, not integrated into a routable 3D network. No terrain excavation; short ramps can exceed requested design grade. Deck structural styles are illustrative, not load-bearing designs.
-- Zoning and structures do not yet share the street undo stack. No project save/load.
-- OSM raster picker displays one tile at a time; import covers a fixed area around chosen coordinates. OSM attribution: https://www.openstreetmap.org/copyright
-- Tests include acute and T junctions, profile widths, polygon subtraction, boundary-clipped lengths and building mesh batching. GitHub Actions macOS/Linux build workflow exists; this revision has not been locally compiled or visually verified.
+- Symmetric street profiles, schematic rail lines and conceptual infrastructure without routable graph or terrain excavation.
+- No full-project save/load or unified planning-object undo/redo.
+- OSM map picker is tile-based and imports a fixed area.
+- Regression tests cover geometry, boundary clipping, morphology, stop placement and smooth bridge sections, including 3D picking. GitHub Actions macOS/Linux workflow is configured. This revision has not been locally compiled or visually verified.
