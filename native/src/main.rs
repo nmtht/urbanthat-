@@ -1,5 +1,6 @@
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel}};
 use serde::Deserialize;
+use bevy_egui::EguiPlugin;
 mod editor;
 use editor::*;
 mod streets;
@@ -17,9 +18,9 @@ struct Coord { lat:f64, lon:f64 }
 fn main() {
     App::new().add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
-    })).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
+    })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().add_systems(Startup,(setup,setup_ui,street_ui)).add_systems(Update,(editor_input,map_ui,poll_import,street_input,rebuild_streets,preview_street,camera).chain()).run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,rebuild_streets,solar,preview_street,camera).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -90,8 +91,8 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     let mut demo=Vec::new();
     for i in -2..=2{
         let x=i as f32*64.;
-        demo.push(Street{points:vec![Vec2::new(x,-160.),Vec2::new(x,160.)],lanes:2,lane_width:3.25,sidewalk:2.,name:format!("North street {}",i+3)});
-        demo.push(Street{points:vec![Vec2::new(-160.,x),Vec2::new(160.,x)],lanes:2,lane_width:3.25,sidewalk:2.,name:format!("East street {}",i+3)});
+        demo.push(Street{points:vec![Vec2::new(x,-160.),Vec2::new(x,160.)],profile:Profile::default(),layer:0,name:format!("North street {}",i+3)});
+        demo.push(Street{points:vec![Vec2::new(-160.,x),Vec2::new(160.,x)],profile:Profile::default(),layer:0,name:format!("East street {}",i+3)});
     }
     streets.replace(demo);
     for i in -2_i32..2{for j in -2_i32..2{
@@ -110,8 +111,8 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         }}
     }}
 }
-fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>){
-    if import.map_open{for _ in motion.read(){}for _ in scroll.read(){}return}
+fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>){
+    if import.map_open||streets.ui_blocked{for _ in motion.read(){}for _ in scroll.read(){}return}
     let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
     let ctrl=keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
     for e in motion.read(){
