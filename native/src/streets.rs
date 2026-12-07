@@ -117,7 +117,7 @@ pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizm
 pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>){
     let diff=(state.hour-state.shown_hour+12.).rem_euclid(24.)-12.;
     state.shown_hour=(state.shown_hour+diff*(1.-(-time.delta_secs()*4.).exp())).rem_euclid(24.);
-    let angle=(state.shown_hour-6.)*std::f32::consts::TAU/24.;let elevation=angle.sin();
+    let (angle,elevation)=solar_position(state.shown_hour,state.season);
     let day=((elevation+0.12)/0.42).clamp(0.,1.);let day=day*day*(3.-2.*day);
     let twilight=(-((elevation-0.045)/0.24).powi(2)).exp();let warm=twilight*((elevation+0.20)/0.18).clamp(0.,1.);
     for (mut l,mut tr) in &mut sun{l.illuminance=200.+day*22000.+warm*3400.;l.shadows_enabled=state.quality>0;l.color=Color::srgb(0.55+0.45*day.max(warm),0.66+0.29*day-0.25*warm,1.-0.62*warm);let p=Vec3::new(angle.cos(),elevation.max(0.08),0.42);*tr=Transform::from_translation(p*300.).looking_at(Vec3::ZERO,Vec3::Y);}
