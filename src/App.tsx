@@ -1,3 +1,4 @@
+import { GroundPlane } from './render/GroundPlane';
 import type { CSSProperties } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -36,30 +37,33 @@ export default function App() {
   const {
     dialogOpen, setDialogOpen, startedEmpty, setStartedEmpty, loading, error, osm, tool, setTool,
     zones, setZones, generatedBuildings, setGeneratedBuildings,
-    zoneDriveways, setZoneDriveways, zoneCourtyards, setZoneCourtyards,
+    setZoneDriveways, zoneCourtyards, setZoneCourtyards,
     zoneType, setZoneType,
     userRoads, setUserRoads, roadProfile, setRoadProfile, roadOptions, setRoadOptions,
     roadDrawMode, setRoadDrawMode, zoneDrawMode, setZoneDrawMode, roadDraftPts, setRoadDraftPts,
     drawingActive, setDrawingActive, selected, setSelected, undoTick, cmdStack,
     hour, setHour, sceneOpen, setSceneOpen, quality, setQuality, fogAmount, setFogAmount,
     showGrid, setShowGrid, showNorth, setShowNorth, units, setUnits, hover,
-    yawDeg, onYaw, handleHover, handleImport, handleRefresh, performDelete,
+    yawDeg, onYaw, handleHover, handleImport, performDelete,
     fitKey, fitTarget, inspectorTarget, zoneGenStats, sceneStats, openImport,
     zonesRef, buildingsRef, drivewaysRef, courtyardsRef, userRoadsRef,
   } = c;
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
       <Canvas
+        shadows={quality !== 'low' ? 'soft' : false}
+        dpr={[1, 1.75]}
         camera={{ position: [80, 60, 80], fov: 45, near: 0.5, far: 80_000 }}
         gl={{ antialias: true, alpha: false }}
         style={{ background: '#c5d6ea' }}
         onCreated={({ gl }) => {
           gl.setClearColor('#c5d6ea');
           gl.toneMapping = THREE.ACESFilmicToneMapping;
-          gl.toneMappingExposure = 1.05;
+          gl.toneMappingExposure = 1;
         }}
       >
-        <Atmosphere hour={hour} fogAmount={fogAmount} />
+        <Atmosphere hour={hour} fogAmount={fogAmount} extent={fitTarget?.radius} />
+        <GroundPlane />
         <group>{osm && <primitive object={osm.group} />}</group>
         {showGrid && <gridHelper args={[2000, 40, '#3a3a3c', '#2c2c2e']} position={[0, 0.02, 0]} />}
         <ZoneMeshes zones={zones} />

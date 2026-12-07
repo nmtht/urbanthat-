@@ -22,7 +22,6 @@ function ribbonGeometry(centerline: { x: number; y: number }[], halfW: number): 
     const dy = next.y - prev.y;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
-    const ny = dx / len;
     const p = centerline[i];
     // Scene: XZ ground, Y up; plan-y maps to -z
     left.push(p.x + nx * halfW, 0.05, -p.y);

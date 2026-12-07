@@ -319,7 +319,7 @@ export function ZoneBridge({ enabled, zoneType, drawMode, onCommit, onDrawingAct
 }
 
 function BoundaryOutline({ zone }: { zone: ZoneRect }) {
-  const geom = useMemo(() => {
+  const outline = useMemo(() => {
     const pts: Point2D[] =
       zone.polygon && zone.polygon.length >= 3
         ? zone.polygon
@@ -334,23 +334,22 @@ function BoundaryOutline({ zone }: { zone: ZoneRect }) {
     positions.push(pts[0].x, 0.04, -pts[0].y);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    return g;
+    const mat = new THREE.LineBasicMaterial({ color: ZONE_COLORS.boundary, transparent: true, opacity: 0.95 });
+    return new THREE.Line(g, mat);
   }, [zone]);
 
-  return (
-    <line
-      geometry={geom}
-      userData={{
-        kind: 'zone',
-        zoneId: zone.id,
-        zoneType: 'boundary',
-        nonPickable: false,
-        osmTags: { name: zone.name || 'boundary', landuse: 'boundary' },
-      }}
-    >
-      <lineBasicMaterial color={ZONE_COLORS.boundary} transparent opacity={0.95} />
-    </line>
-  );
+  useEffect(() => () => {
+    outline.geometry.dispose();
+    outline.material.dispose();
+  }, [outline]);
+
+  return <primitive object={outline} userData={{
+    kind: 'zone',
+    zoneId: zone.id,
+    zoneType: 'boundary',
+    nonPickable: false,
+    osmTags: { name: zone.name || 'boundary', landuse: 'boundary' },
+  }} />;
 }
 
 export function ZoneMeshes({ zones }: { zones: ZoneRect[] }) {

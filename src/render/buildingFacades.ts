@@ -145,8 +145,7 @@ export function getFacadeMaterial(
   quality: FacadeQuality = 'med'
 ): THREE.MeshStandardMaterial {
   const p = STYLE[style];
-  const floors = Math.max(1, Math.round(heightM / p.floorH));
-  const key = `${style}:${quality}:h${floors}`;
+  const key = `${style}:${quality}:h${Math.round(heightM * 2) / 2}`;
 
   let mat = wallMats.get(key);
   if (mat) return mat;
@@ -161,53 +160,11 @@ export function getFacadeMaterial(
     return mat;
   }
 
-  if (quality === 'med') {
-    mat = new THREE.MeshStandardMaterial({
-      color: p.wall,
-      roughness: p.roughness,
-      metalness: p.metalness,
-    });
-    const floorH = p.floorH;
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uFloorH = { value: floorH };
-      mat.userData.shader = shader;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', VERT_COMMON)
-        .replace('#include <begin_vertex>', VERT_BEGIN);
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-uniform float uFloorH;
-varying vec3 vWPos;
-varying vec3 vWNormal;`
-        )
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-{
-  float wall = 1.0 - abs(vWNormal.y);
-  float band = fract(vWPos.y / max(uFloorH, 0.5));
-  float line = smoothstep(0.88, 0.98, band) * smoothstep(0.25, 0.55, wall);
-  diffuseColor.rgb *= 1.0 - line * 0.42;
-  float storey = step(0.5, band);
-  diffuseColor.rgb *= mix(1.0, 0.92, storey * wall);
-}
-`
-        );
-    };
-    mat.customProgramCacheKey = () => key;
-    wallMats.set(key, mat);
-    return mat;
-  }
-
   mat = new THREE.MeshStandardMaterial({
-    color: '#d8d2c8',
-    map: makeSurfaceTexture(p.surface),
+    color: p.wall,
+    map: quality === 'high' ? makeSurfaceTexture(p.surface) : null,
     roughness: p.roughness,
     metalness: p.metalness,
-    emissive: new THREE.Color('#ffc878'),
-    emissiveIntensity: 0,
   });
 
   const floorH = p.floorH;
@@ -253,10 +210,16 @@ float winMask = 0.0;`
     float along = dot(vWPos, tangent);
     float cellX = fract(along / max(uWinW, 0.5));
     float cellY = fract(h / max(uFloorH, 0.5));
-    float wx = step(0.15, cellX) * step(cellX, 0.85);
-    float wy = step(0.18, cellY) * step(cellY, 0.82);
-    winMask = wx * wy * wall;
-    diffuseColor.rgb = mix(diffuseColor.rgb, uGlass, winMask * 0.88);
+    float aaX = max(fwidth(along / uWinW), 0.012);
+    float aaY = max(fwidth(h / uFloorH), 0.012);
+    float wx = smoothstep(0.20 - aaX, 0.20 + aaX, cellX) * (1.0 - smoothstep(0.80 - aaX, 0.80 + aaX, cellX));
+    float wy = smoothstep(0.22 - aaY, 0.22 + aaY, cellY) * (1.0 - smoothstep(0.78 - aaY, 0.78 + aaY, cellY));
+    float detail = 1.0 - smoothstep(0.14, 0.5, max(aaX, aaY));
+    winMask = wx * wy * wall * detail;
+    float sill = (1.0 - smoothstep(0.02, 0.045 + aaY, abs(cellY - 0.19))) * wx * wall * detail;
+    float pane = 0.83 + cellY * 0.38;
+    diffuseColor.rgb = mix(diffuseColor.rgb, uGlass * pane, winMask * 0.88);
+    diffuseColor.rgb *= 1.0 - 0.24 * sill;
   }
 }
 `

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface UrbanThatBridge {
+  importOsm: (bbox: import('./domain/SceneOrigin').BBox) => Promise<import('./osm/overpassClient').OverpassResponse>;
   platform: NodeJS.Platform;
   versions: {
     node: string;

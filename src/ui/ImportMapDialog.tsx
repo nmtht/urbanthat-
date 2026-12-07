@@ -17,7 +17,7 @@ export interface ImportMapDialogProps {
 }
 
 const DEFAULT_CENTER: [number, number] = [55.75, 37.62];
-const DEFAULT_ZOOM = 14;
+const DEFAULT_ZOOM = 16;
 
 export function ImportMapDialog({
   open,
@@ -41,7 +41,7 @@ export function ImportMapDialog({
       zoom: DEFAULT_ZOOM,
       maxZoom: 19,
     });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
     }).addTo(map);
 

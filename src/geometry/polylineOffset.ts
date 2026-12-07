@@ -177,48 +177,46 @@ export function clipPolygonToRect(poly: Point2D[], rect: Rect): Point2D[] {
   return output.length >= 3 ? output : [];
 }
 
-function clipSegmentToRect(insidePt: Point2D, outsidePt: Point2D, rect: Rect): Point2D {
-  const dx = outsidePt.x - insidePt.x;
-  const dy = outsidePt.y - insidePt.y;
-  let t = 1;
-  const candidates: number[] = [];
-  if (dx !== 0) {
-    candidates.push((rect.minX - insidePt.x) / dx);
-    candidates.push((rect.maxX - insidePt.x) / dx);
+function clipSegmentToRect(a: Point2D, b: Point2D, rect: Rect): [Point2D, Point2D] | null {
+  let enter = 0;
+  let leave = 1;
+  for (const [start, end, min, max] of [
+    [a.x, b.x, rect.minX, rect.maxX],
+    [a.y, b.y, rect.minY, rect.maxY],
+  ]) {
+    const delta = end - start;
+    if (delta === 0) {
+      if (start < min || start > max) return null;
+      continue;
+    }
+    const t0 = (min - start) / delta;
+    const t1 = (max - start) / delta;
+    enter = Math.max(enter, Math.min(t0, t1));
+    leave = Math.min(leave, Math.max(t0, t1));
+    if (enter >= leave) return null;
   }
-  if (dy !== 0) {
-    candidates.push((rect.minY - insidePt.y) / dy);
-    candidates.push((rect.maxY - insidePt.y) / dy);
-  }
-  for (const c of candidates) {
-    if (c > 0 && c <= 1) t = Math.min(t, c);
-  }
-  return { x: insidePt.x + t * dx, y: insidePt.y + t * dy };
+  const at = (t: number) => t === 0 ? a : t === 1 ? b : ({
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+  });
+  return [at(enter), at(leave)];
 }
 
 export function clipPolylineToRect(pts: Point2D[], rect: Rect): Point2D[][] {
-  if (pts.length < 2) return [];
   const segments: Point2D[][] = [];
-  let current: Point2D[] = [];
-  const inside = (p: Point2D) =>
-    p.x >= rect.minX && p.x <= rect.maxX && p.y >= rect.minY && p.y <= rect.maxY;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    const aIn = inside(a);
-    const bIn = inside(b);
-    if (aIn && bIn) {
-      if (current.length === 0) current.push(a);
-      current.push(b);
-    } else if (aIn && !bIn) {
-      if (current.length === 0) current.push(a);
-      current.push(clipSegmentToRect(a, b, rect));
-      if (current.length >= 2) segments.push(current);
-      current = [];
-    } else if (!aIn && bIn) {
-      current = [clipSegmentToRect(b, a, rect), b];
+  let current: Point2D[] | undefined;
+  for (let i = 1; i < pts.length; i++) {
+    const clipped = clipSegmentToRect(pts[i - 1], pts[i], rect);
+    if (!clipped) {
+      current = undefined;
+      continue;
+    }
+    const [start, end] = clipped;
+    if (current && current[current.length - 1] === start) current.push(end);
+    else {
+      current = [start, end];
+      segments.push(current);
     }
   }
-  if (current.length >= 2) segments.push(current);
   return segments;
 }

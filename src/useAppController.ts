@@ -12,7 +12,7 @@ import {
   GenerateZoneCommand,
   DeleteBuildingCommand,
 } from './state/commandStack';
-import { generateZoneContent, generateBuildingsForZone, actualFar, drivewaysToRoads } from './geometry/zoneGenerate';
+import { generateZoneContent, actualFar, drivewaysToRoads } from './geometry/zoneGenerate';
 import { type ModelQuality } from './ui/ScenePanel';
 import { type InspectorTarget } from './ui/InspectorPanel';
 import { computeSceneStats } from './domain/stats';
@@ -22,7 +22,8 @@ import {
   bboxCenter,
   type BBox,
 } from './domain/SceneOrigin';
-import { fetchOsmFragment, OverpassError } from './osm/overpassClient';
+import { OverpassError } from './osm/overpassClient';
+import { fetchOsmFragment } from './osm/fetchOsmFragment';
 import {
   buildOsmContextLayer,
   disposeOsmContextLayer,
@@ -57,7 +58,7 @@ export function useAppController() {
   const [hour, setHour] = useState(14);
   const [sceneOpen, setSceneOpen] = useState(false);
   const [quality, setQuality] = useState<ModelQuality>('med');
-  const [fogAmount, setFogAmount] = useState(0.35);
+  const [fogAmount, setFogAmount] = useState(0.04);
   const [showGrid, setShowGrid] = useState(false);
   const [showNorth, setShowNorth] = useState(true);
   const [units, setUnits] = useState<'m' | 'ft'>('m');
@@ -85,7 +86,6 @@ export function useAppController() {
     });
   }, []);
   const abortRef = useRef<AbortController | null>(null);
-  const lastBbox = useRef<BBox | null>(null);
 
   useEffect(() => {
     setFacadeNightFactor(hour);
@@ -118,10 +118,10 @@ export function useAppController() {
       abortRef.current = ac;
       setLoading(true);
       setError(null);
-      lastBbox.current = bbox;
 
       try {
         const data = await fetchOsmFragment(bbox, { signal: ac.signal });
+        if (ac.signal.aborted) return;
         const center = bboxCenter(bbox);
         const origin = createSceneOrigin(center.lat, center.lon);
         const built = buildOsmContextLayer(data, origin, bbox, { quality });
@@ -148,7 +148,7 @@ export function useAppController() {
         cmdStack.current.clear();
         setFacadeNightFactor(hour);
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
+        if (ac.signal.aborted) return;
         const msg =
           err instanceof OverpassError
             ? err.message
@@ -157,15 +157,11 @@ export function useAppController() {
               : 'Import failed';
         setError(msg);
       } finally {
-        setLoading(false);
+        if (abortRef.current === ac) setLoading(false);
       }
     },
     [clearOsm, quality, hour]
   );
-
-  const handleRefresh = useCallback(() => {
-    if (lastBbox.current) handleImport(lastBbox.current);
-  }, [handleImport]);
 
   const userRoadsRef = useRef(userRoads);
   userRoadsRef.current = userRoads;
@@ -361,10 +357,7 @@ export function useAppController() {
     if (osm) {
       applyQualityToOsmGroup(osm.group, quality);
     }
-    if (lastBbox.current) {
-      handleImport(lastBbox.current);
-    }
-  }, [quality, handleImport, osm]);
+  }, [quality, osm]);
 
   const fitKey = osm ? `${osm.bbox.south},${osm.bbox.west},${osm.buildingCount}` : null;
   const fitTarget = useMemo(() => {
@@ -428,7 +421,7 @@ export function useAppController() {
     drawingActive, setDrawingActive, selected, setSelected, undoTick, cmdStack,
     hour, setHour, sceneOpen, setSceneOpen, quality, setQuality, fogAmount, setFogAmount,
     showGrid, setShowGrid, showNorth, setShowNorth, units, setUnits, hover, setHover,
-    yawDeg, onYaw, handleHover, handleImport, handleRefresh, performDelete,
+    yawDeg, onYaw, handleHover, handleImport, performDelete,
     fitKey, fitTarget, inspectorTarget, zoneGenStats, sceneStats, openImport,
     zonesRef, buildingsRef, drivewaysRef, courtyardsRef, userRoadsRef,
   };

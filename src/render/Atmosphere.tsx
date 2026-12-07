@@ -45,15 +45,17 @@ interface Props {
   hour: number;
   /** 0 = clear, 1 = heavy haze. */
   fogAmount?: number;
+  extent?: number;
 }
 
-export function Atmosphere({ hour, fogAmount = 0.35 }: Props) {
+export function Atmosphere({ hour, fogAmount = 0.04, extent = 160 }: Props) {
   const { scene, camera, gl } = useThree();
   const sun = useMemo(() => sunFromHour(hour), [hour]);
   const day = dayFactorFromHour(hour);
   const night = nightFactorFromHour(hour);
   const elevN = sun.clone().normalize().y;
 
+  const shadowSpan = Math.min(3200, Math.max(220, extent * 1.35));
   const duskW = Math.max(0, 1 - Math.abs(elevN - 0.15) / 0.35);
   const nightW = Math.max(0, -elevN);
 
@@ -74,8 +76,9 @@ export function Atmosphere({ hour, fogAmount = 0.35 }: Props) {
 
     // Linear fog — clearly responds to slider (0 clear … 1 heavy).
     const t = Math.max(0, Math.min(1, fogAmount));
-    const near = lerp(800, 40, t);
-    const far = lerp(4000, 220, t);
+    const scale = Math.max(220, extent);
+    const near = lerp(scale * 3.2, scale * 0.35, t);
+    const far = lerp(scale * 11, scale * 2.4, t);
     const nearAdj = near * (1 - nightW * 0.25 - duskW * 0.1);
     const farAdj = far * (1 - nightW * 0.2);
 
@@ -91,10 +94,10 @@ export function Atmosphere({ hour, fogAmount = 0.35 }: Props) {
       scene.fog = null;
       scene.background = null;
     };
-  }, [elevN, fogAmount, scene, camera, gl]);
+  }, [elevN, fogAmount, extent, scene, camera, gl]);
 
-  const ambI = lerp(0.12, 0.55, day);
-  const dirI = lerp(0.08, 1.3, Math.max(0, elevN));
+  const ambI = lerp(0.10, 0.22, day);
+  const dirI = lerp(0, 2.25, Math.max(0, elevN));
   const hemiI = lerp(0.15, 0.45, day);
 
   const ambColor = elevN < 0.2 ? '#ffd0b0' : '#ffffff';
@@ -112,7 +115,7 @@ export function Atmosphere({ hour, fogAmount = 0.35 }: Props) {
     <>
       {elevN > -0.12 && (
         <Sky
-          distance={450_000}
+          distance={40_000}
           sunPosition={skySun}
           turbidity={turbidity}
           rayleigh={rayleigh}
@@ -122,7 +125,16 @@ export function Atmosphere({ hour, fogAmount = 0.35 }: Props) {
       )}
       <ambientLight intensity={ambI} color={ambColor} />
       <directionalLight
-        position={[sun.x, Math.max(Math.abs(sun.y), 20), sun.z]}
+        position={[sun.x * shadowSpan / 100, Math.max(sun.y, 12) * shadowSpan / 100, sun.z * shadowSpan / 100]}
+        castShadow={elevN > 0}
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-shadowSpan}
+        shadow-camera-right={shadowSpan}
+        shadow-camera-top={shadowSpan}
+        shadow-camera-bottom={-shadowSpan}
+        shadow-camera-far={shadowSpan * 3}
+        shadow-normalBias={0.45}
+        shadow-bias={-0.00015}
         intensity={dirI}
         color={dirColor}
       />

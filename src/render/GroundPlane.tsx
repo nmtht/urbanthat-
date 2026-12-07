@@ -1,13 +1,8 @@
-/**
- * Flat ground plane (y = 0). All interaction raycasts target this plane.
- * Light mid-gray so the empty scene is never a black void.
- */
-export function GroundPlane({ size = 4000 }: { size?: number }) {
+export function GroundPlane({ size = 8000 }: { size?: number }) {
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.07, 0]} receiveShadow userData={{ nonPickable: true }}>
       <planeGeometry args={[size, size]} />
-      {/* MeshBasicMaterial: visible even before Atmosphere lights settle */}
-      <meshBasicMaterial color="#6e6e72" />
+      <meshStandardMaterial color="#b4ad9c" roughness={1} />
     </mesh>
   );
 }

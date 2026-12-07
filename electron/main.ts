@@ -3,10 +3,13 @@
  * For now loads the Vite dev server in development.
  * Production will load dist/index.html.
  */
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
+import { queryOverpass } from '../src/osm/overpassClient';
 
-const isDev = !app.isPackaged;
+ipcMain.handle('osm:import', (_event, bbox) => queryOverpass(bbox));
+
+const isDev = process.argv.includes('--dev') && !app.isPackaged;
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -23,6 +26,9 @@ function createWindow() {
       sandbox: true,
     },
   });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
 
   if (isDev) {
     win.loadURL('http://localhost:5173');

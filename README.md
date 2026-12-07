@@ -6,7 +6,7 @@ Standalone generative city editor. Draw roads and zones with brushes on a real O
 
 ## Status
 
-Skeleton (Sprint 0). Empty scene with ground plane + OrbitControls. See [docs/TZ.md](docs/TZ.md) for full specification and MVP plan.
+See [docs/TZ.md](docs/TZ.md) for the application specification. Use **Import** to choose a map fragment and load OpenStreetMap features via Overpass.
 
 ## Stack
 
@@ -27,13 +27,15 @@ Skeleton (Sprint 0). Empty scene with ground plane + OrbitControls. See [docs/TZ
 ## Quick start
 
 ```bash
-npm install
-npm run dev          # Vite only (browser)
-# or
-npm run electron:dev # Electron + Vite (requires electron main build step — see below)
+npm ci
+npm run dev         # Browser editor at http://localhost:5173
+npm run build       # Type-check and build the web application
+npm run preview     # Serve the production build locally, with OSM import
+npm run electron:dev
+npm run electron:build
 ```
 
-> **Note:** Electron main process is TypeScript. For a minimal first run, use `npm run dev` and open the browser. Full Electron wiring will be completed in Sprint 0.
+OpenStreetMap import requires internet access. Vite development and preview serve the Overpass request through the local server, with the OSM map API as a fallback. The Electron app sends it from the main process.
 
 ## Project structure
 
