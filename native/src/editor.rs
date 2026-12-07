@@ -69,11 +69,12 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
     });
     egui::SidePanel::right("inspector").resizable(true).default_width(300.).width_range(260.0..=390.0).show(ctx,|ui|{
         egui::ScrollArea::vertical().show(ui,|ui|{
-            ui.heading(if streets.selected.is_some(){"Street inspector"}else{"New street"});
-            let selected=streets.selected;
+            let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
+            ui.heading(if selected.is_some(){"Street inspector"}else{"New street"});
             let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("{len:.1} m centerline"));streets.streets[i].profile.clone()}else{ui.small("Default profile for drawing tools");streets.default_profile.clone()};
             ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).size(30.).strong());ui.small("Total right-of-way");diagram(ui,&profile);
-            if profile_ui(ui,&mut profile){if let Some(i)=selected{streets.checkpoint();streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
+            if profile_ui(ui,&mut profile){if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
+            if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}
         });
     });
     egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
@@ -93,7 +94,7 @@ fn map_dialog(ctx:&egui::Context,state:&mut ImportState){
         if let Some(tex)=&state.texture{
             let response=ui.add(egui::Image::new((tex.id(),egui::vec2(440.,440.))).sense(egui::Sense::drag()));
             if response.dragged(){state.drag+=ctx.input(|i|i.pointer.delta());}
-            if response.drag_stopped(){move_tile.0=-(state.drag.x/70.).round() as i32;move_tile.1=-(state.drag.y/70.).round() as i32;state.drag=egui::Vec2::ZERO;}
+            if response.drag_stopped(){move_tile.0=-(state.drag.x/220.).round() as i32;move_tile.1=-(state.drag.y/220.).round() as i32;state.drag=egui::Vec2::ZERO;}
             if response.hovered(){let scroll=ctx.input(|i|i.smooth_scroll_delta.y);if scroll.abs()>10.{move_tile.2=if scroll>0.{1}else{-1};}}
         }else{ui.allocate_ui(egui::vec2(440.,440.),|ui|{ui.label(&state.map_status);});}
         ui.horizontal(|ui|{for (label,dx,dy,dz) in [("West",-1,0,0),("East",1,0,0),("North",0,-1,0),("South",0,1,0),("−",0,0,-1),("+",0,0,1)]{if ui.button(label).clicked(){move_tile=(dx,dy,dz);}}});
