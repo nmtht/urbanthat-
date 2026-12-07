@@ -38,6 +38,7 @@ impl StreetEditor{
 }
 #[derive(Component)]pub struct StreetMesh;
 #[derive(Component)]pub struct StreetLight;
+#[derive(Component)]pub struct LampLens;
 
 pub fn closest(p:Vec2,a:Vec2,b:Vec2)->Vec2{let d=b-a;a+d*((p-a).dot(d)/d.length_squared().max(0.00001)).clamp(0.,1.)}
 impl StreetEditor{
@@ -124,7 +125,7 @@ pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizm
     if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
     if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);gizmos.line(p-Vec3::X*0.8,p+Vec3::X*0.8,color);gizmos.line(p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
 }
-pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>){
+pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>,lenses:Query<&MeshMaterial3d<StandardMaterial>,With<LampLens>>,mut mats:ResMut<Assets<StandardMaterial>>){
     let diff=(state.hour-state.shown_hour+12.).rem_euclid(24.)-12.;
     state.shown_hour=(state.shown_hour+diff*(1.-(-time.delta_secs()*4.).exp())).rem_euclid(24.);
     let (angle,elevation)=solar_position(state.shown_hour,state.season);
@@ -133,6 +134,7 @@ pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut D
     for (mut l,mut tr) in &mut sun{l.illuminance=200.+day*22000.+warm*3400.;l.shadows_enabled=state.quality>0;l.color=Color::srgb(0.55+0.45*day.max(warm),0.66+0.29*day-0.25*warm,1.-0.62*warm);let p=Vec3::new(angle.cos(),elevation.max(0.08),0.42);*tr=Transform::from_translation(p*300.).looking_at(Vec3::ZERO,Vec3::Y);}
     ambient.brightness=(110.+day*240.)*if day<0.5{1.+(1.-day)*0.45}else{1.};
     ambient.color=Color::srgb(0.57+0.24*day+0.12*warm,0.65+0.19*day,0.9+0.1*day);clear.0=Color::srgb((0.025+0.63*day+0.65*warm).min(1.),(0.04+0.69*day+0.19*warm).min(1.),0.09+0.75*day-0.08*warm);
+    if let Some(handle)=lenses.iter().next(){if let Some(mat)=mats.get_mut(&handle.0){let e=(1.-day)*4.;let glow=LinearRgba::new(e,e*0.79,e*0.55,1.);if mat.emissive!=glow{mat.emissive=glow;}}}
     if day>0.999{for (_,_,mut l) in &mut lamps{if l.intensity!=0.{l.intensity=0.;}}return}
     let mut ranked=lamps.iter_mut().map(|(e,t,_)|(e,t.translation.distance_squared(orbit.target))).collect::<Vec<_>>();ranked.sort_by(|a,b|a.1.total_cmp(&b.1));let active:std::collections::HashSet<_>=ranked.iter().take(match state.quality{0=>0,1=>48,_=>128}).map(|p|p.0).collect();
     for (e,_,mut l) in &mut lamps{l.intensity=if active.contains(&e){(1.-day)*36000.*state.night_gain}else{0.};}
@@ -157,7 +159,7 @@ fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
             for &j in cell.iter(){if !seen.insert((j,i)){continue}let t=segments[j];let layer=streets[s.street].layer;if s.street==t.street||layer!=streets[t.street].layer{continue}
                 if let Some((u,v))=junction_contact(s.a,s.b,t.a,t.b){
                     let p=(s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5;let idx=nodes.iter().position(|n|n.layer==layer&&n.p.distance(p)<0.5).unwrap_or_else(||{nodes.push(Junction{p,layer,arms:vec![]});nodes.len()-1});
-                    for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid) in [(seg.a,f>0.001),(seg.b,f<0.999)]{if !valid{continue}let d=(end-p).normalize_or_zero();if d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){nodes[idx].arms.push(Arm{d,core:prof.core()/2.+prof.parking,outer:prof.total()/2.,radius:prof.radius});}}}
+                    for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid) in [(seg.a,f>0.001),(seg.b,f<0.999)]{if !valid{continue}let d=(end-p).normalize_or_zero();if end.distance(p)<0.35||d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){nodes[idx].arms.push(Arm{d,core:prof.core()/2.+prof.parking,outer:prof.total()/2.,radius:prof.radius});}}}
                 }
             }cell.push(i);
         }}
@@ -270,7 +272,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                         for side in [-1.,1.]{
                             let q=a+d*t+n*side*(core+p.parking+p.bike+p.green/2.);
                             let pos=Vec3::new(q.x,0.,q.y);let radius=(p.green*0.62).clamp(0.9,2.5);
-                            c.spawn((StreetMesh,DetailLod::medium(pos,800.),Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2)));
+                            c.spawn((StreetMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2)));
                             c.spawn((StreetMesh,Mesh3d(crown.clone()),MeshMaterial3d(leaves.clone()),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius))));
                         }t+=12.;
                     }
@@ -281,7 +283,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                     c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(arm.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*6.+toward*0.675).with_rotation(Quat::from_rotation_arc(Vec3::Y,toward))));
                     c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(head.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(tip).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
                     c.spawn((StreetMesh,DetailLod::near(pos,140.),Mesh3d(base.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*0.325)));
-                    c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(lens.clone()),MeshMaterial3d(lamp_mat.clone()),Transform::from_translation(tip-Vec3::Y*0.085).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
+                    c.spawn((StreetMesh,LampLens,DetailLod::medium(pos,600.),Mesh3d(lens.clone()),MeshMaterial3d(lamp_mat.clone()),Transform::from_translation(tip-Vec3::Y*0.085).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
                     c.spawn((StreetMesh,StreetLight,PointLight{intensity:0.,range:42.,radius:0.25,color:Color::srgb(1.,0.86,0.68),shadows_enabled:false,..default()},Transform::from_translation(tip-Vec3::Y*0.15)));t+=spacing;}}
 
             }
@@ -331,5 +333,12 @@ fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
 #[test]fn structure_approach_creates_t(){
     let street=Street{points:vec![Vec2::new(-40.,0.),Vec2::new(40.,0.)],profile:Profile::default(),name:"street".into(),layer:0};let segs=[Segment{street:0,a:street.points[0],b:street.points[1],offset:0.,len:80.}];let mut nodes=vec![];
     add_structure_junctions(&mut nodes,&segs,&[street],&[(Vec2::ZERO,Vec2::Y,Profile::default())]);assert_eq!(nodes.len(),1);assert_eq!(nodes[0].arms.len(),3);
+}
+
+#[test]fn vertex_t_junction_has_three_arms(){
+    let a=Street{points:vec![Vec2::new(-40.,0.),Vec2::ZERO,Vec2::new(40.,0.)],profile:Profile::default(),name:"through".into(),layer:0};
+    let b=Street{points:vec![Vec2::ZERO,Vec2::new(0.,50.)],profile:Profile::default(),name:"branch".into(),layer:0};
+    let streets=vec![a,b];let segs=streets.iter().enumerate().flat_map(|(i,s)|s.points.windows(2).map(move|w|Segment{street:i,a:w[0],b:w[1],offset:0.,len:w[0].distance(w[1])})).collect::<Vec<_>>();
+    let n=intersections(&segs,&streets);assert_eq!(n.len(),1);assert_eq!(n[0].arms.len(),3);
 }
 }
