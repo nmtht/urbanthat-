@@ -144,7 +144,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             if spec.use_type==LandUse::Park{continue}
             let step=spec.lot.max(8.);let mut cells=vec![];
             grid(part,Vec2::splat(step),0.,|lo,hi|{if available.contains(&rect(lo,hi)){cells.push((lo,hi));}});
-            for (lo,hi) in cells{if zm.floor>=target||zm.footprint>=max_foot{continue}let margin=spec.setback.max(1.);let a0=lo+Vec2::splat(margin);let b=hi-Vec2::splat(margin);if (b-a0).min_element()<4.{continue}let fp=rect(a0,b);let area=fp.unsigned_area();if !available.contains(&fp)||zm.footprint+area>max_foot{continue}let max_floors=(spec.height/spec.floor).floor();let floors=((target-zm.floor)/area).floor().min(max_floors);if floors<1.{continue}
+            for (lo,hi) in cells{if zm.floor>=target||zm.footprint>=max_foot{continue}let margin=spec.setback.max(1.);let a0=lo+Vec2::splat(margin);let b=hi-Vec2::splat(margin);if (b-a0).min_element()<4.{continue}let fp=rect(a0,b);let area=fp.unsigned_area();if !available.contains(&fp)||zm.footprint+area>max_foot{continue}let max_floors=(f64::from(spec.height)/f64::from(spec.floor)).floor();let floors=((target-zm.floor)/area).floor().min(max_floors);if floors<1.{continue}
                 let h=floors as f32*spec.floor;let mid=(a0+b)/2.;let sz=b-a0;box_at(&mut c,&mut m,&walls,Vec3::new(mid.x,(h-0.24)/2.,mid.y),Vec3::new(sz.x,h-0.24,sz.y));box_at(&mut c,&mut m,&roof,Vec3::new(mid.x,h-0.12,mid.y),Vec3::new(sz.x+0.1,0.24,sz.y+0.1));zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
             }
         }
