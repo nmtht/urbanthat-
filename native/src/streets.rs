@@ -65,7 +65,7 @@ pub fn crossing(a:Vec2,b:Vec2,c:Vec2,d:Vec2)->Option<(f32,f32)>{
     if (-0.0001..=1.0001).contains(&t)&&(-0.0001..=1.0001).contains(&s){Some((t.clamp(0.,1.),s.clamp(0.,1.)))}else{None}
 }
 // Endpoint-to-segment contact with geometric tolerance, including nearly collinear joins.
-fn junction_contact(a:Vec2,b:Vec2,c:Vec2,d:Vec2)->Option<(f32,f32)>{
+pub fn junction_contact(a:Vec2,b:Vec2,c:Vec2,d:Vec2)->Option<(f32,f32)>{
     if let Some((u,v))=crossing(a,b,c,d){return Some((u,v))}
     let ab=b-a;let cd=d-c;
     let param=|p:Vec2,x:Vec2,v:Vec2|((p-x).dot(v)/v.length_squared().max(0.00001)).clamp(0.,1.);
