@@ -197,12 +197,20 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             }
             if spec.use_type==LandUse::Park{continue}
             // A connected orthogonal access grid for each admissible component. Clip it before placing footprints.
-            let step=spec.lot.max(12.);let module=(step*2.6).max(38.);let fw=spec.fire_width.clamp(4.,8.);
+            let step=spec.lot.max(12.);let module=(step*3.4).max(52.);let fw=spec.fire_width.clamp(4.,8.);
             let mut candidates=vec![];
             for component in available.0.clone(){
-                let Some((lo,hi))=bounds(&component)else{continue};let mut strips=MultiPolygon(vec![]);
-                let mut x=lo.x+((hi.x-lo.x)/2.).min(module/2.);while x<hi.x{strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(x-fw/2.,lo.y-1.),Vec2::new(x+fw/2.,hi.y+1.))]));x+=module;}
-                let mut y=lo.y+((hi.y-lo.y)/2.).min(module/2.);while y<hi.y{strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(lo.x-1.,y-fw/2.),Vec2::new(hi.x+1.,y+fw/2.))]));y+=module;}
+                let Some((lo,hi))=bounds(&component)else{continue};if (hi-lo).min_element()<2.{continue}let mut strips=MultiPolygon(vec![]);
+                let size=hi-lo;
+                // Narrow sites receive an access lane along one edge rather than a cross that consumes every lot.
+                if size.min_element()<module{
+                    let lane=if size.x<size.y{rect(lo-Vec2::splat(1.),Vec2::new(lo.x+fw,hi.y+1.))}else{rect(lo-Vec2::splat(1.),Vec2::new(hi.x+1.,lo.y+fw))};
+                    strips=MultiPolygon(vec![lane]);
+                }else{
+                    let nx=(size.x/module).floor().max(1.) as usize;let ny=(size.y/module).floor().max(1.) as usize;
+                    for k in 1..=nx{let x=lo.x+size.x*k as f32/(nx+1) as f32;strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(x-fw/2.,lo.y-1.),Vec2::new(x+fw/2.,hi.y+1.))]));}
+                    for k in 1..=ny{let y=lo.y+size.y*k as f32/(ny+1) as f32;strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(lo.x-1.,y-fw/2.),Vec2::new(hi.x+1.,y+fw/2.))]));}
+                }
                 let access=MultiPolygon(vec![component.clone()]).intersection(&strips);
                 // Keep the largest connected internal access component.
                 let access=access.0.into_iter().max_by(|a,b|a.unsigned_area().total_cmp(&b.unsigned_area()));
@@ -214,11 +222,11 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
                         let gap=fw.max(4.);let mid=(inner_lo+inner_hi)/2.;
                         for (a,b) in [(inner_lo,Vec2::new(mid.x-gap/2.,inner_lo.y+depth)),(Vec2::new(mid.x+gap/2.,inner_lo.y),Vec2::new(inner_hi.x,inner_lo.y+depth)),(Vec2::new(inner_lo.x,inner_hi.y-depth),inner_hi),(Vec2::new(inner_lo.x,inner_lo.y+depth+1.),Vec2::new(inner_lo.x+depth,inner_hi.y-depth-1.)),(Vec2::new(inner_hi.x-depth,inner_lo.y+depth+1.),Vec2::new(inner_hi.x,inner_hi.y-depth-1.))]{if (b-a).min_element()>=4.{let p=rect(a,b);if block.contains(&p){candidates.push((a,b));}}}
                     }else{
-                        let cell=match spec.morphology{Morphology::Corridor=>Vec2::new(step*2.0,step*0.85),Morphology::Cluster=>Vec2::splat(step*2.0),_=>Vec2::splat(step)};
+                        let desired_cell=match spec.morphology{Morphology::Corridor=>Vec2::new(step*2.0,step*0.85),Morphology::Cluster=>Vec2::splat(step*2.0),_=>Vec2::splat(step)};let cell=desired_cell.min(size-Vec2::splat(0.01));if cell.min_element()<4.+2.*mrg{continue}
                         let mut k=0_u32;grid(block,cell,0.,|a,b|{k+=1;let r=spec.seed.wrapping_add(k.wrapping_mul(2654435761));let u=((r>>8)&255) as f32/255.;let v=((r>>16)&255) as f32/255.;
-                            if spec.morphology==Morphology::Cluster{let mid=(a+b)/2.;let width=(cell.x*0.28).max(4.);for sx in [-1.,1.]{for sy in [-1.,1.]{let center=mid+Vec2::new(sx,sy)*cell.x*0.24;let a=center-Vec2::splat(width/2.);let b=center+Vec2::splat(width/2.);if block.contains(&rect(a,b)){candidates.push((a,b));}}}return;}
-                            let (a,b)=match spec.morphology{Morphology::Point=>{let center=(a+b)/2.;let half=cell.min_element()*0.22;(center-Vec2::splat(half),center+Vec2::splat(half))},Morphology::Random=>{let shrink=Vec2::new(mrg+u*2.,mrg+v*2.);let shift=Vec2::new((u-0.5)*mrg,(v-0.5)*mrg);(a+shrink+shift,b-shrink+shift)},Morphology::Cluster=>unreachable!(),_ =>(a+Vec2::splat(mrg),b-Vec2::splat(mrg))};
-                            if (b-a).min_element()>=4.&&block.contains(&rect(a,b)){candidates.push((a,b));}
+                            if spec.morphology==Morphology::Cluster{let mid=(a+b)/2.;let width=(cell.x*0.28).max(4.);for sx in [-1.,1.]{for sy in [-1.,1.]{let center=mid+Vec2::new(sx,sy)*cell.x*0.24;let a=center-Vec2::splat(width/2.);let b=center+Vec2::splat(width/2.);if block.contains(&rect(a-Vec2::splat(mrg),b+Vec2::splat(mrg))){candidates.push((a,b));}}}return;}
+                            let (a,b)=match spec.morphology{Morphology::Point=>{let center=(a+b)/2.;let half=(cell.min_element()*0.22).min((cell.min_element()-2.*mrg)/2.);(center-Vec2::splat(half),center+Vec2::splat(half))},Morphology::Random=>{let shrink=Vec2::new(mrg+u*2.,mrg+v*2.);let shift=Vec2::new((u-0.5)*mrg,(v-0.5)*mrg);(a+shrink+shift,b-shrink+shift)},Morphology::Cluster=>unreachable!(),_ =>(a+Vec2::splat(mrg),b-Vec2::splat(mrg))};
+                            if (b-a).min_element()>=4.&&block.contains(&rect(a-Vec2::splat(mrg),b+Vec2::splat(mrg))){candidates.push((a,b));}
                         });
                     }
                 }
@@ -231,7 +239,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             for (a0,b,area) in chosen{let floors=((target-zm.floor)/area).floor().min(max_floors).min(desired);if floors<1.{continue}
                 let h=floors as f32*spec.floor;let mid=(a0+b)/2.;let sz=b-a0;
                 wall_batch.add(Vec3::new(mid.x,(h-0.24)/2.,mid.y),Vec3::new(sz.x,h-0.24,sz.y));roof_batch.add(Vec3::new(mid.x,h-0.12,mid.y),Vec3::new(sz.x,0.24,sz.y));
-                if streets.quality==2{for level in 0..(floors as u32).min(20){let y=(level as f32+0.55)*spec.floor;for side in [-1.,1.]{glass_batch.add(Vec3::new(mid.x,y,mid.y+side*(sz.y/2.+0.015)),Vec3::new(sz.x*0.80,spec.floor*0.42,0.03));}}}
+                if streets.quality==2{for level in 0..(floors as u32).min(20){let y=(level as f32+0.55)*spec.floor;for side in [-1.,1.]{glass_batch.add(Vec3::new(mid.x,y,mid.y+side*(sz.y/2.+0.015)),Vec3::new(sz.x*0.80,spec.floor*0.42,0.03));glass_batch.add(Vec3::new(mid.x+side*(sz.x/2.+0.015),y,mid.y),Vec3::new(0.03,spec.floor*0.42,sz.y*0.80));}}}
                 zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
             }
         }
@@ -333,4 +341,8 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
         }});
     });plan.stats_open=open;
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn road_cut(){let zone=rect(Vec2::ZERO,Vec2::splat(100.));let road=corridor(Vec2::new(50.,-5.),Vec2::new(50.,105.),5.);let result=subtract(MultiPolygon(vec![zone]),&[road]);assert!((result.unsigned_area()-9000.).abs()<1.);}}
+#[cfg(test)]mod tests{use super::*;
+#[test]fn boundary_length(){let p=rect(Vec2::ZERO,Vec2::splat(100.));assert!((clipped_length(Vec2::new(-20.,50.),Vec2::new(120.,50.),Some(&p))-100.).abs()<0.001);}
+#[test]fn concave_boundary_length(){let p=poly(&[Vec2::ZERO,Vec2::new(100.,0.),Vec2::new(100.,100.),Vec2::new(60.,100.),Vec2::new(60.,20.),Vec2::new(40.,20.),Vec2::new(40.,100.),Vec2::new(0.,100.)]);assert!((clipped_length(Vec2::new(-20.,50.),Vec2::new(120.,50.),Some(&p))-80.).abs()<0.001);}
+#[test]fn building_batch(){let mut b=BoxBatch::default();b.add(Vec3::ZERO,Vec3::ONE);assert_eq!(b.positions.len(),24);assert_eq!(b.indices.len(),36);}
+#[test]fn road_cut(){let zone=rect(Vec2::ZERO,Vec2::splat(100.));let road=corridor(Vec2::new(50.,-5.),Vec2::new(50.,105.),5.);let result=subtract(MultiPolygon(vec![zone]),&[road]);assert!((result.unsigned_area()-9000.).abs()<1.);}}
