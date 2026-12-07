@@ -66,7 +66,7 @@ fn road(c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<StandardMaterial>,a:Vec2,
 fn osm(lat:f64,lon:f64)->Result<Osm,String>{
     let delta=0.002;
     let bbox=format!("{},{},{},{}",lat-delta,lon-delta,lat+delta,lon+delta);
-    let query=format!("[out:json][timeout:25];(way[\"building\"]({bbox});way[\"highway\"]({bbox}););out geom;");
+    let query=format!("[out:json][timeout:25];(way[\"building\"]({bbox});way[\"highway\"]({bbox});way[\"railway\"~\"^(rail|light_rail|tram|subway)$\"]({bbox}););out geom;");
     let agent=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(40)).build();
     let mut error=String::new();
     for url in ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"]{
@@ -78,42 +78,21 @@ fn osm(lat:f64,lon:f64)->Result<Osm,String>{
     }
     Err(error)
 }
-fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>){
+fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>){
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
     
     
     
-    let wall=material(&mut a,[0.72,0.65,0.55],0.88);
-    let glass=material(&mut a,[0.12,0.24,0.31],0.25);
-    let roof=material(&mut a,[0.30,0.31,0.32],0.82);
+    
+    
+    
     c.spawn((Mesh3d(m.add(Cuboid::new(2000.,0.4,2000.))),MeshMaterial3d(grass),Transform::from_xyz(0.,-0.25,0.)));
     c.insert_resource(AmbientLight{color:Color::srgb(0.78,0.85,1.),brightness:350.,..default()});
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
     c.spawn((Camera3d::default(),Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
-    let mut demo=Vec::new();
-    for i in -2..=2{
-        let x=i as f32*64.;
-        demo.push(Street{points:vec![Vec2::new(x,-160.),Vec2::new(x,160.)],profile:Profile::default(),layer:0,name:format!("North street {}",i+3)});
-        demo.push(Street{points:vec![Vec2::new(-160.,x),Vec2::new(160.,x)],profile:Profile::default(),layer:0,name:format!("East street {}",i+3)});
-    }
-    streets.replace(demo);
-    for i in -2_i32..2{for j in -2_i32..2{
-        let center=Vec2::new(i as f32*64.+32.,j as f32*64.+32.);
-        for side in [-1.,1.] {for k in 0_i32..3{
-            let x=center.x+(k as f32-1.)*14.;
-            let z=center.y+side*17.;
-            let floors: i32 = 3 + (i * 17 + j * 7 + k * 3).rem_euclid(5);
-            let h=floors as f32*3.2;
-            plan.existing_footprints.push(vec![Vec2::new(x-6.,z-5.5),Vec2::new(x+6.,z-5.5),Vec2::new(x+6.,z+5.5),Vec2::new(x-6.,z+5.5)]);
-            cube(&mut c,&mut m,wall.clone(),Vec3::new(x,h/2.,z),Vec3::new(12.,h,11.));
-            cube(&mut c,&mut m,roof.clone(),Vec3::new(x,h+0.12,z),Vec3::new(12.4,0.24,11.4));
-            for f in 0..floors{for w in -2..=2{
-                let y=f as f32*3.2+1.8;
-                cube(&mut c,&mut m,glass.clone(),Vec3::new(x+w as f32*2.15,y,z+side*5.52),Vec3::new(1.25,1.65,0.06));
-            }}
-        }}
-    }}
+    streets.replace(Vec::new());
 }
+
 fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
     let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
     let command=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
