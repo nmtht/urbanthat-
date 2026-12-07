@@ -22,7 +22,7 @@ fn main() {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,planning_input,rebuild_planning,rebuild_streets,solar,preview_street,preview_planning,camera).chain()).run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,planning_input,rebuild_streets,rebuild_planning,solar,preview_street,preview_planning,camera).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -78,7 +78,7 @@ fn osm(lat:f64,lon:f64)->Result<Osm,String>{
     }
     Err(error)
 }
-fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>){
+fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>){
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
     
     
@@ -104,6 +104,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
             let z=center.y+side*17.;
             let floors: i32 = 3 + (i * 17 + j * 7 + k * 3).rem_euclid(5);
             let h=floors as f32*3.2;
+            plan.existing_footprints.push(vec![Vec2::new(x-6.,z-5.5),Vec2::new(x+6.,z-5.5),Vec2::new(x+6.,z+5.5),Vec2::new(x-6.,z+5.5)]);
             cube(&mut c,&mut m,wall.clone(),Vec3::new(x,h/2.,z),Vec3::new(12.,h,11.));
             cube(&mut c,&mut m,roof.clone(),Vec3::new(x,h+0.12,z),Vec3::new(12.4,0.24,11.4));
             for f in 0..floors{for w in -2..=2{
