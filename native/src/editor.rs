@@ -23,7 +23,7 @@ pub struct ImportState {
     input: String,
     receiver: Option<Mutex<mpsc::Receiver<Result<(f64,f64,Osm),String>>>>,
     status: String,
-    map_open: bool,
+    pub map_open: bool,
     tile: (i32,i32,i32),
     tile_rx: Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status: String,
@@ -34,22 +34,22 @@ impl Default for ImportState {
 
 pub fn setup_ui(mut c:Commands) {
     c.spawn((Node {
-        position_type:PositionType::Absolute, left:Val::Px(20.), top:Val::Px(20.),
-        width:Val::Px(310.), padding:UiRect::all(Val::Px(18.)),
-        flex_direction:FlexDirection::Column, row_gap:Val::Px(12.), ..default()
+        position_type:PositionType::Absolute, left:Val::Px(0.), top:Val::Px(0.),
+        width:Val::Percent(100.), height:Val::Px(60.), padding:UiRect::all(Val::Px(10.)),
+        flex_direction:FlexDirection::Row, align_items:AlignItems::Center, column_gap:Val::Px(14.), ..default()
     },BackgroundColor(Color::srgba(0.055,0.07,0.085,0.96)),BorderRadius::all(Val::Px(12.))))
     .with_children(|p|{
         p.spawn((Text::new("URBAN THAT"),TextFont{font_size:24.,..default()},TextColor(Color::WHITE)));
-        p.spawn((Text::new("CONTEXT / OPENSTREETMAP"),TextFont{font_size:13.,..default()},TextColor(Color::srgb(0.65,0.73,0.8))));
-        p.spawn((Text::new("Latitude, longitude"),TextFont{font_size:14.,..default()}));
-        p.spawn((CoordinateText,Text::new("52.373, 4.895"),TextFont{font_size:19.,..default()},TextColor(Color::srgb(0.8,0.9,1.))));
-        p.spawn((Text::new("Type coordinates • Backspace to edit"),TextFont{font_size:12.,..default()}));
+        
+        
+        
+        
         p.spawn((Button,ImportButton,Node{padding:UiRect::all(Val::Px(12.)),..default()},BackgroundColor(Color::srgb(0.15,0.36,0.55)),BorderRadius::all(Val::Px(6.))))
             .with_children(|b|{b.spawn((Text::new("Import OSM…"),TextFont{font_size:16.,..default()}));});
         p.spawn((Button,ResetButton,Node{padding:UiRect::all(Val::Px(10.)),..default()},BackgroundColor(Color::srgb(0.15,0.18,0.21)),BorderRadius::all(Val::Px(6.))))
             .with_children(|b|{b.spawn(Text::new("Reset camera"));});
         p.spawn((StatusText,Text::new("Demo district"),TextFont{font_size:13.,..default()},TextColor(Color::srgb(0.72,0.82,0.88))));
-        p.spawn((Text::new("Right drag: orbit | Middle drag: pan\nScroll: zoom\n© OpenStreetMap contributors"),TextFont{font_size:12.,..default()},TextColor(Color::srgb(0.65,0.7,0.75))));
+        
     });
 }
 fn start_import(state:&mut ImportState){
@@ -84,17 +84,17 @@ pub fn editor_input(mut state:ResMut<ImportState>,mut keys:EventReader<KeyboardI
     }
     for mut t in &mut coords{t.0=state.input.clone();}
 }
-pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<CityGeometry>>,mut status:Query<&mut Text,With<StatusText>>,mut orbit:ResMut<Orbit>){
+pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<CityGeometry>>,mut status:Query<&mut Text,With<StatusText>>,mut orbit:ResMut<Orbit>,mut streets:ResMut<StreetEditor>){
     let result=state.receiver.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Import worker stopped".into())),Err(mpsc::TryRecvError::Empty)=>None});
     if let Some(result)=result{
         state.receiver=None;
         match result{
             Err(e)=>state.status=format!("Import failed: {e}"),
             Ok((lat,lon,data))=>{
-                let mut buildings=0;let mut roads=0;
+                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();
                 let wall=material(&mut a,[0.72,0.68,0.61],0.88);
-                let asphalt=material(&mut a,[0.20,0.21,0.22],0.95);
-                let paving=material(&mut a,[0.55,0.54,0.50],0.9);
+                
+                
                 for way in data.elements{
                     let (Some(tags),Some(points))=(way.tags,way.geometry) else{continue};
                     let mut poly:Vec<Vec2>=points.iter().map(|p|Vec2::new(((p.lon-lon)*111320.*lat.to_radians().cos()) as f32,((lat-p.lat)*111132.) as f32)).collect();
@@ -105,15 +105,12 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));buildings+=1;}
                     }else if let Some(kind)=tags.get("highway"){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
-                        for pair in poly.windows(2){
-                            if w>3.{road(&mut c,&mut m,paving.clone(),pair[0],pair[1],w+3.,0.01);}
-                            road(&mut c,&mut m,asphalt.clone(),pair[0],pair[1],w,0.06);
-                        }
+                        if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{points:poly,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},name:tags.get("name").cloned().unwrap_or_else(||kind.clone())});
                         roads+=1;
                     }
                 }
                 if buildings+roads>0{
-                    for entity in &old{c.entity(entity).despawn();}
+                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);
                     orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Imported {buildings} buildings / {roads} roads");
                 }else{state.status="No supported OSM geometry; previous scene retained".into();}
