@@ -9,6 +9,8 @@ mod planning;
 use planning::*;
 mod environment;
 use environment::*;
+mod network;
+use network::*;
 mod detail;
 use detail::*;
 
