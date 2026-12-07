@@ -7,9 +7,11 @@ mod streets;
 use streets::*;
 mod planning;
 use planning::*;
+mod environment;
+use environment::*;
 
 #[derive(Resource)]
-struct Orbit { yaw:f32, pitch:f32, distance:f32, target:Vec3 }
+struct Orbit { yaw:f32, pitch:f32, distance:f32, target:Vec3, top:bool }
 #[derive(Deserialize)]
 struct Osm { elements:Vec<Way> }
 #[derive(Deserialize)]
@@ -21,8 +23,8 @@ fn main() {
     App::new().add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
-    .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,planning_input,rebuild_streets,rebuild_planning,solar,preview_street,preview_planning,camera).chain()).run();
+    .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,planning_input,rebuild_streets,rebuild_planning,solar,update_environment,preview_street,preview_planning,camera).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -86,26 +88,28 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     
     
     
-    c.spawn((Mesh3d(m.add(Cuboid::new(2000.,0.4,2000.))),MeshMaterial3d(grass),Transform::from_xyz(0.,-0.25,0.)));
+    c.spawn((GroundSurface,Mesh3d(m.add(Cuboid::new(2000.,0.4,2000.))),MeshMaterial3d(grass),Transform::from_xyz(0.,-0.25,0.)));
     c.insert_resource(AmbientLight{color:Color::srgb(0.78,0.85,1.),brightness:350.,..default()});
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
-    c.spawn((Camera3d::default(),Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
+    c.spawn((Camera3d::default(),DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
 }
 
-fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
+fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
     let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
     let command=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
     let option=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
-    let right=Vec3::new(orbit.yaw.cos(),0.,-orbit.yaw.sin());
-    let back=Vec3::new(orbit.yaw.sin(),0.,orbit.yaw.cos());
-    let up=Vec3::Y*orbit.pitch.cos()-back*orbit.pitch.sin();
+    if !import.map_open&&!streets.keyboard_blocked&&keys.just_pressed(KeyCode::KeyT){orbit.top=!orbit.top;}
+    let yaw=if orbit.top{0.}else{orbit.yaw};
+    let right=Vec3::new(yaw.cos(),0.,-yaw.sin());
+    let back=Vec3::new(yaw.sin(),0.,yaw.cos());
+    let up=if orbit.top{-Vec3::Z}else{Vec3::Y*orbit.pitch.cos()-back*orbit.pitch.sin()};
     for e in motion.read(){
         if import.map_open||streets.ui_blocked{continue}
         let r=buttons.pressed(MouseButton::Right);let mid=buttons.pressed(MouseButton::Middle);
-        if (r&&(!shift&&!command||shift&&command))||(mid&&option){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
+        if !orbit.top&&((r&&(!shift&&!command||shift&&command))||(mid&&option)){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
         else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,3000.);}
-        else if mid||r&&shift{let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
+        else if mid||r&&(shift||orbit.top){let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
     }
     for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,3000.);}}
     if !import.map_open&&!streets.keyboard_blocked&&!command{
@@ -113,7 +117,16 @@ fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut moti
         if keys.pressed(KeyCode::KeyW){v-=back;}if keys.pressed(KeyCode::KeyS){v+=back;}if keys.pressed(KeyCode::KeyA){v-=right;}if keys.pressed(KeyCode::KeyD){v+=right;}
         let speed=(orbit.distance*0.7).clamp(8.,350.)*if shift{2.5}else{1.};orbit.target+=v.normalize_or_zero()*speed*time.delta_secs().min(0.1);
     }
-    for mut t in &mut q {let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;*t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);}
+    for (mut t,mut projection) in &mut q {
+        if orbit.top{
+            let target=Vec3::new(orbit.target.x,0.,orbit.target.z);
+            *t=Transform::from_translation(target+Vec3::Y*2500.).looking_at(target,-Vec3::Z);
+            let scale=orbit.distance*0.83;
+            match &mut *projection{Projection::Orthographic(p)=>p.scale=scale,_=>*projection=Projection::Orthographic(OrthographicProjection{scale,scaling_mode:bevy::render::camera::ScalingMode::FixedVertical{viewport_height:1.},far:6000.,..OrthographicProjection::default_3d()})}
+            continue
+        }
+        if !matches!(&*projection,Projection::Perspective(_)){*projection=Projection::Perspective(PerspectiveProjection::default());}
+        let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;*t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);}
 }
 #[cfg(test)]
 mod tests{
