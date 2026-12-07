@@ -16,12 +16,18 @@ pub fn environment_ui(ctx:&egui::Context,env:&mut Environment){
     });env.open=open;
 }
 pub fn foliage(season:u8)->[f32;3]{match season{0=>[0.43,0.63,0.28],2=>[0.62,0.32,0.12],3=>[0.62,0.65,0.61],_=>[0.22,0.40,0.19]}}
+// Artistic seasonal solar path for a northern-temperate design setting.
+pub fn solar_position(hour:f32,season:u8)->(f32,f32){
+    let (rise,set,peak)=match season{0=>(6.,18.,0.78),1=>(4.5,20.5,1.0),2=>(6.5,17.5,0.65),_=>(8.,16.,0.42)};
+    let hour=hour.rem_euclid(24.);let phase=if hour>=rise&&hour<=set{(hour-rise)/(set-rise)*std::f32::consts::PI}else{let after=if hour<rise{hour+24.}else{hour};std::f32::consts::PI+(after-set)/(24.-set+rise)*std::f32::consts::PI};
+    (phase,phase.sin()*peak)
+}
 pub fn update_environment(env:Res<Environment>,orbit:Res<Orbit>,streets:Res<StreetEditor>,time:Res<Time>,mut fog:Query<&mut DistanceFog,With<Camera3d>>,ground:Query<&MeshMaterial3d<StandardMaterial>,With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut sun:Query<&mut DirectionalLight>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,mut gizmos:Gizmos){
     let grass=match env.season{0=>[0.43,0.54,0.32],2=>[0.51,0.43,0.28],3=>[0.79,0.82,0.83],_=>[0.37,0.45,0.30]};
     for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){let color=Color::srgb(grass[0],grass[1],grass[2]);if mat.base_color!=color{mat.base_color=color;}}}
-    if env.weather>0{let factor=if env.weather==1{0.42}else{0.27};for mut light in &mut sun{light.illuminance*=factor;}
-        ambient.brightness*=1.08;let daylight=((streets.shown_hour-6.)*std::f32::consts::TAU/24.).sin().max(0.);clear.0=Color::srgb(0.09+0.48*daylight,0.11+0.49*daylight,0.15+0.51*daylight);}
-    for mut f in &mut fog{let active=env.fog&&!orbit.top;let sun=((streets.shown_hour-6.)*std::f32::consts::TAU/24.).sin().max(0.);let factor=0.28+0.72*sun;f.color=if active{Color::srgba(env.fog_tint[0]*factor,env.fog_tint[1]*factor,env.fog_tint[2]*factor,env.fog_opacity)}else{Color::NONE};f.falloff=if active&&env.fog_exponential{FogFalloff::Exponential{density:3.0/env.fog_end.max(10.)}}else if active{FogFalloff::Linear{start:env.fog_start,end:env.fog_end.max(env.fog_start+10.)}}else{FogFalloff::Linear{start:100000.,end:200000.}};}
+    if env.weather>0{let factor=if env.weather==1{0.42}else{0.27};for mut light in &mut sun{light.illuminance*=factor;light.shadows_enabled=false;}
+        ambient.brightness*=1.08;let daylight=solar_position(streets.shown_hour,env.season).1.max(0.);clear.0=Color::srgb(0.09+0.48*daylight,0.11+0.49*daylight,0.15+0.51*daylight);}
+    for mut f in &mut fog{let active=env.fog&&!orbit.top;let sun=solar_position(streets.shown_hour,env.season).1.max(0.);let factor=0.28+0.72*sun;f.color=if active{Color::srgba(env.fog_tint[0]*factor,env.fog_tint[1]*factor,env.fog_tint[2]*factor,env.fog_opacity)}else{Color::NONE};f.falloff=if active&&env.fog_exponential{FogFalloff::Exponential{density:3.0/env.fog_end.max(10.)}}else if active{FogFalloff::Linear{start:env.fog_start,end:env.fog_end.max(env.fog_start+10.)}}else{FogFalloff::Linear{start:100000.,end:200000.}};}
     if orbit.top||env.weather<2||env.precipitation<=0.||streets.quality==0{return}
     let snow=env.weather==3;let count=(env.precipitation*if streets.quality==2{520.}else{220.}) as u32;let t=time.elapsed_secs();let extent=(orbit.distance*0.8).clamp(35.,160.);let speed=if snow{3.}else{24.};
     for i in 0..count{let hash=|x:u32|{let v=x.wrapping_mul(747796405).wrapping_add(2891336453);let v=((v>>((v>>28)+4))^v).wrapping_mul(277803737);((v>>22)^v) as f32/u32::MAX as f32};
