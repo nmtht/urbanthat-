@@ -100,17 +100,28 @@ fn pick_object(p:Vec2,plan:&Planning,streets:&StreetEditor)->Option<Pick>{
     if let Some((i,_))=plan.zones.iter().enumerate().rev().find(|(_,z)|poly(&z.poly).intersects(&point)){return Some(Pick::Zone(i))}
     if plan.boundary.len()>2&&(0..plan.boundary.len()).any(|i|super::streets::closest(p,plan.boundary[i],plan.boundary[(i+1)%plan.boundary.len()]).distance(p)<3.){return Some(Pick::Boundary)}None
 }
+fn chain_at(points:&[Vec2],cum:&[f32],t:f32)->Vec2{
+    for i in 0..points.len().saturating_sub(1){if t<=cum[i+1]||i+2==points.len(){let len=cum[i+1]-cum[i];return points[i].lerp(points[i+1],((t-cum[i])/len.max(0.0001)).clamp(0.,1.));}}
+    points.first().copied().unwrap_or(Vec2::ZERO)
+}
 fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
     let mut best=None;let mut distance=f32::INFINITY;
     for s in &streets.streets{
-        if s.layer!=0||s.profile.total()<3.||!match mode{0=>s.profile.lanes>0||s.profile.bus||s.profile.brt,1=>s.profile.brt,2=>s.profile.rail==1,_=>s.profile.rail==2}{continue}
-        let half=match mode{0=>5.,1=>9.,2=>15.,_=>24.};
-        for w in s.points.windows(2){let len=w[0].distance(w[1]);if len<2.*half{continue}let d=(w[1]-w[0])/len;let n=Vec2::new(-d.y,d.x);let along=(p-w[0]).dot(d).clamp(half,len-half);let center=w[0]+d*along;
-            if p.distance(super::streets::closest(p,w[0],w[1]))>s.profile.total()/2.+3.{continue}
-            let side=if (p-center).dot(n)<0.{-1.}else{1.};
-            let offset=if mode>=2{(s.profile.rail_width()/2.-1.5).max(0.)}else{(s.profile.total()/2.-1.5).max(0.)};
-            let q=if mode>=2{center}else{center+n*side*offset};let dist=p.distance(q);if dist<distance{distance=dist;best=Some((q,d));}
-        }
+        let compatible=match mode{0=>s.profile.lanes>0||s.profile.bus||s.profile.brt,1=>s.profile.brt,2=>s.profile.rail==1,_=>s.profile.rail==2};
+        if s.layer!=0||s.profile.total()<3.||!compatible||s.points.len()<2{continue}
+        let half=match mode{0=>5.,1=>9.,2=>15.,_=>24.};let mut cum=vec![0.];
+        let mut nearest=f32::INFINITY;let mut station=0.;
+        for w in s.points.windows(2){let len=w[0].distance(w[1]);let start=*cum.last().unwrap();let q=super::streets::closest(p,w[0],w[1]);let d=p.distance(q);if d<nearest{nearest=d;station=start+w[0].distance(q);}cum.push(start+len);}
+        let total=*cum.last().unwrap();
+        if total<2.*half||nearest>s.profile.total()/2.+3.{continue}
+        let station=station.clamp(half,total-half);let center=chain_at(&s.points,&cum,station);let a=chain_at(&s.points,&cum,station-half);let b=chain_at(&s.points,&cum,station+half);
+        let d=(b-a).normalize_or_zero();if d.length_squared()<0.5{continue}
+        // A rigid platform must not extend across a sharp bend. A finely sampled
+        // straight or gently curved street is accepted using arclength, not segment length.
+        let deviation=[-0.5,0.,0.5].into_iter().map(|f|{let q=chain_at(&s.points,&cum,station+half*f);q.distance(super::streets::closest(q,a,b))}).fold(0_f32,f32::max);
+        if deviation>(if mode>=2{0.45}else{0.9}){continue}
+        let n=Vec2::new(-d.y,d.x);let side=if (p-center).dot(n)<0.{-1.}else{1.};let offset=(s.profile.total()/2.-1.5).max(0.);
+        let q=if mode>=2{center}else{center+n*side*offset};let dist=p.distance(q);if dist<distance{distance=dist;best=Some((q,d));}
     }best
 }
 pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
@@ -627,7 +638,7 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
 #[test]fn stop_requires_corridor(){
     let mut streets=StreetEditor::default();assert!(stop_location(Vec2::ZERO,0,&streets).is_none());
     streets.streets.push(Street{points:vec![Vec2::ZERO,Vec2::new(100.,0.)],profile:Profile::default(),name:"Test".into(),layer:0});
-    assert!(stop_location(Vec2::new(50.,1.),0,&streets).is_some());assert!(stop_location(Vec2::new(50.,40.),0,&streets).is_none());assert!(stop_location(Vec2::new(50.,0.),2,&streets).is_none());
+    assert!(stop_location(Vec2::new(50.,1.),0,&streets).is_some());streets.streets[0].points=(0..=50).map(|i|Vec2::new(i as f32*2.,0.)).collect();assert!(stop_location(Vec2::new(50.,1.),0,&streets).is_some());assert!(stop_location(Vec2::new(50.,40.),0,&streets).is_none());assert!(stop_location(Vec2::new(50.,0.),2,&streets).is_none());
 }
 #[test]fn smooth_deck(){
     let len=150.;let ramp=50.;let h=|t|ramp_height(t,len,ramp,7.);
