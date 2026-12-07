@@ -119,9 +119,9 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
             cube(&mut c,&mut m,paint.clone(),Vec3::new(z,0.095,x),Vec3::new(3.,0.015,0.13));
         }
     }
-    for i in -2..2{for j in -2..2{
+    for i in -2_i32..2{for j in -2_i32..2{
         let center=Vec2::new(i as f32*64.+32.,j as f32*64.+32.);
-        for side in [-1.,1.] {for k in 0..3{
+        for side in [-1.,1.] {for k in 0_i32..3{
             let x=center.x+(k as f32-1.)*14.;
             let z=center.y+side*17.;
             let floors: i32 = 3 + (i * 17 + j * 7 + k * 3).rem_euclid(5);
