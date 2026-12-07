@@ -1,10 +1,12 @@
-use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel}};
+use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
 use bevy_egui::EguiPlugin;
 mod editor;
 use editor::*;
 mod streets;
 use streets::*;
+mod planning;
+use planning::*;
 
 #[derive(Resource)]
 struct Orbit { yaw:f32, pitch:f32, distance:f32, target:Vec3 }
@@ -20,7 +22,7 @@ fn main() {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,rebuild_streets,solar,preview_street,camera).chain()).run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,street_input,planning_input,rebuild_planning,rebuild_streets,solar,preview_street,preview_planning,camera).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -111,25 +113,27 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         }}
     }}
 }
-fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>){
-    if import.map_open||streets.ui_blocked{for _ in motion.read(){}for _ in scroll.read(){}return}
+fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
     let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
-    let ctrl=keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
+    let command=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
+    let option=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
+    let right=Vec3::new(orbit.yaw.cos(),0.,-orbit.yaw.sin());
+    let back=Vec3::new(orbit.yaw.sin(),0.,orbit.yaw.cos());
+    let up=Vec3::Y*orbit.pitch.cos()-back*orbit.pitch.sin();
     for e in motion.read(){
-        if buttons.pressed(MouseButton::Right)&&!shift&&!ctrl{orbit.yaw-=e.delta.x*0.0018;orbit.pitch=(orbit.pitch+e.delta.y*0.0018).clamp(0.15,1.5);}
-        if buttons.pressed(MouseButton::Right)&&ctrl&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(15.,2000.);}
-        if buttons.pressed(MouseButton::Middle)||(buttons.pressed(MouseButton::Right)&&shift){
-            let right=Vec3::new(orbit.yaw.cos(),0.,-orbit.yaw.sin());
-            let forward=Vec3::new(orbit.yaw.sin(),0.,orbit.yaw.cos());
-            let scale=orbit.distance*0.0009;
-            orbit.target+=(-right*e.delta.x+forward*e.delta.y)*scale;
-        }
+        if import.map_open||streets.ui_blocked{continue}
+        let r=buttons.pressed(MouseButton::Right);let mid=buttons.pressed(MouseButton::Middle);
+        if (r&&(!shift&&!command||shift&&command))||(mid&&option){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
+        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,3000.);}
+        else if mid||r&&shift{let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
     }
-    for e in scroll.read(){orbit.distance=(orbit.distance*(-e.y*0.035).exp()).clamp(15.,2000.);}
-    for mut t in &mut q {
-        let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;
-        *t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);
+    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,3000.);}}
+    if !import.map_open&&!streets.keyboard_blocked&&!command{
+        let mut v=Vec3::ZERO;
+        if keys.pressed(KeyCode::KeyW){v-=back;}if keys.pressed(KeyCode::KeyS){v+=back;}if keys.pressed(KeyCode::KeyA){v-=right;}if keys.pressed(KeyCode::KeyD){v+=right;}
+        let speed=(orbit.distance*0.7).clamp(8.,350.)*if shift{2.5}else{1.};orbit.target+=v.normalize_or_zero()*speed*time.delta_secs().min(0.1);
     }
+    for mut t in &mut q {let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;*t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);}
 }
 #[cfg(test)]
 mod tests{
