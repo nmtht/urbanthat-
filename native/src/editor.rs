@@ -50,27 +50,34 @@ fn diagram(ui:&mut egui::Ui,p:&Profile){
     let cycle=egui::Color32::from_rgb(55,120,100);let rail=egui::Color32::from_rgb(135,130,120);band(p.sidewalk,walk);band(p.green,green);band(p.bike,cycle);band(p.parking,park);band(p.transit_width()/2.,bus);for i in 0..p.lanes{if i==p.lanes/2{band(p.rail_width(),rail);}band(p.lane_width-0.06,road);band(0.06,if i==p.lanes-1{road}else{egui::Color32::WHITE});}if p.lanes==0{band(p.rail_width(),rail);}band(p.transit_width()/2.,bus);band(p.parking,park);band(p.bike,cycle);band(p.green,green);band(p.sidewalk,walk);
     ui.horizontal_wrapped(|ui|{for (name,c) in [("Walk",walk),("Green",green),("Park",park),("Cycle",cycle),("Bus/BRT",bus),("Rail",rail),("Drive",road)]{ui.colored_label(c,"●");ui.small(name);}});
 }
-pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>){
+pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>){
     let ctx=contexts.ctx_mut();
     let mut style=(*ctx.style()).clone();style.visuals=egui::Visuals::light();style.spacing.item_spacing=egui::vec2(8.,7.);style.spacing.button_padding=egui::vec2(12.,7.);style.visuals.selection.bg_fill=egui::Color32::from_rgb(0,122,255);ctx.set_style(style);
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal(|ui|{
             ui.label(egui::RichText::new("urban that.").size(23.).strong());ui.separator();
             if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import map…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);}
-            if ui.add_enabled(!streets.undo.is_empty(),egui::Button::new("Undo")).clicked(){streets.undo();}
-            if ui.add_enabled(!streets.redo.is_empty(),egui::Button::new("Redo")).clicked(){streets.redo();}
-            if ui.button("Analytics").clicked(){plan.stats_open=!plan.stats_open;}ui.separator();let quality=streets.quality;egui::ComboBox::from_id_salt("quality").selected_text(["Low","Medium","High"][streets.quality as usize]).show_ui(ui,|ui|{for (i,n) in ["Low","Medium","High"].into_iter().enumerate(){ui.selectable_value(&mut streets.quality,i as u8,n);}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}if ui.button("Frame city").clicked(){*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO};}
+            if ui.add_enabled(!streets.undo.is_empty(),egui::Button::new("Undo")).clicked(){plan.clear_selection();streets.undo();}
+            if ui.add_enabled(!streets.redo.is_empty(),egui::Button::new("Redo")).clicked(){plan.clear_selection();streets.redo();}
+            if ui.button("Analytics").clicked(){plan.stats_open=!plan.stats_open;}ui.separator();let quality=streets.quality;egui::ComboBox::from_id_salt("quality").selected_text(["Low","Medium","High"][streets.quality as usize]).show_ui(ui,|ui|{for (i,n) in ["Low","Medium","High"].into_iter().enumerate(){ui.selectable_value(&mut streets.quality,i as u8,n);}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}if ui.button(if orbit.top{"Top ↓"}else{"Perspective"}).on_hover_text("Toggle top view · T").clicked(){orbit.top=!orbit.top;}if ui.button("Environment").clicked(){env.open=!env.open;}if ui.button("Frame city").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small(&state.status);});
         });
     });
     egui::SidePanel::left("tools").resizable(false).exact_width(185.).show(ctx,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
-        section(ui,"WORKSPACE");let before=plan.workspace;for (i,name) in ["Mobility","Structures","Land use","Project"].into_iter().enumerate(){ui.selectable_value(&mut plan.workspace,i as u8,name);}if before!=plan.workspace{plan.set_tool(PlanTool::None);streets.draft.clear();let workspace=plan.workspace;if workspace!=0{let tool=match workspace{1=>PlanTool::Select,2=>PlanTool::Zone,_=>PlanTool::Boundary};plan.set_tool(tool);}}
-        ui.separator();if plan.workspace==0{section(ui,"STREET TOOLS");
-        for (tool,name,tip) in [(Tool::Select,"Select     V","Select an existing street"),(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch"),(Tool::Vertex,"Edit nodes  M","Select a street, drag its control points")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.set_tool(tool);}}
-        ui.add_space(8.);if ui.add_enabled(plan.tool==PlanTool::None&&streets.selected.is_some(),egui::Button::new("Delete street")).clicked(){streets.delete();}
-        }tools_ui(ui,&mut plan,&mut streets);
-        ui.separator();ui.small(match streets.tool{Tool::Select=>"Click any street to inspect its profile.",Tool::Line=>"Click start and end. Snaps to nearby streets.",Tool::Curve=>"Click start, a point on the curve, then end.",Tool::Freehand=>"Hold left mouse and sketch a street.",Tool::Vertex=>"Drag a point to reshape the selected street."});
-        ui.add_space(12.);ui.small("Esc · Cancel tool");ui.small("Right drag · Orbit");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move / Shift faster");
+        section(ui,"EDIT");
+        if ui.selectable_label(plan.tool==PlanTool::Select,"Select     V").clicked(){plan.set_tool(PlanTool::Select);streets.draft.clear();}
+        if ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices     M").clicked(){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}
+        if ui.add_enabled(plan.has_selection(),egui::Button::new("Delete object")).clicked(){plan.delete(&mut streets);}
+        ui.separator();
+        egui::CollapsingHeader::new("Mobility").default_open(true).show(ui,|ui|{
+            for (tool,name,tip) in [(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.selected=None;streets.draft.clear();streets.set_tool(tool);}}
+            for (t,name) in [(PlanTool::Stop,"Transit stop"),(PlanTool::Parking,"Surface parking")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}
+        });
+        egui::CollapsingHeader::new("Structures").default_open(true).show(ui,|ui|{for (t,name) in [(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}});
+        egui::CollapsingHeader::new("Land use").default_open(true).show(ui,|ui|{if ui.selectable_label(plan.tool==PlanTool::Zone,"Draw zone").clicked(){plan.set_tool(PlanTool::Zone);streets.draft.clear();}});
+        egui::CollapsingHeader::new("Project").default_open(true).show(ui,|ui|{if ui.selectable_label(plan.tool==PlanTool::Boundary,"Project boundary").clicked(){plan.set_tool(PlanTool::Boundary);streets.draft.clear();}});
+        ui.separator();ui.small(match plan.tool{PlanTool::Select=>"Select any object or use the scene list.",PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
+        ui.add_space(12.);ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move");
     });});
     egui::SidePanel::right("inspector").resizable(true).default_width(300.).width_range(260.0..=390.0).show(ctx,|ui|{
         egui::ScrollArea::vertical().show(ui,|ui|{
@@ -85,9 +92,9 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
         });
     });
     egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
-        ui.horizontal(|ui|{ui.label(egui::RichText::new("TIME").strong());for (h,label) in [(6.,"Dawn"),(12.,"Noon"),(18.,"Dusk"),(23.,"Night")]{if ui.button(label).clicked(){streets.hour=h;}}ui.add(egui::Slider::new(&mut streets.hour,0.0..=23.99).show_value(false));let min=(streets.hour*60.) as u32;ui.monospace(format!("{:02}:{:02}",min/60,min%60));ui.separator();ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Night light"));ui.small(format!("{} streets",streets.streets.len()));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small("Perspective · meters · © OpenStreetMap contributors");});});
+        ui.horizontal(|ui|{ui.label(egui::RichText::new("TIME").strong());for (h,label) in [(6.,"Dawn"),(12.,"Noon"),(18.,"Dusk"),(23.,"Night")]{if ui.button(label).clicked(){streets.hour=h;}}ui.add(egui::Slider::new(&mut streets.hour,0.0..=23.99).show_value(false));let min=(streets.hour*60.) as u32;ui.monospace(format!("{:02}:{:02}",min/60,min%60));ui.separator();ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Night light"));ui.small(format!("{} streets",streets.streets.len()));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small("Meters · © OpenStreetMap contributors");});});
     });
-    statistics(ctx,&mut plan,&streets);
+    statistics(ctx,&mut plan,&streets);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
     if state.map_open{map_dialog(ctx,&mut state);}
     streets.ui_blocked=state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=state.map_open||ctx.wants_keyboard_input();
