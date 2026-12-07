@@ -2,6 +2,8 @@ use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, 
 use serde::Deserialize;
 mod editor;
 use editor::*;
+mod streets;
+use streets::*;
 
 #[derive(Resource)]
 struct Orbit { yaw:f32, pitch:f32, distance:f32, target:Vec3 }
@@ -17,7 +19,7 @@ fn main() {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .init_resource::<ImportState>().add_systems(Startup,(setup,setup_ui)).add_systems(Update,(camera,editor_input,poll_import,map_ui)).run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().add_systems(Startup,(setup,setup_ui,street_ui)).add_systems(Update,(editor_input,map_ui,poll_import,street_input,rebuild_streets,preview_street,camera).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -73,11 +75,11 @@ fn osm(lat:f64,lon:f64)->Result<Osm,String>{
     }
     Err(error)
 }
-fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>){
+fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>){
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
-    let asphalt=material(&mut a,[0.15,0.16,0.17],0.96);
-    let paving=material(&mut a,[0.58,0.56,0.51],0.9);
-    let paint=material(&mut a,[0.88,0.86,0.75],0.8);
+    
+    
+    
     let wall=material(&mut a,[0.72,0.65,0.55],0.88);
     let glass=material(&mut a,[0.12,0.24,0.31],0.25);
     let roof=material(&mut a,[0.30,0.31,0.32],0.82);
@@ -85,42 +87,13 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     c.insert_resource(AmbientLight{color:Color::srgb(0.78,0.85,1.),brightness:350.,..default()});
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
     c.spawn((Camera3d::default(),Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
-    let args:Vec<String>=std::env::args().collect();
-    if args.len()==3 {
-        if let (Ok(lat),Ok(lon))=(args[1].parse::<f64>(),args[2].parse::<f64>()){
-            match osm(lat,lon){
-                Ok(data)=>{
-                    for way in data.elements{
-                        let Some(tags)=way.tags else{continue};let Some(coords)=way.geometry else{continue};
-                        let mut poly:Vec<Vec2>=coords.iter().map(|p|Vec2::new(((p.lon-lon)*111320.*lat.to_radians().cos()) as f32,((lat-p.lat)*111132.) as f32)).collect();
-                        if tags.contains_key("building"){
-                            if poly.first()==poly.last(){poly.pop();}
-                            let h=tags.get("height").and_then(|s|s.trim_end_matches(" m").parse::<f32>().ok()).or_else(||tags.get("building:levels").and_then(|s|s.parse::<f32>().ok()).map(|n|n*3.2)).unwrap_or(9.);
-                            if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));}
-                        }else if tags.contains_key("highway"){
-                            let w=match tags["highway"].as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
-                            for pair in poly.windows(2){road(&mut c,&mut m,asphalt.clone(),pair[0],pair[1],w,0.02);}
-                        }
-                    }
-                    return
-                },Err(e)=>eprintln!("OSM import failed: {e}; displaying demo")
-            }
-        }
-    }
-    // Street frontage parcels: separate footprints, courtyard voids and floor rhythm.
+    let mut demo=Vec::new();
     for i in -2..=2{
         let x=i as f32*64.;
-        road(&mut c,&mut m,paving.clone(),Vec2::new(x,-160.),Vec2::new(x,160.),14.,0.01);
-        road(&mut c,&mut m,asphalt.clone(),Vec2::new(x,-160.),Vec2::new(x,160.),9.,0.06);
-        road(&mut c,&mut m,paving.clone(),Vec2::new(-160.,x),Vec2::new(160.,x),14.,0.01);
-        road(&mut c,&mut m,asphalt.clone(),Vec2::new(-160.,x),Vec2::new(160.,x),9.,0.06);
-        for j in -15..=15{
-            let z=j as f32*10.;
-            if (z/64.).round().mul_add(-64.,z).abs()<9.{continue}
-            cube(&mut c,&mut m,paint.clone(),Vec3::new(x,0.095,z),Vec3::new(0.13,0.015,3.));
-            cube(&mut c,&mut m,paint.clone(),Vec3::new(z,0.095,x),Vec3::new(3.,0.015,0.13));
-        }
+        demo.push(Street{points:vec![Vec2::new(x,-160.),Vec2::new(x,160.)],lanes:2,lane_width:3.25,sidewalk:2.,name:format!("North street {}",i+3)});
+        demo.push(Street{points:vec![Vec2::new(-160.,x),Vec2::new(160.,x)],lanes:2,lane_width:3.25,sidewalk:2.,name:format!("East street {}",i+3)});
     }
+    streets.replace(demo);
     for i in -2_i32..2{for j in -2_i32..2{
         let center=Vec2::new(i as f32*64.+32.,j as f32*64.+32.);
         for side in [-1.,1.] {for k in 0_i32..3{
@@ -137,10 +110,14 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         }}
     }}
 }
-fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>){
+fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<&mut Transform,With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>){
+    if import.map_open{for _ in motion.read(){}for _ in scroll.read(){}return}
+    let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
+    let ctrl=keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
     for e in motion.read(){
-        if buttons.pressed(MouseButton::Right){orbit.yaw-=e.delta.x*0.0018;orbit.pitch=(orbit.pitch+e.delta.y*0.0018).clamp(0.15,1.5);}
-        if buttons.pressed(MouseButton::Middle){
+        if buttons.pressed(MouseButton::Right)&&!shift&&!ctrl{orbit.yaw-=e.delta.x*0.0018;orbit.pitch=(orbit.pitch+e.delta.y*0.0018).clamp(0.15,1.5);}
+        if buttons.pressed(MouseButton::Right)&&ctrl&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(15.,2000.);}
+        if buttons.pressed(MouseButton::Middle)||(buttons.pressed(MouseButton::Right)&&shift){
             let right=Vec3::new(orbit.yaw.cos(),0.,-orbit.yaw.sin());
             let forward=Vec3::new(orbit.yaw.sin(),0.,orbit.yaw.cos());
             let scale=orbit.distance*0.0009;
