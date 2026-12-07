@@ -27,8 +27,8 @@ pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stall
 #[derive(Clone,Copy)]
 enum Pick{Zone(usize),Parking(usize),Structure(usize),Stop(usize)}
 #[derive(Resource)]
-pub struct Planning{pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub workspace:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8}
-impl Default for Planning{fn default()->Self{Self{tool:PlanTool::None,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,workspace:0,stats_tab:0,stats_filter:0,last_quality:255}}}
+pub struct Planning{pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub workspace:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64}
+impl Default for Planning{fn default()->Self{Self{tool:PlanTool::None,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,workspace:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.}}}
 impl Planning{pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.tool=t;self.draft.clear();self.selected=None;}}pub fn clear(&mut self){*self=Self::default();}fn delete(&mut self){if let Some(p)=self.selected.take(){match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);}}self.dirty=true;}}}
 #[derive(Component)]pub struct PlanMesh;
 fn poly(p:&[Vec2])->Polygon<f64>{let mut c=p.iter().map(|p|GCoord{x:p.x as f64,y:p.y as f64}).collect::<Vec<_>>();if let Some(first)=c.first().copied(){if c.last()!=Some(&first){c.push(first);}}Polygon::new(LineString::new(c),vec![])}
@@ -91,7 +91,7 @@ impl BoxBatch{
         let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_indices(Indices::U32(self.indices));c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
     }
 }
-fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{for o in obstacles{if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));}}region}
+fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{let Some(bounds)=region.bounding_rect()else{return region};for o in obstacles{if let Some(b)=o.bounding_rect(){if b.min().x>bounds.max().x||b.max().x<bounds.min().x||b.min().y>bounds.max().y||b.max().y<bounds.min().y{continue}}if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));if region.0.is_empty(){break}}}region}
 fn bounds(p:&Polygon<f64>)->Option<(Vec2,Vec2)>{let r=p.bounding_rect()?;Some((Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)))}
 fn road_obstacles(streets:&StreetEditor)->Vec<Polygon<f64>>{
     super::streets::road_exclusion_shapes(&streets.streets).iter().map(|v|if valid(v){poly(v)}else{geo::MultiPoint::new(v.iter().map(|p|geo::Point::new(p.x as f64,p.y as f64)).collect()).convex_hull()}).filter(|p|p.unsigned_area()>0.01).collect()
@@ -102,8 +102,13 @@ fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>){
     if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
-    let mut metrics=PlanMetrics::default();let mut obstacles=road_obstacles(&streets);
-    obstacles.extend(plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)));
+    let mut metrics=PlanMetrics::default();
+    if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
+    let mut obstacles=plan.road_cache.clone();
+    let mut existing_count=0;let mut existing_area=0.;
+    for p in plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)){let area=clip(&p).unsigned_area();if area>0.01{existing_count+=1;existing_area+=area;}obstacles.push(p);}
+    plan.existing_count=existing_count;plan.existing_area=existing_area;
+    plan.mobility_cache=mobility_metrics(&streets,boundary.as_ref());
     for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,[0.33,0.48,0.26],0.97);
     let roof=material(&mut a,[0.34,0.35,0.37],0.9);let tree=material(&mut a,[0.19,0.37,0.17],0.95);let bark=material(&mut a,[0.30,0.23,0.16],0.95);let trunk=m.add(Cylinder::new(0.13,2.4));let crown=m.add(Sphere::new(1.));
@@ -196,8 +201,8 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let mut candidates=vec![];
             for component in available.0.clone(){
                 let Some((lo,hi))=bounds(&component)else{continue};let mut strips=MultiPolygon(vec![]);
-                let mut x=lo.x+module/2.;while x<hi.x{strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(x-fw/2.,lo.y-1.),Vec2::new(x+fw/2.,hi.y+1.))]));x+=module;}
-                let mut y=lo.y+module/2.;while y<hi.y{strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(lo.x-1.,y-fw/2.),Vec2::new(hi.x+1.,y+fw/2.))]));y+=module;}
+                let mut x=lo.x+((hi.x-lo.x)/2.).min(module/2.);while x<hi.x{strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(x-fw/2.,lo.y-1.),Vec2::new(x+fw/2.,hi.y+1.))]));x+=module;}
+                let mut y=lo.y+((hi.y-lo.y)/2.).min(module/2.);while y<hi.y{strips=strips.union(&MultiPolygon(vec![rect(Vec2::new(lo.x-1.,y-fw/2.),Vec2::new(hi.x+1.,y+fw/2.))]));y+=module;}
                 let access=MultiPolygon(vec![component.clone()]).intersection(&strips);
                 // Keep the largest connected internal access component.
                 let access=access.0.into_iter().max_by(|a,b|a.unsigned_area().total_cmp(&b.unsigned_area()));
@@ -209,9 +214,10 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
                         let gap=fw.max(4.);let mid=(inner_lo+inner_hi)/2.;
                         for (a,b) in [(inner_lo,Vec2::new(mid.x-gap/2.,inner_lo.y+depth)),(Vec2::new(mid.x+gap/2.,inner_lo.y),Vec2::new(inner_hi.x,inner_lo.y+depth)),(Vec2::new(inner_lo.x,inner_hi.y-depth),inner_hi),(Vec2::new(inner_lo.x,inner_lo.y+depth+1.),Vec2::new(inner_lo.x+depth,inner_hi.y-depth-1.)),(Vec2::new(inner_hi.x-depth,inner_lo.y+depth+1.),Vec2::new(inner_hi.x,inner_hi.y-depth-1.))]{if (b-a).min_element()>=4.{let p=rect(a,b);if block.contains(&p){candidates.push((a,b));}}}
                     }else{
-                        let cell=match spec.morphology{Morphology::Corridor=>Vec2::new(step*2.0,step*0.85),Morphology::Cluster=>Vec2::splat(step*0.85),_=>Vec2::splat(step)};
+                        let cell=match spec.morphology{Morphology::Corridor=>Vec2::new(step*2.0,step*0.85),Morphology::Cluster=>Vec2::splat(step*2.0),_=>Vec2::splat(step)};
                         let mut k=0_u32;grid(block,cell,0.,|a,b|{k+=1;let r=spec.seed.wrapping_add(k.wrapping_mul(2654435761));let u=((r>>8)&255) as f32/255.;let v=((r>>16)&255) as f32/255.;
-                            let (a,b)=match spec.morphology{Morphology::Point=>{let center=(a+b)/2.;let half=cell.min_element()*0.22;(center-Vec2::splat(half),center+Vec2::splat(half))},Morphology::Random=>{let shrink=Vec2::new(mrg+u*2.,mrg+v*2.);(a+shrink,b-shrink)},Morphology::Cluster=>{if k%5==0{return}let d=Vec2::new(mrg*0.6,mrg*0.6);(a+d,b-d)},_ =>(a+Vec2::splat(mrg),b-Vec2::splat(mrg))};
+                            if spec.morphology==Morphology::Cluster{let mid=(a+b)/2.;let width=(cell.x*0.28).max(4.);for sx in [-1.,1.]{for sy in [-1.,1.]{let center=mid+Vec2::new(sx,sy)*cell.x*0.24;let a=center-Vec2::splat(width/2.);let b=center+Vec2::splat(width/2.);if block.contains(&rect(a,b)){candidates.push((a,b));}}}return;}
+                            let (a,b)=match spec.morphology{Morphology::Point=>{let center=(a+b)/2.;let half=cell.min_element()*0.22;(center-Vec2::splat(half),center+Vec2::splat(half))},Morphology::Random=>{let shrink=Vec2::new(mrg+u*2.,mrg+v*2.);let shift=Vec2::new((u-0.5)*mrg,(v-0.5)*mrg);(a+shrink+shift,b-shrink+shift)},Morphology::Cluster=>unreachable!(),_ =>(a+Vec2::splat(mrg),b-Vec2::splat(mrg))};
                             if (b-a).min_element()>=4.&&block.contains(&rect(a,b)){candidates.push((a,b));}
                         });
                     }
@@ -294,6 +300,11 @@ fn clipped_length(a:Vec2,b:Vec2,region:Option<&Polygon<f64>>)->f32{
     }ts.sort_by(f32::total_cmp);ts.dedup_by(|a,b|(*a-*b).abs()<0.00001);
     ts.windows(2).filter(|w|{let q=a.lerp(b,(w[0]+w[1])/2.);region.intersects(&geo::Point::new(q.x as f64,q.y as f64))}).map(|w|(w[1]-w[0])*len).sum()
 }
+fn mobility_metrics(streets:&StreetEditor,boundary:Option<&Polygon<f64>>)->[f64;12]{
+    let(mut len,mut lane,mut bus,mut brt,mut bike,mut lrt,mut rail,mut walk,mut parking,mut green,mut area,mut lights)=(0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64);
+            for s in &streets.streets{let l=s.points.windows(2).map(|w|clipped_length(w[0],w[1],boundary) as f64).sum::<f64>();let p=&s.profile;len+=l;lane+=l*p.lanes as f64;if p.brt{brt+=l*2.}else if p.bus{bus+=l*2.}if p.bike>0.{bike+=l*2.}if p.rail==1{lrt+=l;}if p.rail==2{rail+=l;}walk+=l*p.sidewalk as f64*2.;parking+=l*p.parking as f64*2.;green+=l*p.green as f64*2.;area+=l*p.total() as f64;if p.lamps{lights+=l/p.lamp_spacing as f64;}}
+    [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]
+}
 fn chart(ui:&mut egui::Ui,rows:&[(&str,f64)],unit:&str){
     let max=rows.iter().map(|x|x.1).fold(0_f64,f64::max).max(0.001);
     for &(name,val) in rows{ui.horizontal(|ui|{ui.label(name);ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.monospace(format!("{val:.2} {unit}"));});});ui.add(egui::ProgressBar::new((val/max) as f32).desired_width(ui.available_width())).on_hover_text(format!("{name}: {val:.3} {unit}"));}
@@ -305,8 +316,7 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
         ui.horizontal(|ui|{ui.selectable_value(&mut plan.stats_tab,0,"Mobility");ui.selectable_value(&mut plan.stats_tab,1,"Land use");});
         ui.separator();egui::ScrollArea::vertical().max_height(560.).show(ui,|ui|{
         if plan.stats_tab==0{
-            let(mut len,mut lane,mut bus,mut brt,mut bike,mut lrt,mut rail,mut walk,mut parking,mut green,mut area,mut lights)=(0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64);
-            for s in &streets.streets{let l=s.points.windows(2).map(|w|clipped_length(w[0],w[1],boundary.as_ref()) as f64).sum::<f64>();let p=&s.profile;len+=l;lane+=l*p.lanes as f64;if p.brt{brt+=l*2.}else if p.bus{bus+=l*2.}if p.bike>0.{bike+=l*2.}if p.rail==1{lrt+=l;}if p.rail==2{rail+=l;}walk+=l*p.sidewalk as f64*2.;parking+=l*p.parking as f64*2.;green+=l*p.green as f64*2.;area+=l*p.total() as f64;if p.lamps{lights+=l/p.lamp_spacing as f64;}}
+            let [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]=plan.mobility_cache;
             let junctions=streets.junctions_inside(boundary.as_ref());
             ui.heading(format!("{:.2} km",len/1000.));ui.label(format!("{junctions} junctions · {} stops · {lights:.0} estimated lamps",plan.metrics.stops));ui.label(format!("{:.2} ha gross right-of-way",area/10000.));
             if let Some(b)=&boundary{ui.label(format!("{:.2} km/km² centerline density",len*1000./b.unsigned_area().max(1.)));}
@@ -318,7 +328,8 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
             let(mut gross,mut net,mut floor,mut green,mut footprint,mut fire)=(0_f64,0_f64,0_f64,0_f64,0_f64,0_f64);let mut buildings=0;
             for (i,z) in plan.metrics.zones.iter().enumerate(){if plan.stats_filter!=0&&plan.stats_filter!=i+1{continue}gross+=z.gross;net+=z.net;floor+=z.floor;green+=z.green;footprint+=z.footprint;fire+=z.fire_area;buildings+=z.buildings;}
             ui.heading(format!("{:.2} FAR",floor/gross.max(1.)));ui.label(format!("{buildings} buildings · {floor:.0} m² floor area"));chart(ui,&[("Building footprint",footprint/10000.),("Dedicated green",green/10000.),("Fire access",fire/10000.),("Other net area",(net-footprint-green-fire).max(0.)/10000.),("Excluded",(gross-net).max(0.)/10000.)],"ha");
-            ui.separator();ui.label(format!("Parking: {} stalls / {:.0} m²",plan.metrics.stalls,plan.metrics.parking_area));ui.small("Parking totals refer to the full project boundary, not the zone filter.");
+            ui.separator();ui.label(format!("Existing buildings: {} footprints / {:.0} m²",plan.existing_count,plan.existing_area));ui.label(format!("Parking: {} stalls / {:.0} m²",plan.metrics.stalls,plan.metrics.parking_area));ui.small("Existing buildings and parking totals refer to the full project boundary, not the zone filter.");
+            ui.separator();ui.strong("FAR by zone");for (i,m) in plan.metrics.zones.iter().enumerate(){if m.gross<=0.01{continue}let target=plan.zones[i].spec.far as f64;let actual=m.floor/m.gross;if ui.selectable_label(plan.stats_filter==i+1,format!("Zone {} · {}  {actual:.2} / {target:.2}",i+1,plan.zones[i].spec.use_type.name())).clicked(){plan.stats_filter=i+1;}ui.add(egui::ProgressBar::new((actual/target.max(0.01)).clamp(0.,1.) as f32).desired_width(ui.available_width())).on_hover_text("Achieved FAR / target FAR");}
         }});
     });plan.stats_open=open;
 }
