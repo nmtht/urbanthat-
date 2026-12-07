@@ -24,9 +24,9 @@ pub struct StreetEditor{
     pub hour:f32,pub shown_hour:f32,pub ui_blocked:bool,pub keyboard_blocked:bool,
     pub undo:Vec<Vec<Street>>,pub redo:Vec<Vec<Street>>,
     drag_vertex:Option<usize>, pub profile_drag:bool,
-    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,
+    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![]}}}
+impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![]}}}
 impl StreetEditor{
     pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){if self.undo.len()>=24{self.undo.remove(0);}self.undo.push(self.streets.clone());self.redo.clear();}
@@ -41,6 +41,10 @@ impl StreetEditor{
 
 pub fn closest(p:Vec2,a:Vec2,b:Vec2)->Vec2{let d=b-a;a+d*((p-a).dot(d)/d.length_squared().max(0.00001)).clamp(0.,1.)}
 impl StreetEditor{
+    pub fn junctions_inside(&self,region:Option<&geo::Polygon<f64>>)->usize{
+        use geo::Intersects;
+        if let Some(p)=region{self.junction_points.iter().filter(|v|p.intersects(&geo::Point::new(v.x as f64,v.y as f64))).count()}else{self.junction_count}
+    }
     pub fn snap_point(&self,p:Vec2,skip:Option<usize>,edges:bool)->Vec2{
         if !self.snap_enabled{return p}let mut best=p;let mut distance=self.snap_radius;
         let mut offer=|q:Vec2,priority:f32|{let d=p.distance(q)*priority;if d<distance{best=q;distance=d;}};
@@ -187,7 +191,7 @@ fn gaps(s:&Segment,nodes:&[Junction],layer:i32)->Vec<(f32,f32)>{
     blocked.sort_by(|a,b|a.0.total_cmp(&b.0));let mut cursor:f32=0.;let mut out=vec![];for (a,b) in blocked{if a>cursor+0.02{out.push((cursor,a));}cursor=cursor.max(b);}if cursor<s.len-0.02{out.push((cursor,s.len));}out
 }
 pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<StreetMesh>>){
-    if !state.dirty{return}state.dirty=false;for e in &old{c.entity(e).despawn();}
+    if !state.dirty||state.ui_dragging{return}state.dirty=false;for e in &old{c.entity(e).despawn();}
     let mut batches:[Batch;10]=std::array::from_fn(|_|Batch::default());
     let mut segs=vec![];
     for (i,s) in state.streets.iter().enumerate(){let mut off=0.;for w in s.points.windows(2){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});}off+=len;}}
