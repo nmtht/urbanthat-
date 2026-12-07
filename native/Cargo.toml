@@ -13,3 +13,5 @@ ureq = "2.12"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 bevy_egui = "0.31.1"
+
+geo = "0.29"
