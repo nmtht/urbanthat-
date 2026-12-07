@@ -70,6 +70,27 @@ fn complete(plan:&mut Planning,streets:&StreetEditor){
         _=>return
     }plan.dirty=true;plan.notice="Geometry created".into();plan.set_tool(PlanTool::Select);
 }
+fn ray_triangle(origin:Vec3,dir:Vec3,a:Vec3,b:Vec3,c:Vec3)->Option<f32>{
+    let e=b-a;let f=c-a;let h=dir.cross(f);let det=e.dot(h);if det.abs()<0.000001{return None}
+    let u=(origin-a).dot(h)/det;if !(0.0..=1.0).contains(&u){return None}
+    let q=(origin-a).cross(e);let v=dir.dot(q)/det;if v<0.||u+v>1.{return None}
+    let t=f.dot(q)/det;if t>=0.{Some(t)}else{None}
+}
+fn pick_elevated(origin:Vec3,ray:Vec3,plan:&Planning)->Option<Pick>{
+    let mut best=None;let mut distance=f32::INFINITY;
+    for (i,s) in plan.structures.iter().enumerate(){if s.kind==PlanTool::Tunnel{continue}
+        let len=s.a.distance(s.b);if len<1.{continue}let dir=(s.b-s.a)/len;let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total()/2.;
+        let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);let steps=(len/4.).ceil().clamp(8.,180.) as usize;
+        let at=|t:f32,side:f32,dy:f32|{let p=s.a+dir*t+n*side*width;Vec3::new(p.x,ramp_height(t,len,ramp,s.height)+0.19+dy,p.y)};
+        for j in 0..steps{
+            let t0=len*j as f32/steps as f32;let t1=len*(j+1) as f32/steps as f32;
+            let l=at(t0,-1.,0.);let r=at(t0,1.,0.);let ll=at(t1,-1.,0.);let rr=at(t1,1.,0.);
+            let mut quads=vec![[l,r,rr,ll]];
+            for side in [-1.,1.]{quads.push([at(t0,side,-s.deck),at(t0,side,0.),at(t1,side,0.),at(t1,side,-s.deck)]);}
+            for [a,b,c,d] in quads{for tri in [[a,b,c],[a,c,d]]{if let Some(t)=ray_triangle(origin,ray,tri[0],tri[1],tri[2]){if t<distance{distance=t;best=Some(Pick::Structure(i));}}}}
+        }
+    }best
+}
 fn pick_object(p:Vec2,plan:&Planning,streets:&StreetEditor)->Option<Pick>{
     let point=geo::Point::new(p.x as f64,p.y as f64);
     if let Some((i,_))=plan.stops.iter().enumerate().find(|(_,s)|stop_location(s.p,s.mode,streets).is_some_and(|(q,_)|q.distance(p)<4.)){return Some(Pick::Stop(i))}
@@ -105,7 +126,8 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if keys.just_pressed(KeyCode::Enter)&&matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary){complete(plan,streets);}
     }
     if plan.tool==PlanTool::None{return}
-    let pointer=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;let dy=ray.direction.y;if dy.abs()<0.00001{return None}let k=-ray.origin.y/dy;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))});
+    let view_ray=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{let (cam,t)=camera.get_single().ok()?;cam.viewport_to_world(t,p).ok()});
+    let pointer=view_ray.as_ref().and_then(|ray|{let dy=ray.direction.y;if dy.abs()<0.00001{return None}let k=-ray.origin.y/dy;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))});
     if mouse.just_released(MouseButton::Left){if let Some((_,points))=plan.drag.take(){if !streets.ui_blocked{plan.apply_vertices(streets,points);}return}}
     if streets.ui_blocked{plan.hover=None;return}
     plan.hover=pointer.and_then(|p|if plan.tool==PlanTool::Stop{stop_location(p,plan.stop_mode,streets).map(|v|v.0)}else{Some(streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary)))});
@@ -119,7 +141,7 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if plan.tool==PlanTool::Vertex{
             let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<8.{plan.drag=Some((j,points));return}}
         }
-        plan.selected=pick_object(p,plan,streets);streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
+        plan.selected=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan)).or_else(||pick_object(p,plan,streets));streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
     }
     if plan.tool==PlanTool::Stop{
         if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Click a compatible street or rail corridor with enough platform length.".into();}return
@@ -442,9 +464,13 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             if spec.morphology==Morphology::Perimeter{
                 let cap=(max_foot-reserved_foot).max(0.).min(target);
                 let (ring,access,garden)=perimeter_layout(part,spec,cap);
-                reserved_foot+=ring.iter().map(|p|p.unsigned_area()).sum::<f64>();footprints.extend(ring);
+                reserved_foot+=ring.iter().map(|p|p.unsigned_area()).sum::<f64>();
+                let remaining=MultiPolygon(vec![part.clone()]).difference(&MultiPolygon(ring.clone())).difference(&access).difference(&garden);
+                let existing_green:f64=green_areas.iter().map(|p:&Polygon<f64>|p.unsigned_area()).sum();
+                let extra=take_green(&remaining,(target_green-existing_green-garden.unsigned_area()).max(0.));
+                footprints.extend(ring);
                 for area in access.0{zm.fire_area+=area.unsigned_area();flat(&mut c,&mut m,&area,0.085,&asphalt);}
-                green_areas.extend(garden.0);continue
+                green_areas.extend(garden.0);green_areas.extend(extra.0);continue
             }
             let available=MultiPolygon(vec![part.clone()]);
             let already:f64=green_areas.iter().map(|p|p.unsigned_area()).sum();
@@ -607,5 +633,12 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
     let len=150.;let ramp=50.;let h=|t|ramp_height(t,len,ramp,7.);
     assert_eq!(h(0.),0.);assert_eq!(h(50.),7.);assert_eq!(h(150.),0.);assert!(h(0.01)<0.0001);
     assert!(sweep_section(Vec2::ZERO,Vec2::X,len,50,0.,10.,-0.8,0.,h).is_some());
+}
+
+#[test]fn bridge_ray_pick(){
+    let mut plan=Planning::default();
+    plan.structures.push(Structure{a:Vec2::ZERO,b:Vec2::new(120.,0.),height:8.,kind:PlanTool::Bridge,profile:Profile::default(),span:24.,pier_width:1.6,deck:0.8,grade:6.,railing:true,style:0});
+    assert!(matches!(pick_elevated(Vec3::new(60.,100.,0.),-Vec3::Y,&plan),Some(Pick::Structure(0))));
+    assert!(pick_elevated(Vec3::new(60.,100.,40.),-Vec3::Y,&plan).is_none());
 }
 }
