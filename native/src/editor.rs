@@ -115,7 +115,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
         match result{
             Err(e)=>state.status=format!("Import failed: {e}"),
             Ok((lat,lon,data))=>{
-                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();
+                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut footprints=Vec::new();
                 let wall=material(&mut a,[0.72,0.68,0.61],0.88);
                 
                 
@@ -126,7 +126,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         if poly.first()!=poly.last(){continue}
                         poly.pop();poly.dedup();
                         let h=tags.get("height").and_then(|s|s.trim().trim_end_matches('m').trim().parse::<f32>().ok()).or_else(||tags.get("building:levels").and_then(|s|s.parse::<f32>().ok()).map(|n|n*3.2)).unwrap_or(9.);
-                        if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));buildings+=1;}
+                        if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));footprints.push(poly);buildings+=1;}
                     }else if let Some(kind)=tags.get("highway"){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
                         if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{points:poly,profile:Profile{lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
@@ -134,7 +134,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                     }
                 }
                 if buildings+roads>0{
-                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();
+                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();plan.existing_footprints=footprints;
                     orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Imported {buildings} buildings / {roads} roads");
                 }else{state.status="No supported OSM geometry; previous scene retained".into();}
