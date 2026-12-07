@@ -14,27 +14,33 @@ For verification:
 cargo check --manifest-path native/Cargo.toml
 cargo test --manifest-path native/Cargo.toml
 ```
+The editor starts with empty terrain. Import map is optional.
 
-## Navigation
-Perspective view: right-drag orbit, Shift+right-drag pan in the view plane, Cmd+right-drag zoom (Ctrl alternative), Option+middle-drag orbit, wheel or trackpad scroll zoom. WASD moves the camera horizontally in view-relative directions, Shift accelerates. Keyboard motion is disabled while editing text or using a modal.
+## Workspaces
+- **Mobility:** Select (V), Straight (R, two clicks), Curve (C, three points), Freehand (F, drag), Edit nodes (M), transit stops and surface parking. Select an existing street to edit it. Set the default cross-section before drawing.
+- **Structures:** bridge, viaduct, tunnel and object inspector. Set the height, target ramp grade, pier spacing/width, deck thickness, barriers, structural style and cross-section before drawing two points. Inspect an existing structure to modify its parameters and endpoint coordinates. Girder, cable-stayed and side-truss conceptual forms.
+- **Land use:** zone drawing and inspection. Choose land use, typology, FAR, height, floor height, coverage, setback, green share, lot module and internal access width. Enter or click the first vertex to finish the polygon.
+- **Project:** draw a project boundary and press Enter. It scopes analytics and clips generated zoning/parking geometry. Context outside the boundary remains visible. Clear boundary for whole-scene metrics. Define the boundary after OSM import because import replaces scene content.
 
-## Streets
-Select (V), Straight (R, two clicks), Curve (C, three points), Freehand (F, drag), Edit nodes (M), Delete. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo/redo street operations. Right inspector edits general and dedicated bus lanes, parking, planted verges, sidewalks, corner curvature and lamp spacing (6–60 m). The Snapping section controls endpoints, intersections, midpoints, centerlines, road edges for land tools and optional metric grid. Rounded junctions adapt approach length to acute angles and fall back to a convex hull if a sampled boundary self-intersects. This is still a conceptual street geometry model, not an engineering design solver.
+## Mobility and navigation
+Perspective: right-drag orbit, Shift+right-drag pan, Cmd/Ctrl+right-drag zoom, Option+middle-drag orbit, wheel or trackpad scroll zoom. WASD moves the camera horizontally in view-relative directions, Shift accelerates. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo/redo street operations. Escape cancels the tool.
+Street profiles support automobile lanes, bus lanes, BRT (two 3.75 m lanes), two cycle tracks with independent width control per profile (symmetric), two-track light rail or heavy rail, sidewalks, parking and planting. Select the Railway preset for a rail-only alignment. Rail geometry is schematic and not a turnout or signalling design. Stops support bus, BRT, light rail and rail platform lengths and shelters. Snap controls: endpoints, intersections, midpoints, centerlines, road edges and grid.
+OSM import includes basic rail, light_rail, tram and subway ways; individual OSM track ways are simplified to corridor profiles and may overrepresent tracks.
 
-## Structures
-Bridge / Viaduct / Tunnel: choose tool, set deck height or depth, then click two endpoints. Bridge and viaduct geometry has approach ramps, railings and support columns. Tunnel has an underground alignment mesh and toggleable surface overlay with schematic portals. No terrain excavation or full road-graph integration yet. Short structures may require steeper ramps than the nominal 8%; verify grades separately.
+## Generation
+Five conceptual morphologies: perimeter courtyard blocks, seeded variable footprints, point buildings, elongated corridor buildings and clustered groups. Fifth mode (cluster) was selected as a design default. Roads/junctions, existing footprints and prior allocations are excluded. Dedicated green polygons are reserved, followed by internal access corridors. Larger sites use connected orthogonal grids within each buildable component; narrow sites use an edge lane. The largest connected internal access polygon is retained. Building footprints are checked against the remaining region, with FAR, setbacks, height and coverage limits. Building floor area is distributed across selected footprints. Actual FAR may be below target.
+Internal access is conceptual only: connection to public roads, emergency vehicle turning radius, gradient, and regulatory fire-service access are not validated. Nonrectangular sites may yield incomplete perimeter forms or no buildings where constraints cannot be met.
 
-## Land use
-Draw zone: choose land use and metrics (residential, mixed, commercial, industrial, park, public), click polygon vertices, finish with Enter or click the first point. Inspect land / structures to select and edit metrics or delete the object. Roads and their junctions are excluded by polygon differences. Existing demo/OSM building footprints and previously allocated zones are preserved. Elevated corridors and tunnel entrances are also protected. Dedicated green polygons are allocated first, then rectangular lot modules and building footprints are placed wholly within the remaining buildable polygon, respecting setbacks, coverage, height and FAR. This is a conservative layout generator, not parcel cadastre or a frontage-aware building typology solver. Actual FAR may be below target.
-Surface parking: draw a polygon, finish with Enter. Generates stalls 2.7 × 5.2 m and central aisles in admissible parts of the site. No access/turning validation.
-Analytics: open from top bar. Includes centerline and lane lengths, junctions, gross street area, estimated lamps, structure lengths, zone area, floor area, achieved FAR, green area and parking capacity. Road areas are gross approximations (junction overlaps not deducted).
+## Analytics
+Open Analytics from the top bar. Switch Mobility / Land use. Road lengths are clipped to the project polygon, junctions and stops counted within it, zoning/parking metrics are generated inside it. Chart bars have tooltips; land use has zone selection and achieved/target FAR comparisons. Existing footprint totals are reported separately. Street profile area and lamp counts are gross estimates, not a unioned cadastral area; bridge/viaduct and tunnel lengths are reported separately.
 
-## Lighting
-Continuous time slider. Night light gain controls lamp intensity; up to 128 nearby lights are active, with all poles retained. Ambient light is enhanced at night. Lighting is artistic, not a photometric simulation.
+## Graphics
+Low: no dynamic street lights, trees or solar shadows. Medium: shadows, vegetation, up to 48 nearby active lights. High: up to 128 nearby lights, procedural tiled surface materials, sleeper detail, facade glazing geometry and finer structure mesh segments. Dawn/dusk use continuous solar elevation, warm twilight colour, enhanced ambient illumination and light intensity. Material textures are illustrative, not calibrated scanned PBR assets. No guaranteed FPS benchmark.
+Performance: shared street material batches, cached procedural textures and road exclusion polygons, cached mobility totals, batched building walls/roofs/glazing, no mesh rebuild just for street selection, deferred expensive updates during slider drags. Geometry changes still rebuild the full relevant layer.
 
 ## Limitations
-- Symmetric street profiles; no detailed traffic simulation or exact tangent circular fillets. Very short or tightly clustered junctions may still need geometry refinement.
-- Structures are separate conceptual objects, not integrated into a routable 3D network. OSM bridge/tunnel layers filter intersection detection but do not yet infer real elevation.
-- Zoning and structures do not yet share the street undo stack. Importing another OSM area replaces the current scene and clears planning objects. No project save/load.
+- Symmetric profiles; no detailed traffic simulation, routable lane graph, exact railway turnout geometry or exact civil engineering fillets. Very short or tightly clustered junctions may still need geometry refinement.
+- Structures are separate conceptual objects, not integrated into a routable 3D network. No terrain excavation; short ramps can exceed requested design grade. Deck structural styles are illustrative, not load-bearing designs.
+- Zoning and structures do not yet share the street undo stack. No project save/load.
 - OSM raster picker displays one tile at a time; import covers a fixed area around chosen coordinates. OSM attribution: https://www.openstreetmap.org/copyright
-- New geometry tests include acute and T junctions, profile widths and road subtraction. GitHub Actions macOS/Linux build workflow exists; this revision has not been locally compiled or visually verified.
+- Tests include acute and T junctions, profile widths, polygon subtraction, boundary-clipped lengths and building mesh batching. GitHub Actions macOS/Linux build workflow exists; this revision has not been locally compiled or visually verified.
