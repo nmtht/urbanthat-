@@ -24,9 +24,9 @@ pub struct StreetEditor{
     pub hour:f32,pub shown_hour:f32,pub ui_blocked:bool,pub keyboard_blocked:bool,
     pub undo:Vec<Vec<Street>>,pub redo:Vec<Vec<Street>>,
     drag_vertex:Option<usize>, pub profile_drag:bool,
-    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,surface_textures:std::collections::HashMap<u32,Handle<Image>>,
+    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,surface_textures:std::collections::HashMap<u32,Handle<Image>>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new()}}}
+impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new()}}}
 impl StreetEditor{
     pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){if self.undo.len()>=24{self.undo.remove(0);}self.undo.push(self.streets.clone());self.redo.clear();}
@@ -58,7 +58,7 @@ impl StreetEditor{
         }best
     }
 }
-fn select(p:Vec2,streets:&[Street])->Option<usize>{streets.iter().enumerate().filter_map(|(i,s)|{let d=s.points.windows(2).map(|w|closest(p,w[0],w[1]).distance(p)).fold(f32::INFINITY,f32::min);(d<s.profile.total()/2.+2.).then_some((i,d))}).min_by(|a,b|a.1.total_cmp(&b.1)).map(|(i,_)|i)}
+pub fn select(p:Vec2,streets:&[Street])->Option<usize>{streets.iter().enumerate().filter_map(|(i,s)|{let d=s.points.windows(2).map(|w|closest(p,w[0],w[1]).distance(p)).fold(f32::INFINITY,f32::min);(d<s.profile.total()/2.+2.).then_some((i,d))}).min_by(|a,b|a.1.total_cmp(&b.1)).map(|(i,_)|i)}
 pub fn crossing(a:Vec2,b:Vec2,c:Vec2,d:Vec2)->Option<(f32,f32)>{
     let u=b-a;let v=d-c;let den=u.perp_dot(v);if den.abs()<0.00001{return None}
     let t=(c-a).perp_dot(v)/den;let s=(c-a).perp_dot(u)/den;
@@ -71,7 +71,7 @@ fn quadratic(a:Vec2,mid:Vec2,b:Vec2)->Vec<Vec2>{
 fn smooth(mut p:Vec<Vec2>)->Vec<Vec2>{
     for _ in 0..2{if p.len()<3{break}let mut q=vec![p[0]];for w in p.windows(2){q.push(w[0].lerp(w[1],0.25));q.push(w[0].lerp(w[1],0.75));}q.push(*p.last().unwrap());p=q;}p
 }
-pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,plan:Res<Planning>){
+pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,mut plan:ResMut<Planning>){
     if import.map_open||plan.tool!=PlanTool::None{return}
     if !state.keyboard_blocked{
         for (k,t) in [(KeyCode::KeyV,Tool::Select),(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand),(KeyCode::KeyM,Tool::Vertex)]{if keys.just_pressed(k){state.set_tool(t);}}
@@ -90,7 +90,7 @@ pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:
             if mouse.just_pressed(MouseButton::Left){
                 match state.tool{
                     Tool::Select=>{state.selected=select(p,&state.streets);},
-                    Tool::Line|Tool::Curve=>{let q=state.snap_point(p,None,false);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);}},
+                    Tool::Line|Tool::Curve=>{let q=state.snap_point(p,None,false);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);plan.adopt_street(&mut state);}},
                     Tool::Freehand=>{state.draft=vec![state.snap_point(p,None,false)];},
                     Tool::Vertex=>{if let Some(i)=state.selected{let idx=state.streets[i].points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))).map(|(i,_)|i);if let Some(j)=idx{if state.streets[i].points[j].distance(p)<8.{state.checkpoint();state.drag_vertex=Some(j);}}}else{state.selected=select(p,&state.streets);state.dirty=true;}}
                 }
@@ -100,11 +100,12 @@ pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:
         }
     }
     if mouse.just_released(MouseButton::Left){
-        if state.tool==Tool::Freehand&&state.draft.len()>=2{let mut p=std::mem::take(&mut state.draft);if let Some(q)=pointer.filter(|_|!over_ui){p.push(state.snap_point(q,None,false));}state.add(smooth(p));}else if state.tool==Tool::Freehand{state.draft.clear();}
+        if state.tool==Tool::Freehand&&state.draft.len()>=2{let mut p=std::mem::take(&mut state.draft);if let Some(q)=pointer.filter(|_|!over_ui){p.push(state.snap_point(q,None,false));}state.add(smooth(p));plan.adopt_street(&mut state);}else if state.tool==Tool::Freehand{state.draft.clear();}
         if state.drag_vertex.take().is_some(){state.dirty=true;}
     }
 }
-pub fn preview_street(state:Res<StreetEditor>,mut gizmos:Gizmos){
+pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizmos){
+    if plan.tool!=PlanTool::None{return}
     let color=Color::srgb(0.1,0.65,1.);let pos=|p:Vec2|Vec3::new(p.x,0.35,p.y);
     let mut p=state.draft.clone();if let Some(h)=state.hover{if !p.is_empty()&&state.tool!=Tool::Freehand{p.push(h);}}
     if state.tool==Tool::Curve&&p.len()==3{p=quadratic(p[0],p[1],p[2]);}
@@ -214,7 +215,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let pole_mat=material(&mut materials,[0.25,0.28,0.29],0.75);
     let lamp_mat=materials.add(StandardMaterial{base_color:Color::srgb(0.84,0.81,0.68),emissive:LinearRgba::new(0.25,0.20,0.10,1.),..default()});
     let pole=m.add(Cylinder::new(0.095,6.));let head=m.add(Cuboid::new(0.8,0.16,0.30));
-    let trunk=m.add(Cylinder::new(0.14,2.4));let crown=m.add(Sphere::new(1.));let bark=material(&mut materials,[0.32,0.24,0.16],0.98);let leaves=material(&mut materials,[0.26,0.40,0.20],0.95);
+    let trunk=m.add(Cylinder::new(0.14,2.4));let crown=m.add(Sphere::new(1.));let bark=material(&mut materials,[0.32,0.24,0.16],0.98);let leaves=material(&mut materials,foliage(state.season),0.95);
     
     for (i,s) in state.streets.iter().enumerate(){
         if s.points.len()<2{continue}let p=&s.profile;let core=p.core()/2.;let mut offset:f32=0.;
@@ -254,7 +255,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             offset+=len;
         }
     }
-    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if let Some(mesh)=batch.mesh(){let mat=if state.quality==2&&matches!(idx,0|1|2|3|8){let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();materials.add(StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),base_color_texture:Some(tex),perceptual_roughness:0.91,..default()})}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
+    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if state.quality==2&&matches!(idx,0|1|2|3|8){let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();materials.add(StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),base_color_texture:Some(tex),perceptual_roughness:0.91,..default()})}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
 }
 fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
     use bevy::image::{ImageAddressMode,ImageSampler,ImageSamplerDescriptor};
