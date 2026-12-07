@@ -613,7 +613,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let available=available.difference(&greens);
             for component in &available.0{
                 let (mut access,mut buildable)=local_access(component,spec,axis);
-                if let Some(link)=fire_link(&access,&streets,&fire_blockers,fire_width(spec)){let links=MultiPolygon(vec![link]);buildable=buildable.difference(&links);green_areas=MultiPolygon(green_areas).difference(&links).0;access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
+                if let Some((link,a0,b0))=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None}{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);buildable=buildable.difference(&links);green_areas=MultiPolygon(green_areas).difference(&links).0;access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
                 if let Some(pad)=turning_pad(component,&access){let pad=MultiPolygon(vec![pad]);buildable=buildable.difference(&pad);access=access.union(&pad);zm.fire_turning+=1;}
                 for area in access.0{zm.fire_area+=clip(&area).intersection(&MultiPolygon(vec![p.clone()])).unsigned_area();flat(&mut c,&mut m,&area,0.135,&asphalt);}
                 for block in &buildable.0{footprints.extend(candidates(block,spec,axis,max_foot.min(target),&mut seed));}
