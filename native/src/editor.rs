@@ -44,7 +44,7 @@ pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
         for (name,profile) in [("Local",Profile::default()),("Complete street",Profile{parking:2.25,green:1.5,..default()}),("Transit avenue",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()}),("Cycle street",Profile{bike:2.,green:1.5,..default()}),("BRT",Profile{brt:true,lanes:2,..default()}),("Tram",Profile{rail:1,lanes:2,..default()}),("Railway",Profile{rail:2,lanes:0,sidewalk:0.,lamps:false,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
     });changed
 }
-fn diagram(ui:&mut egui::Ui,p:&Profile){
+pub fn diagram(ui:&mut egui::Ui,p:&Profile){
     let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let paint=ui.painter();let mut x=rect.left();let total=p.total().max(1.);let scale=rect.width()/total;let mut band=|w:f32,c:egui::Color32|{if w>0.01{let next=x+w*scale;paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,rect.top()+8.),egui::pos2(next,rect.bottom()-8.)),2.,c);x=next;}};
     let walk=egui::Color32::from_rgb(184,179,168);let green=egui::Color32::from_rgb(111,153,95);let park=egui::Color32::from_rgb(119,126,133);let bus=egui::Color32::from_rgb(178,88,68);let road=egui::Color32::from_rgb(56,63,70);
     let cycle=egui::Color32::from_rgb(55,120,100);let rail=egui::Color32::from_rgb(135,130,120);band(p.sidewalk,walk);band(p.green,green);band(p.bike,cycle);band(p.parking,park);band(p.transit_width()/2.,bus);for i in 0..p.lanes{if i==p.lanes/2{band(p.rail_width(),rail);}band(p.lane_width-0.06,road);band(0.06,if i==p.lanes-1{road}else{egui::Color32::WHITE});}if p.lanes==0{band(p.rail_width(),rail);}band(p.transit_width()/2.,bus);band(p.parking,park);band(p.bike,cycle);band(p.green,green);band(p.sidewalk,walk);
