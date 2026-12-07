@@ -61,17 +61,17 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small(&state.status);});
         });
     });
-    egui::SidePanel::left("tools").resizable(false).exact_width(164.).show(ctx,|ui|{
+    egui::SidePanel::left("tools").resizable(false).exact_width(185.).show(ctx,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
         section(ui,"DESIGN TOOLS");
         for (tool,name,tip) in [(Tool::Select,"Select     V","Select an existing street"),(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch"),(Tool::Vertex,"Edit nodes  M","Select a street, drag its control points")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.set_tool(tool);}}
         ui.add_space(8.);if ui.add_enabled(plan.tool==PlanTool::None&&streets.selected.is_some(),egui::Button::new("Delete street")).clicked(){streets.delete();}
         tools_ui(ui,&mut plan,&mut streets);
         ui.separator();ui.small(match streets.tool{Tool::Select=>"Click any street to inspect its profile.",Tool::Line=>"Click start and end. Snaps to nearby streets.",Tool::Curve=>"Click start, a point on the curve, then end.",Tool::Freehand=>"Hold left mouse and sketch a street.",Tool::Vertex=>"Drag a point to reshape the selected street."});
         ui.add_space(12.);ui.small("Esc · Cancel tool");ui.small("Right drag · Orbit");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move / Shift faster");
-    });
+    });});
     egui::SidePanel::right("inspector").resizable(true).default_width(300.).width_range(260.0..=390.0).show(ctx,|ui|{
         egui::ScrollArea::vertical().show(ui,|ui|{
-            ui.collapsing("Snapping",|ui|{ui.checkbox(&mut streets.snap_enabled,"Enable snapping");ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=12.).suffix(" m").text("Tolerance"));ui.checkbox(&mut streets.snap_ends,"Endpoints");ui.checkbox(&mut streets.snap_center,"Centerlines");ui.checkbox(&mut streets.snap_edges,"Road edges (land tools)");ui.checkbox(&mut streets.snap_grid,"Grid");if streets.snap_grid{ui.add(egui::Slider::new(&mut streets.grid_step,1.0..=25.).suffix(" m"));}});
+            ui.collapsing("Snapping",|ui|{ui.checkbox(&mut streets.snap_enabled,"Enable snapping");ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=12.).suffix(" m").text("Tolerance"));ui.checkbox(&mut streets.snap_ends,"Endpoints");ui.checkbox(&mut streets.snap_intersections,"Junctions");ui.checkbox(&mut streets.snap_midpoints,"Midpoints");ui.checkbox(&mut streets.snap_center,"Centerlines");ui.checkbox(&mut streets.snap_edges,"Road edges (land tools)");ui.checkbox(&mut streets.snap_grid,"Grid");if streets.snap_grid{ui.add(egui::Slider::new(&mut streets.grid_step,1.0..=25.).suffix(" m"));}});
             if plan.tool!=PlanTool::None{inspector_ui(ui,&mut plan);return}
             let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
             ui.heading(if selected.is_some(){"Street inspector"}else{"New street"});
@@ -82,7 +82,7 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
         });
     });
     egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
-        ui.horizontal(|ui|{ui.label(egui::RichText::new("TIME OF DAY").strong());for (h,label) in [(6.,"Dawn"),(12.,"Noon"),(18.,"Dusk"),(23.,"Night")]{if ui.button(label).clicked(){streets.hour=h;}}ui.add(egui::Slider::new(&mut streets.hour,0.0..=23.99).show_value(false));let min=(streets.hour*60.) as u32;ui.monospace(format!("{:02}:{:02}",min/60,min%60));ui.separator();ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Night light"));ui.small(format!("{} streets",streets.streets.len()));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small("Perspective · meters · © OpenStreetMap contributors");});});
+        ui.horizontal(|ui|{ui.label(egui::RichText::new("TIME").strong());for (h,label) in [(6.,"Dawn"),(12.,"Noon"),(18.,"Dusk"),(23.,"Night")]{if ui.button(label).clicked(){streets.hour=h;}}ui.add(egui::Slider::new(&mut streets.hour,0.0..=23.99).show_value(false));let min=(streets.hour*60.) as u32;ui.monospace(format!("{:02}:{:02}",min/60,min%60));ui.separator();ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Night light"));ui.small(format!("{} streets",streets.streets.len()));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small("Perspective · meters · © OpenStreetMap contributors");});});
     });
     statistics(ctx,&mut plan,&streets);
     if state.map_open{map_dialog(ctx,&mut state);}
