@@ -553,7 +553,16 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         for side in [-1.,1.]{
             let mut edge=core;
             for (band,mat,elev) in [(p.parking,&asphalt,0.07),(p.bike,&paint,0.10),(p.green,&green,0.12),(p.sidewalk,&roof,0.18)]{if band>0.01{spawn_section(&mut c,&mut m,mat,s.a,dir,len,steps,side*(edge+band/2.),band,0.,elev,top);edge+=band;}}
-            if s.railing{let off=side*(width/2.-0.16);spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,off,0.25,0.12,0.43,top);spawn_section(&mut c,&mut m,&steel,s.a,dir,len,steps,off,0.09,0.98,1.07,top);if streets.quality==2{let mut t=1.5;let mut posts=BoxBatch::default();while t<len-0.8{let p=s.a+dir*t+n*off;posts.add(Vec3::new(p.x,top(t)+0.71,p.y),Vec3::new(0.10,0.60,0.10));t+=2.5;}let center=Vec3::new((s.a.x+s.b.x)*0.5,s.height*0.5,(s.a.y+s.b.y)*0.5);spawn_detail(posts,&mut c,&mut m,steel.clone(),center,350.+len*0.5,true);spawn_section(&mut c,&mut m,&steel,s.a,dir,len,steps,off,0.045,0.68,0.73,top);}}
+            if s.railing{let off=side*(width/2.-0.16);
+                if streets.quality==0{spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,off,0.25,0.12,1.,top);}
+                else{
+                    spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,off,0.25,0.12,0.43,top);
+                    spawn_section(&mut c,&mut m,&steel,s.a,dir,len,steps,off,0.09,0.98,1.07,top);
+                    let mut t=1.5;let mut posts=BoxBatch::default();while t<len-0.8{let p=s.a+dir*t+n*off;posts.add(Vec3::new(p.x,top(t)+0.71,p.y),Vec3::new(0.10,0.60,0.10));t+=if streets.quality==2{2.5}else{4.};}
+                    let center=Vec3::new((s.a.x+s.b.x)*0.5,s.height*0.5,(s.a.y+s.b.y)*0.5);spawn_detail(posts,&mut c,&mut m,steel.clone(),center,650.+len*0.5,false);
+                    if streets.quality==2{spawn_section(&mut c,&mut m,&steel,s.a,dir,len,steps,off,0.045,0.68,0.73,top);}
+                }
+            }
             if p.rail>0{for rail in [-0.7175,0.7175]{let o=side*p.rail_width()/4.+rail;spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,o,0.08,0.07,0.15,top);}}
         }
         let mut t=3.;while t+2.<len-3.{for lane in 1..p.lanes{let o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0&&o.abs()<p.rail_width()/2.{continue}spawn_section(&mut c,&mut m,&paint,s.a+dir*t,dir,2.,2,o,0.11,0.071,0.084,|x|top(t+x));}t+=7.;}
@@ -597,7 +606,8 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             if spec.morphology==Morphology::Perimeter{
                 let cap=(max_foot-reserved_foot).max(0.).min(target);
                 let (mut ring,mut access,mut garden)=perimeter_layout(part,spec,cap);
-                if let Some((link,a0,b0))=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None}{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);ring=MultiPolygon(ring).difference(&links).0;garden=garden.difference(&links);access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
+                let connection=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None};
+                if let Some((link,a0,b0))=connection{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);ring=MultiPolygon(ring).difference(&links).0;garden=garden.difference(&links);access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
                 reserved_foot+=ring.iter().map(|p|p.unsigned_area()).sum::<f64>();
                 let remaining=MultiPolygon(vec![part.clone()]).difference(&MultiPolygon(ring.clone())).difference(&access).difference(&garden);
                 let existing_green:f64=green_areas.iter().map(|p:&Polygon<f64>|p.unsigned_area()).sum();
@@ -613,8 +623,10 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let available=available.difference(&greens);
             for component in &available.0{
                 let (mut access,mut buildable)=local_access(component,spec,axis);
-                if let Some((link,a0,b0))=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None}{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);buildable=buildable.difference(&links);green_areas=MultiPolygon(green_areas).difference(&links).0;access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
+                let connection=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None};
+                if let Some((link,a0,b0))=connection{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);buildable=buildable.difference(&links);green_areas=MultiPolygon(green_areas).difference(&links).0;access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
                 if let Some(pad)=turning_pad(component,&access){let pad=MultiPolygon(vec![pad]);buildable=buildable.difference(&pad);access=access.union(&pad);zm.fire_turning+=1;}
+                reserved_access=reserved_access.union(&access);
                 for area in access.0{zm.fire_area+=clip(&area).intersection(&MultiPolygon(vec![p.clone()])).unsigned_area();flat(&mut c,&mut m,&area,0.135,&asphalt);}
                 for block in &buildable.0{footprints.extend(candidates(block,spec,axis,max_foot.min(target),&mut seed));}
             }
@@ -622,7 +634,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         // Perimeter courtyards are the central green space; park targets may exceed the minimum.
         green_areas=MultiPolygon(green_areas).difference(&reserved_access).0;
         for patch in &green_areas{zm.green+=patch.unsigned_area();flat(&mut c,&mut m,patch,0.055,&green);
-            if streets.quality>0{for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);c.spawn((PlanMesh,DetailLod::medium(pos,800.),Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale))));c.spawn((PlanMesh,Mesh3d(crown.clone()),MeshMaterial3d(tree.clone()),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale)));}}
+            if streets.quality>0{for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);c.spawn((PlanMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale))));c.spawn((PlanMesh,Mesh3d(crown.clone()),MeshMaterial3d(tree.clone()),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale)));}}
         }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}
         if spec.morphology==Morphology::Point{
