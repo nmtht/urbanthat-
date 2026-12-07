@@ -59,13 +59,13 @@ pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:
     let pointer=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{
         let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;let d=ray.direction.y;if d.abs()<0.00001{return None}let k=-ray.origin.y/d;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))
     });
-    let over_ui=panels.iter().any(|i|*i!=Interaction::None)||window.get_single().ok().and_then(|w|w.cursor_position()).map(|p|p.y<65.).unwrap_or(true);
+    let over_ui=panels.iter().any(|i|*i!=Interaction::None)||window.get_single().ok().and_then(|w|w.cursor_position().map(|p|p.y<65. || (p.x<160. && p.y<330.) || (p.x>w.width()-255. && p.y<650.))).unwrap_or(true);
     state.hover=if over_ui{None}else{pointer.map(|p|snap(p,&state.streets))};
     if !over_ui && mouse.just_pressed(MouseButton::Left) && !mouse.pressed(MouseButton::Right){
         if let Some(p)=pointer{
             match state.tool{
                 1=>{let p=snap(p,&state.streets);if let Some(a)=state.draft.take(){if a.distance(p)>1.{state.streets.push(Street{points:vec![a,p],lanes:2,lane_width:3.25,sidewalk:2.,name:"Designed street".into()});state.selected=Some(state.streets.len()-1);state.dirty=true;}}else{state.draft=Some(p);}},
-                2=>{if let Some(i)=state.selected{let p=snap(p,&state.streets);let s=&mut state.streets[i];if let (Some(a),Some(b))=(s.points.first().copied(),s.points.last().copied()){if p.distance(a)<p.distance(b){s.points[0]=p;}else{let n=s.points.len()-1;s.points[n]=p;}state.dirty=true;}}},
+                2=>{if let Some(i)=state.selected{let p=p;let s=&mut state.streets[i];if let (Some(a),Some(b))=(s.points.first().copied(),s.points.last().copied()){if p.distance(a)<p.distance(b){s.points[0]=p;}else{let n=s.points.len()-1;s.points[n]=p;}state.dirty=true;}}},
                 _=>{state.selected=state.streets.iter().enumerate().filter_map(|(i,s)|{let d=s.points.windows(2).map(|w|closest(p,w[0],w[1]).distance(p)).fold(f32::INFINITY,f32::min);(d<s.lanes as f32*s.lane_width/2.+s.sidewalk+2.).then_some((i,d))}).min_by(|a,b|a.1.total_cmp(&b.1)).map(|(i,_)|i);state.dirty=true;}
             }
         }
@@ -99,9 +99,15 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
         }
     }
     // Surface patches cover intersecting lane markings. Not a topology solver.
-    for i in 0..segments.len(){let (si,a,b,w)=segments[i];for &(sj,c0,d,v) in &segments[i+1..]{if si==sj{continue}if let Some(p)=crossing(a,b,c0,d){
+    let mut grid:std::collections::HashMap<(i32,i32),Vec<usize>>=std::collections::HashMap::new();
+    let mut seen=std::collections::HashSet::new();
+    for i in 0..segments.len(){let (si,a,b,w)=segments[i];
+        let lo=a.min(b)/32.;let hi=a.max(b)/32.;
+        for x in lo.x.floor() as i32..=hi.x.floor() as i32{for y in lo.y.floor() as i32..=hi.y.floor() as i32{
+            let cell=grid.entry((x,y)).or_default();
+            for &j in cell.iter(){if !seen.insert((j,i)){continue}let (sj,c0,d,v)=segments[j];if si==sj{continue}if let Some(p)=crossing(a,b,c0,d){
         let radius=w.max(v)*0.65;
         c.spawn((StreetMesh,Mesh3d(m.add(Cylinder::new(radius,0.035))),MeshMaterial3d(asphalt.clone()),Transform::from_xyz(p.x,0.18,p.y)));
-    }}}
+    }}cell.push(i);}}}
 }
 #[cfg(test)] mod tests{use super::*;#[test]fn cross(){assert_eq!(crossing(Vec2::new(-1.,0.),Vec2::new(1.,0.),Vec2::new(0.,-1.),Vec2::new(0.,1.)),Some(Vec2::ZERO));}}
