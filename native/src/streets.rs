@@ -24,9 +24,9 @@ pub struct StreetEditor{
     pub hour:f32,pub shown_hour:f32,pub ui_blocked:bool,pub keyboard_blocked:bool,
     pub undo:Vec<Vec<Street>>,pub redo:Vec<Vec<Street>>,
     drag_vertex:Option<usize>, pub profile_drag:bool,
-    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,surface_textures:std::collections::HashMap<u32,Handle<Image>>,
+    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,surface_textures:std::collections::HashMap<u32,Handle<Image>>,pub approaches:Vec<(Vec2,Vec2,Profile)>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new()}}}
+impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new(),approaches:vec![]}}}
 impl StreetEditor{
     pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){if self.undo.len()>=24{self.undo.remove(0);}self.undo.push(self.streets.clone());self.redo.clear();}
@@ -51,7 +51,7 @@ impl StreetEditor{
         if self.snap_intersections{for &q in &self.junction_points{offer(q,0.65);}}
         if self.snap_grid{offer((p/self.grid_step).round()*self.grid_step,1.);}
         for (i,s) in self.streets.iter().enumerate(){if Some(i)==skip||s.layer!=0{continue}
-            if self.snap_ends{for &q in s.points.first().into_iter().chain(s.points.last()){offer(q,0.70);}}
+            if self.snap_ends{for &q in &s.points{offer(q,0.70);}}
             for w in s.points.windows(2){if self.snap_midpoints{offer((w[0]+w[1])*0.5,0.85);}if self.snap_center{offer(closest(p,w[0],w[1]),1.);}
                 if edges&&self.snap_edges{let d=(w[1]-w[0]).normalize_or_zero();let n=Vec2::new(-d.y,d.x)*s.profile.total()/2.;for side in [-1.,1.]{offer(closest(p,w[0]+n*side,w[1]+n*side),0.9);}}
             }
@@ -164,6 +164,19 @@ fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
     }
     nodes.retain(|n|n.arms.len()>=3||n.arms.len()==2&&n.arms[0].d.dot(n.arms[1].d)>-0.995);nodes
 }
+fn add_structure_junctions(nodes:&mut Vec<Junction>,segments:&[Segment],streets:&[Street],approaches:&[(Vec2,Vec2,Profile)]){
+    for (p,dir,profile) in approaches{
+        let mut arms=vec![];
+        let mut add=|d:Vec2,prof:&Profile|{let d=d.normalize_or_zero();if d.length_squared()<0.5{return}if !arms.iter().any(|a:&Arm|a.d.dot(d)>0.995){arms.push(Arm{d,core:prof.core()/2.+prof.parking,outer:prof.total()/2.,radius:prof.radius});}};
+        for seg in segments{let street=&streets[seg.street];if street.layer!=0||closest(*p,seg.a,seg.b).distance(*p)>0.35{continue}
+            for end in [seg.a,seg.b]{if end.distance(*p)>0.35{add(end-*p,&street.profile);}}
+        }
+        add(*dir,profile);drop(add);
+        if arms.len()<2{continue}
+        if let Some(node)=nodes.iter_mut().find(|n|n.layer==0&&n.p.distance(*p)<0.5){for arm in arms{if !node.arms.iter().any(|a|a.d.dot(arm.d)>0.995){node.arms.push(arm);}}}
+        else if arms.len()>=3||arms.len()==2&&arms[0].d.dot(arms[1].d)>-0.995{nodes.push(Junction{p:*p,layer:0,arms});}
+    }
+}
 fn junction_reach(n:&Junction)->f32{
     let mut reach=n.arms.iter().map(|a|a.outer+a.radius).fold(3.,f32::max);
     let mut arms=n.arms.clone();arms.sort_by(|a,b|a.d.y.atan2(a.d.x).total_cmp(&b.d.y.atan2(b.d.x)));
@@ -207,7 +220,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let mut batches:[Batch;11]=std::array::from_fn(|_|Batch::default());
     let mut segs=vec![];
     for (i,s) in state.streets.iter().enumerate(){let mut off=0.;for w in s.points.windows(2){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});}off+=len;}}
-    let nodes=intersections(&segs,&state.streets);state.junction_count=nodes.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets{state.last_geometry=state.streets.clone();state.revision=state.revision.wrapping_add(1);}
+    let mut nodes=intersections(&segs,&state.streets);add_structure_junctions(&mut nodes,&segs,&state.streets,&state.approaches);state.junction_count=nodes.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets{state.last_geometry=state.streets.clone();state.revision=state.revision.wrapping_add(1);}
     for n in &nodes{batches[1].polygon(&junction_polygon(n,true),0.075);batches[0].polygon(&junction_polygon(n,false),0.13);}
     // Zebra crossings and stop lines on each junction approach, on the carriageway.
     for node in &nodes{
@@ -257,18 +270,18 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                         for side in [-1.,1.]{
                             let q=a+d*t+n*side*(core+p.parking+p.bike+p.green/2.);
                             let pos=Vec3::new(q.x,0.,q.y);let radius=(p.green*0.62).clamp(0.9,2.5);
-                            c.spawn((StreetMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2)));
+                            c.spawn((StreetMesh,DetailLod::medium(pos,800.),Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2)));
                             c.spawn((StreetMesh,Mesh3d(crown.clone()),MeshMaterial3d(leaves.clone()),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius))));
                         }t+=12.;
                     }
                 }
                 if state.quality>0&&p.lamps{let spacing=p.lamp_spacing.clamp(6.,60.);let mut t=((offset+lo+1.)/spacing).ceil()*spacing-offset;while t<hi-1.{
                     let side=if ((offset+t)/spacing).round() as i32%2==0{1.}else{-1.};let q=a+d*t+n*side*(core+p.parking+p.bike+p.green+0.35);let pos=Vec3::new(q.x,0.,q.y);let toward=Vec3::new(-n.x*side,0.,-n.y*side);let tip=pos+Vec3::Y*6.05+toward*1.35;
-                    c.spawn((StreetMesh,Mesh3d(pole.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*3.)));
-                    c.spawn((StreetMesh,Mesh3d(arm.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*6.+toward*0.675).with_rotation(Quat::from_rotation_arc(Vec3::Y,toward))));
-                    c.spawn((StreetMesh,Mesh3d(head.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(tip).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
+                    c.spawn((StreetMesh,DetailLod::medium(pos,1000.),Mesh3d(pole.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*3.)));
+                    c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(arm.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*6.+toward*0.675).with_rotation(Quat::from_rotation_arc(Vec3::Y,toward))));
+                    c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(head.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(tip).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
                     c.spawn((StreetMesh,DetailLod::near(pos,140.),Mesh3d(base.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*0.325)));
-                    c.spawn((StreetMesh,Mesh3d(lens.clone()),MeshMaterial3d(lamp_mat.clone()),Transform::from_translation(tip-Vec3::Y*0.085).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
+                    c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(lens.clone()),MeshMaterial3d(lamp_mat.clone()),Transform::from_translation(tip-Vec3::Y*0.085).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
                     c.spawn((StreetMesh,StreetLight,PointLight{intensity:0.,range:42.,radius:0.25,color:Color::srgb(1.,0.86,0.68),shadows_enabled:false,..default()},Transform::from_translation(tip-Vec3::Y*0.15)));t+=spacing;}}
 
             }
@@ -314,4 +327,9 @@ fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
 
 
 #[test]fn vertex_t_contact(){let a=Vec2::new(0.,0.);let b=Vec2::new(50.,0.);let c=Vec2::new(50.1,0.12);let d=Vec2::new(50.,50.);assert!(junction_contact(a,b,c,d).is_some());}
+
+#[test]fn structure_approach_creates_t(){
+    let street=Street{points:vec![Vec2::new(-40.,0.),Vec2::new(40.,0.)],profile:Profile::default(),name:"street".into(),layer:0};let segs=[Segment{street:0,a:street.points[0],b:street.points[1],offset:0.,len:80.}];let mut nodes=vec![];
+    add_structure_junctions(&mut nodes,&segs,&[street],&[(Vec2::ZERO,Vec2::Y,Profile::default())]);assert_eq!(nodes.len(),1);assert_eq!(nodes[0].arms.len(),3);
+}
 }
