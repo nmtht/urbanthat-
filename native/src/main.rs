@@ -26,7 +26,7 @@ fn main() {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,planning_input,street_input,rebuild_streets,rebuild_planning,solar,update_environment,preview_street,preview_planning,camera,update_lod).chain()).run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,solar,update_environment,preview_street,preview_planning,camera,update_lod).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
