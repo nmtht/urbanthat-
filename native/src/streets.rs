@@ -1,7 +1,7 @@
 use super::*;
 use bevy::window::PrimaryWindow;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub lanes:u32, pub lane_width:f32, pub sidewalk:f32,
     pub parking:f32, pub green:f32, pub bus:bool, pub lamps:bool, pub radius:f32, pub lamp_spacing:f32,
@@ -11,7 +11,7 @@ impl Profile {
     pub fn core(&self)->f32{self.lanes as f32*self.lane_width+if self.bus{6.5}else{0.}}
     pub fn total(&self)->f32{self.core()+2.*(self.sidewalk+self.parking+self.green)}
 }
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq)]
 pub struct Street {pub points:Vec<Vec2>,pub profile:Profile,pub name:String,pub layer:i32}
 #[derive(Clone,Copy,PartialEq,Eq,Default)]
 pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex}
@@ -22,9 +22,9 @@ pub struct StreetEditor{
     pub hour:f32,pub shown_hour:f32,pub ui_blocked:bool,pub keyboard_blocked:bool,
     pub undo:Vec<Vec<Street>>,pub redo:Vec<Vec<Street>>,
     drag_vertex:Option<usize>, pub profile_drag:bool,
-    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,
+    pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6}}}
+impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![]}}}
 impl StreetEditor{
     pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){if self.undo.len()>=24{self.undo.remove(0);}self.undo.push(self.streets.clone());self.redo.clear();}
@@ -42,10 +42,11 @@ impl StreetEditor{
     pub fn snap_point(&self,p:Vec2,skip:Option<usize>,edges:bool)->Vec2{
         if !self.snap_enabled{return p}let mut best=p;let mut distance=self.snap_radius;
         let mut offer=|q:Vec2,priority:f32|{let d=p.distance(q)*priority;if d<distance{best=q;distance=d;}};
+        if self.snap_intersections{for &q in &self.junction_points{offer(q,0.65);}}
         if self.snap_grid{offer((p/self.grid_step).round()*self.grid_step,1.);}
         for (i,s) in self.streets.iter().enumerate(){if Some(i)==skip||s.layer!=0{continue}
             if self.snap_ends{for &q in s.points.first().into_iter().chain(s.points.last()){offer(q,0.70);}}
-            for w in s.points.windows(2){if self.snap_center{offer(closest(p,w[0],w[1]),1.);}
+            for w in s.points.windows(2){if self.snap_midpoints{offer((w[0]+w[1])*0.5,0.85);}if self.snap_center{offer(closest(p,w[0],w[1]),1.);}
                 if edges&&self.snap_edges{let d=(w[1]-w[0]).normalize_or_zero();let n=Vec2::new(-d.y,d.x)*s.profile.total()/2.;for side in [-1.,1.]{offer(closest(p,w[0]+n*side,w[1]+n*side),0.9);}}
             }
         }best
@@ -187,7 +188,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let mut batches:[Batch;7]=std::array::from_fn(|_|Batch::default());
     let mut segs=vec![];
     for (i,s) in state.streets.iter().enumerate(){let mut off=0.;for w in s.points.windows(2){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});}off+=len;}}
-    let nodes=intersections(&segs,&state.streets);state.junction_count=nodes.len();state.revision=state.revision.wrapping_add(1);
+    let nodes=intersections(&segs,&state.streets);state.junction_count=nodes.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets{state.last_geometry=state.streets.clone();state.revision=state.revision.wrapping_add(1);}
     for n in &nodes{batches[1].polygon(&junction_polygon(n,true),0.075);batches[0].polygon(&junction_polygon(n,false),0.13);}
     // Zebra crossings and stop lines on each junction approach, on the carriageway.
     for node in &nodes{
@@ -252,6 +253,15 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let segs=streets.iter().enumerate().map(|(i,s)|Segment{street:i,a:s.points[0],b:s.points[1],offset:0.,len:s.points[0].distance(s.points[1])}).collect::<Vec<_>>();
     let n=intersections(&segs,&streets);assert_eq!(n.len(),1);assert_eq!(n[0].arms.len(),3);
     let p=junction_polygon(&n[0],false);assert!(p.iter().all(|v|v.is_finite()));let mut batch=Batch::default();batch.polygon(&p,0.1);assert!(batch.mesh().is_some());
+}
+
+#[test]fn acute_junction(){
+    let a=Street{points:vec![Vec2::new(-120.,0.),Vec2::new(120.,0.)],profile:Profile::default(),name:"A".into(),layer:0};
+    let d=Vec2::new(0.94,0.342)*120.;
+    let b=Street{points:vec![-d,d],profile:Profile::default(),name:"B".into(),layer:0};
+    let streets=vec![a,b];let segs=streets.iter().enumerate().map(|(i,s)|Segment{street:i,a:s.points[0],b:s.points[1],offset:0.,len:s.points[0].distance(s.points[1])}).collect::<Vec<_>>();
+    let nodes=intersections(&segs,&streets);assert_eq!(nodes.len(),1);assert!(junction_reach(&nodes[0])>10.);
+    let p=junction_polygon(&nodes[0],true);assert!(p.len()>=3&&p.iter().all(|v|v.is_finite()));let mut batch=Batch::default();batch.polygon(&p,0.1);assert!(batch.mesh().is_some());
 }
 
 }
