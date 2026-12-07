@@ -2,8 +2,8 @@ use super::*;
 use bevy_egui::egui;
 #[derive(Component)]pub struct GroundSurface;
 #[derive(Resource)]
-pub struct Environment{pub season:u8,pub weather:u8,pub fog:bool,pub fog_start:f32,pub fog_end:f32,pub precipitation:f32,pub open:bool}
-impl Default for Environment{fn default()->Self{Self{season:1,weather:0,fog:false,fog_start:60.,fog_end:450.,precipitation:0.65,open:false}}}
+pub struct Environment{pub season:u8,pub weather:u8,pub fog:bool,pub fog_start:f32,pub fog_end:f32,pub fog_opacity:f32,pub fog_tint:[f32;3],pub fog_exponential:bool,pub precipitation:f32,pub open:bool}
+impl Default for Environment{fn default()->Self{Self{season:1,weather:0,fog:false,fog_start:60.,fog_end:450.,fog_opacity:0.85,fog_tint:[0.73,0.78,0.82],fog_exponential:false,precipitation:0.65,open:false}}}
 pub fn environment_ui(ctx:&egui::Context,env:&mut Environment){
     let mut open=env.open;if !open{return}
     egui::Window::new("Environment").open(&mut open).default_width(310.).show(ctx,|ui|{
@@ -11,7 +11,7 @@ pub fn environment_ui(ctx:&egui::Context,env:&mut Environment){
         ui.separator();ui.strong("Weather");ui.horizontal_wrapped(|ui|{for (i,label) in ["Clear","Overcast","Rain","Snow"].into_iter().enumerate(){ui.selectable_value(&mut env.weather,i as u8,label);}});
         if env.weather>=2{ui.add(egui::Slider::new(&mut env.precipitation,0.0..=1.).text("Intensity"));}
         ui.separator();ui.checkbox(&mut env.fog,"Distance fog");
-        if env.fog{ui.add(egui::Slider::new(&mut env.fog_start,0.0..=500.).suffix(" m").text("Start"));ui.add(egui::Slider::new(&mut env.fog_end,10.0..=2000.).suffix(" m").text("End"));env.fog_end=env.fog_end.max(env.fog_start+10.);}
+        if env.fog{ui.checkbox(&mut env.fog_exponential,"Exponential falloff");if !env.fog_exponential{ui.add(egui::Slider::new(&mut env.fog_start,0.0..=500.).suffix(" m").text("Start"));}ui.add(egui::Slider::new(&mut env.fog_end,10.0..=2000.).suffix(" m").text(if env.fog_exponential{"Visibility scale"}else{"End"}));env.fog_end=env.fog_end.max(env.fog_start+10.);ui.add(egui::Slider::new(&mut env.fog_opacity,0.0..=1.).text("Opacity"));ui.horizontal(|ui|{ui.label("Fog tint");ui.color_edit_button_rgb(&mut env.fog_tint);});}
         ui.small("Artistic atmosphere; top view disables fog and precipitation for drafting.");
     });env.open=open;
 }
@@ -21,7 +21,7 @@ pub fn update_environment(env:Res<Environment>,orbit:Res<Orbit>,streets:Res<Stre
     for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){let color=Color::srgb(grass[0],grass[1],grass[2]);if mat.base_color!=color{mat.base_color=color;}}}
     if env.weather>0{let factor=if env.weather==1{0.42}else{0.27};for mut light in &mut sun{light.illuminance*=factor;}
         ambient.brightness*=1.08;let daylight=((streets.shown_hour-6.)*std::f32::consts::TAU/24.).sin().max(0.);clear.0=Color::srgb(0.09+0.48*daylight,0.11+0.49*daylight,0.15+0.51*daylight);}
-    for mut f in &mut fog{let active=env.fog&&!orbit.top;f.color=if active{clear.0}else{Color::NONE};f.falloff=if active{FogFalloff::Linear{start:env.fog_start,end:env.fog_end.max(env.fog_start+10.)}}else{FogFalloff::Linear{start:100000.,end:200000.}};}
+    for mut f in &mut fog{let active=env.fog&&!orbit.top;let sun=((streets.shown_hour-6.)*std::f32::consts::TAU/24.).sin().max(0.);let factor=0.28+0.72*sun;f.color=if active{Color::srgba(env.fog_tint[0]*factor,env.fog_tint[1]*factor,env.fog_tint[2]*factor,env.fog_opacity)}else{Color::NONE};f.falloff=if active&&env.fog_exponential{FogFalloff::Exponential{density:3.0/env.fog_end.max(10.)}}else if active{FogFalloff::Linear{start:env.fog_start,end:env.fog_end.max(env.fog_start+10.)}}else{FogFalloff::Linear{start:100000.,end:200000.}};}
     if orbit.top||env.weather<2||env.precipitation<=0.||streets.quality==0{return}
     let snow=env.weather==3;let count=(env.precipitation*if streets.quality==2{520.}else{220.}) as u32;let t=time.elapsed_secs();let extent=(orbit.distance*0.8).clamp(35.,160.);let speed=if snow{3.}else{24.};
     for i in 0..count{let hash=|x:u32|{let v=x.wrapping_mul(747796405).wrapping_add(2891336453);let v=((v>>((v>>28)+4))^v).wrapping_mul(277803737);((v>>22)^v) as f32/u32::MAX as f32};
