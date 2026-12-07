@@ -25,9 +25,9 @@ fn request_tile(state:&mut ImportState){
 fn section(ui:&mut egui::Ui,title:&str){ui.add_space(12.);ui.label(egui::RichText::new(title).size(12.).strong().color(egui::Color32::from_rgb(105,112,123)));ui.add_space(5.);}
 pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
     let mut changed=false;
-    section(ui,"CARRIAGEWAY");
+    section(ui,"CARRIAGEWAY");changed|=ui.checkbox(&mut p.fire_access,"Fire access / service drive").changed();if p.fire_access{ui.small("Design width depends on building height (3.5 / 4.2 / 6 m).");}
     changed|=ui.add(egui::Slider::new(&mut p.lanes,0..=8).text("General lanes")).changed();
-    changed|=ui.add(egui::Slider::new(&mut p.lane_width,2.0..=4.5).step_by(0.25).suffix(" m").text("Lane width")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.lane_width,2.0..=if p.fire_access{8.0}else{4.5}).step_by(0.25).suffix(" m").text("Lane width")).changed();
     changed|=ui.checkbox(&mut p.bus,"Dedicated bus lanes").changed();changed|=ui.checkbox(&mut p.brt,"BRT · 2 × 3.75 m").changed();
     let rail=p.rail;egui::ComboBox::from_id_salt("rail_profile").selected_text(["No rail","Light rail / tram","Heavy rail"][p.rail as usize]).show_ui(ui,|ui|{for (i,label) in ["No rail","Light rail / tram","Heavy rail"].into_iter().enumerate(){ui.selectable_value(&mut p.rail,i as u8,label);}});changed|=p.rail!=rail;
     section(ui,"STREET EDGE · EACH SIDE");
@@ -41,7 +41,7 @@ pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
     if p.lamps{changed|=ui.add(egui::Slider::new(&mut p.lamp_spacing,6.0..=60.0).step_by(1.).suffix(" m").text("Lamp spacing")).changed();}
     ui.add_space(8.);
     ui.horizontal_wrapped(|ui|{
-        for (name,profile) in [("Local",Profile::default()),("Complete street",Profile{parking:2.25,green:1.5,..default()}),("Transit avenue",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()}),("Cycle street",Profile{bike:2.,green:1.5,..default()}),("BRT",Profile{brt:true,lanes:2,..default()}),("Tram",Profile{rail:1,lanes:2,..default()}),("Railway",Profile{rail:2,lanes:0,sidewalk:0.,lamps:false,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
+        for (name,profile) in [("Local",Profile::default()),("Complete street",Profile{parking:2.25,green:1.5,..default()}),("Transit avenue",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()}),("Cycle street",Profile{bike:2.,green:1.5,..default()}),("BRT",Profile{brt:true,lanes:2,..default()}),("Tram",Profile{rail:1,lanes:2,..default()}),("Railway",Profile{rail:2,lanes:0,sidewalk:0.,lamps:false,..default()}),("Fire access",Profile{lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
     });changed
 }
 pub fn diagram(ui:&mut egui::Ui,p:&Profile){
@@ -71,6 +71,7 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
         ui.separator();
         egui::CollapsingHeader::new("Mobility").default_open(true).show(ui,|ui|{
             for (tool,name,tip) in [(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.selected=None;streets.draft.clear();streets.set_tool(tool);}}
+            if ui.button("Fire access road").clicked(){plan.set_tool(PlanTool::None);streets.set_tool(Tool::Line);streets.default_profile=Profile{lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};streets.selected=None;streets.draft.clear();}
             for (t,name) in [(PlanTool::Stop,"Transit stop"),(PlanTool::Parking,"Surface parking")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}
         });
         egui::CollapsingHeader::new("Structures").default_open(true).show(ui,|ui|{for (t,name) in [(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}});
@@ -126,8 +127,8 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
         match result{
             Err(e)=>state.status=format!("Import failed: {e}"),
             Ok((lat,lon,data))=>{
-                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut footprints=Vec::new();
-                let wall=material(&mut a,[0.72,0.68,0.61],0.88);
+                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut footprints=Vec::new();let mut imported_buildings=Vec::new();
+                
                 
                 
                 for way in data.elements{
@@ -137,7 +138,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         if poly.first()!=poly.last(){continue}
                         poly.pop();poly.dedup();
                         let h=tags.get("height").and_then(|s|s.trim().trim_end_matches('m').trim().parse::<f32>().ok()).or_else(||tags.get("building:levels").and_then(|s|s.parse::<f32>().ok()).map(|n|n*3.2)).unwrap_or(9.);
-                        if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));footprints.push(poly);buildings+=1;}
+                        if prism(&poly,h.clamp(2.,300.)).is_some(){imported_buildings.push((poly.clone(),h.clamp(2.,300.)));footprints.push(poly);buildings+=1;}
                     }else if let Some(kind)=tags.get("highway").or_else(||tags.get("railway")){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
                         if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
@@ -145,7 +146,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                     }
                 }
                 if buildings+roads>0{
-                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();plan.existing_footprints=footprints;
+                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();plan.existing_footprints=footprints;plan.imported_buildings=imported_buildings;
                     orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Imported {buildings} buildings / {roads} roads");
                 }else{state.status="No supported OSM geometry; previous scene retained".into();}
