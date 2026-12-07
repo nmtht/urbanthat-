@@ -36,7 +36,7 @@ fn valid(p:&[Vec2])->bool{
     for i in 0..p.len(){for j in i+1..p.len(){if j==i+1||(i==0&&j==p.len()-1){continue}if super::streets::crossing(p[i],p[(i+1)%p.len()],p[j],p[(j+1)%p.len()]).is_some(){return false}}}true
 }
 fn complete(plan:&mut Planning,streets:&StreetEditor){
-    let p=std::mem::take(&mut plan.draft);
+    let mut p=std::mem::take(&mut plan.draft);p.dedup_by(|a,b|a.distance(*b)<0.2);
     match plan.tool{
         PlanTool::Zone|PlanTool::Parking=>{if !valid(&p){plan.notice="Invalid polygon: use at least 3 non-crossing points.".into();return}if plan.tool==PlanTool::Zone{plan.zones.push(Zone{poly:p,spec:plan.spec.clone()});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
         PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}plan.structures.push(Structure{a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:streets.default_profile.clone()});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
@@ -70,17 +70,16 @@ fn surface(p:&Polygon<f64>,y:f32)->Option<Mesh>{
 }
 fn flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
 fn box_at(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,pos:Vec3,size:Vec3){c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(size.x,size.y,size.z))),MeshMaterial3d(mat.clone()),Transform::from_translation(pos)));}
-fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{for o in obstacles{if region.intersects(o){region=region.difference(o);}}region}
+fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{for o in obstacles{if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));}}region}
 fn bounds(p:&Polygon<f64>)->Option<(Vec2,Vec2)>{let r=p.bounding_rect()?;Some((Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)))}
 fn road_obstacles(streets:&StreetEditor)->Vec<Polygon<f64>>{
-    let mut out=vec![];for s in &streets.streets{if s.layer!=0{continue}let r=s.profile.total()/2.+1.;for w in s.points.windows(2){if w[0].distance(w[1])>0.05{out.push(corridor(w[0],w[1],r));}}}
-    for (p,r) in super::streets::junction_exclusions(&streets.streets){out.push(circle(p,r+1.));}out
+    super::streets::road_exclusion_shapes(&streets.streets).iter().filter(|v|valid(v)).map(|v|poly(v)).collect()
 }
 fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
     let Some((lo,hi))=bounds(p)else{return};let mut x=lo.x+margin;let mut count=0;while x+step.x<=hi.x-margin&&count<10000{let mut y=lo.y+margin;while y+step.y<=hi.y-margin&&count<10000{f(Vec2::new(x,y),Vec2::new(x+step.x,y+step.y));y+=step.y;count+=1;}x+=step.x;}
 }
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>){
-    if !plan.dirty&&plan.last_revision==streets.revision{return}plan.dirty=false;plan.last_revision=streets.revision;for e in &old{c.entity(e).despawn();}
+    if !plan.dirty&&plan.last_revision==streets.revision&&!streets.dirty{return}plan.dirty=false;plan.last_revision=streets.revision;for e in &old{c.entity(e).despawn();}
     let mut metrics=PlanMetrics::default();let mut obstacles=road_obstacles(&streets);
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,[0.33,0.48,0.26],0.97);
     let roof=material(&mut a,[0.34,0.35,0.37],0.9);let tree=material(&mut a,[0.19,0.37,0.17],0.95);let bark=material(&mut a,[0.30,0.23,0.16],0.95);let trunk=m.add(Cylinder::new(0.13,2.4));let crown=m.add(Sphere::new(1.));
@@ -103,15 +102,27 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         let target=zm.gross*spec.far as f64;let max_foot=zm.net*(spec.coverage.min(1.-spec.green)) as f64;let target_green=zm.net*spec.green as f64;
         for part in &net.0{
             if plan.show_zones{flat(&mut c,&mut m,part,0.025,&zone_mat);}
-            let step=spec.lot.max(8.);let mut cells=vec![];
-            grid(part,Vec2::splat(step),0.,|lo,hi|{let cell=rect(lo,hi);if part.contains(&cell){cells.push((lo,hi));}});
-            // Reserve dedicated contiguous green lots first, then allocate buildings by FAR.
-            let mut used=vec![];
-            for &(lo,hi) in &cells{if zm.green>=target_green&&spec.use_type!=LandUse::Park{break}let cell=rect(lo,hi);flat(&mut c,&mut m,&cell,0.05,&green);zm.green+=cell.unsigned_area();used.push(lo);
-                grid(&cell,Vec2::splat(spec.tree_spacing.max(4.)),0.5,|a0,b|{let q=(a0+b)/2.;let pos=Vec3::new(q.x,0.,q.y);c.spawn((PlanMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2)));c.spawn((PlanMesh,Mesh3d(crown.clone()),MeshMaterial3d(tree.clone()),Transform::from_translation(pos+Vec3::Y*3.2).with_scale(Vec3::new(1.8,2.3,1.8))));});
+            // Allocate an actual contiguous green polygon by clipping a strip to the developable land.
+            let part_area=part.unsigned_area();
+            let wanted=if spec.use_type==LandUse::Park{part_area}else{(target_green-zm.green).max(0.).min(part_area)};
+            let mut available=MultiPolygon(vec![part.clone()]);
+            if wanted>0.1{
+                let greens=if wanted>=part_area-0.1{available.clone()}else if let Some((lo,hi))=bounds(part){
+                    let mut l=lo.x;let mut r=hi.x;
+                    for _ in 0..20{let mid=(l+r)/2.;let clip=rect(lo-Vec2::splat(1.),Vec2::new(mid,hi.y+1.));let a=available.intersection(&MultiPolygon(vec![clip])).unsigned_area();if a<wanted{l=mid}else{r=mid}}
+                    available.intersection(&MultiPolygon(vec![rect(lo-Vec2::splat(1.),Vec2::new((l+r)/2.,hi.y+1.))]))
+                }else{MultiPolygon(vec![])};
+                zm.green+=greens.unsigned_area();
+                for patch in &greens.0{
+                    flat(&mut c,&mut m,patch,0.055,&green);
+                    grid(patch,Vec2::splat(spec.tree_spacing.max(4.)),0.5,|a0,b|{let q=(a0+b)/2.;if !patch.contains(&geo::Point::new(q.x as f64,q.y as f64)){return}let pos=Vec3::new(q.x,0.,q.y);c.spawn((PlanMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2)));c.spawn((PlanMesh,Mesh3d(crown.clone()),MeshMaterial3d(tree.clone()),Transform::from_translation(pos+Vec3::Y*3.2).with_scale(Vec3::new(1.8,2.3,1.8))));});
+                }
+                available=available.difference(&greens);
             }
             if spec.use_type==LandUse::Park{continue}
-            for (lo,hi) in cells{if used.contains(&lo)||zm.floor>=target||zm.footprint>=max_foot{continue}let margin=spec.setback.max(1.);let a0=lo+Vec2::splat(margin);let b=hi-Vec2::splat(margin);if (b-a0).min_element()<4.{continue}let fp=rect(a0,b);let area=fp.unsigned_area();if !part.contains(&fp)||zm.footprint+area>max_foot{continue}let max_floors=(spec.height/spec.floor).floor().max(1.);let floors=((target-zm.floor)/area).floor().min(max_floors);if floors<1.{continue}
+            let step=spec.lot.max(8.);let mut cells=vec![];
+            grid(part,Vec2::splat(step),0.,|lo,hi|{if available.contains(&rect(lo,hi)){cells.push((lo,hi));}});
+            for (lo,hi) in cells{if zm.floor>=target||zm.footprint>=max_foot{continue}let margin=spec.setback.max(1.);let a0=lo+Vec2::splat(margin);let b=hi-Vec2::splat(margin);if (b-a0).min_element()<4.{continue}let fp=rect(a0,b);let area=fp.unsigned_area();if !available.contains(&fp)||zm.footprint+area>max_foot{continue}let max_floors=(spec.height/spec.floor).floor();let floors=((target-zm.floor)/area).floor().min(max_floors);if floors<1.{continue}
                 let h=floors as f32*spec.floor;let mid=(a0+b)/2.;let sz=b-a0;box_at(&mut c,&mut m,&walls,Vec3::new(mid.x,h/2.,mid.y),Vec3::new(sz.x,h,sz.y));box_at(&mut c,&mut m,&roof,Vec3::new(mid.x,h+0.12,mid.y),Vec3::new(sz.x+0.1,0.24,sz.y+0.1));zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
             }
         }
