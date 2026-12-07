@@ -17,7 +17,7 @@ fn main() {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
-    .init_resource::<ImportState>().add_systems(Startup,(setup,setup_ui)).add_systems(Update,(camera,editor_input,poll_import)).run();
+    .init_resource::<ImportState>().add_systems(Startup,(setup,setup_ui)).add_systems(Update,(camera,editor_input,poll_import,map_ui)).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -59,13 +59,13 @@ fn road(c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<StandardMaterial>,a:Vec2,
         Transform::from_xyz(mid.x,y,mid.y).with_rotation(Quat::from_rotation_y(d.x.atan2(d.y)))));
 }
 fn osm(lat:f64,lon:f64)->Result<Osm,String>{
-    let delta=0.004;
+    let delta=0.002;
     let bbox=format!("{},{},{},{}",lat-delta,lon-delta,lat+delta,lon+delta);
     let query=format!("[out:json][timeout:25];(way[\"building\"]({bbox});way[\"highway\"]({bbox}););out geom;");
     let agent=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(40)).build();
     let mut error=String::new();
     for url in ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"]{
-        match agent.post(url).send_form(&[("data",&query)]){
+        match agent.post(url).set("User-Agent","UrbanThatNative/0.1 (https://github.com/nmtht/urbanthat-)").send_form(&[("data",&query)]){
             Ok(response)=>match response.into_string().map_err(|e|e.to_string()).and_then(|s|serde_json::from_str(&s).map_err(|e|e.to_string())){
                 Ok(data)=>return Ok(data),Err(e)=>error=e
             },Err(e)=>error=e.to_string()
