@@ -1,6 +1,6 @@
 use super::*;
 use bevy::window::PrimaryWindow;
-use geo::{Area,BooleanOps,BoundingRect,Contains,Intersects,Coord as GCoord,LineString,MultiPolygon,Polygon};
+use geo::{Area,BooleanOps,BoundingRect,Contains,ConvexHull,Intersects,Coord as GCoord,LineString,MultiPolygon,Polygon};
 use bevy_egui::egui;
 
 #[derive(Clone,Copy,PartialEq,Eq,Default)]
@@ -48,10 +48,10 @@ pub fn planning_input(mut plan:ResMut<Planning>,streets:Res<StreetEditor>,import
     if !streets.keyboard_blocked{if keys.just_pressed(KeyCode::Escape){plan.set_tool(PlanTool::None);return}if keys.just_pressed(KeyCode::Delete)||keys.just_pressed(KeyCode::Backspace){plan.delete();}if keys.just_pressed(KeyCode::Enter)&&matches!(plan.tool,PlanTool::Zone|PlanTool::Parking){complete(&mut plan,&streets);}}
     if streets.ui_blocked{plan.hover=None;return}
     let p=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;let dy=ray.direction.y;if dy.abs()<0.00001{return None}let k=-ray.origin.y/dy;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))});
-    plan.hover=p.map(|p|streets.snap_point(p,None,true));
+    plan.hover=p.map(|p|streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking)));
     if mouse.just_pressed(MouseButton::Left)&&!mouse.pressed(MouseButton::Right){if let Some(p)=p{
         if plan.tool==PlanTool::Select{let point=geo::Point::new(p.x as f64,p.y as f64);plan.selected=plan.zones.iter().enumerate().rev().find(|(_,z)|poly(&z.poly).contains(&point)).map(|(i,_)|Pick::Zone(i)).or_else(||plan.parking.iter().enumerate().rev().find(|(_,v)|poly(v).contains(&point)).map(|(i,_)|Pick::Parking(i))).or_else(||plan.structures.iter().enumerate().find(|(_,s)|super::streets::closest(p,s.a,s.b).distance(p)<s.profile.total()/2.+2.).map(|(i,_)|Pick::Structure(i)));return}
-        let mut q=streets.snap_point(p,None,true);
+        let mut q=streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking));
         if matches!(plan.tool,PlanTool::Zone|PlanTool::Parking){if let Some(first)=plan.draft.first().copied(){if plan.draft.len()>=3&&q.distance(first)<streets.snap_radius.max(1.5){complete(&mut plan,&streets);return}}for z in &plan.zones{for v in &z.poly{if streets.snap_enabled&&v.distance(q)<streets.snap_radius{q=*v;}}}}
         if plan.draft.last().is_none_or(|v|v.distance(q)>0.2){plan.draft.push(q);}
         if plan.draft.len()==2&&matches!(plan.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){complete(&mut plan,&streets);}
@@ -73,7 +73,7 @@ fn box_at(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,pos:
 fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{for o in obstacles{if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));}}region}
 fn bounds(p:&Polygon<f64>)->Option<(Vec2,Vec2)>{let r=p.bounding_rect()?;Some((Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)))}
 fn road_obstacles(streets:&StreetEditor)->Vec<Polygon<f64>>{
-    super::streets::road_exclusion_shapes(&streets.streets).iter().filter(|v|valid(v)).map(|v|poly(v)).collect()
+    super::streets::road_exclusion_shapes(&streets.streets).iter().map(|v|if valid(v){poly(v)}else{geo::MultiPoint::new(v.iter().map(|p|geo::Point::new(p.x as f64,p.y as f64)).collect()).convex_hull()}).filter(|p|p.unsigned_area()>0.01).collect()
 }
 fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
     let Some((lo,hi))=bounds(p)else{return};let mut x=lo.x+margin;let mut count=0;while x+step.x<=hi.x-margin&&count<10000{let mut y=lo.y+margin;while y+step.y<=hi.y-margin&&count<10000{f(Vec2::new(x,y),Vec2::new(x+step.x,y+step.y));y+=step.y;count+=1;}x+=step.x;}
@@ -81,6 +81,7 @@ fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>){
     if !plan.dirty&&plan.last_revision==streets.revision&&!streets.dirty{return}plan.dirty=false;plan.last_revision=streets.revision;for e in &old{c.entity(e).despawn();}
     let mut metrics=PlanMetrics::default();let mut obstacles=road_obstacles(&streets);
+    for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,[0.33,0.48,0.26],0.97);
     let roof=material(&mut a,[0.34,0.35,0.37],0.9);let tree=material(&mut a,[0.19,0.37,0.17],0.95);let bark=material(&mut a,[0.30,0.23,0.16],0.95);let trunk=m.add(Cylinder::new(0.13,2.4));let crown=m.add(Sphere::new(1.));
     for raw in &plan.parking{let p=poly(raw);let net=subtract(MultiPolygon(vec![p.clone()]),&obstacles);for part in &net.0{flat(&mut c,&mut m,part,0.07,&asphalt);metrics.parking_area+=part.unsigned_area();
@@ -88,7 +89,27 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
     }obstacles.push(p);}
     for s in &plan.structures{
         let d=s.b-s.a;let len=d.length();let dir=d.normalize_or_zero();let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total();let sign=if s.kind==PlanTool::Tunnel{-1.}else{1.};let ramp=(s.height/0.08).min(len*0.45);let h=|t:f32|sign*s.height*(t/ramp.max(1.)).min((len-t)/ramp.max(1.)).clamp(0.,1.);
-        if s.kind==PlanTool::Tunnel{metrics.tunnel+=len;if plan.show_tunnels{for (i,p) in [s.a,s.b].into_iter().enumerate(){let v=if i==0{dir}else{-dir};let q=p+v*1.5;box_at(&mut c,&mut m,&roof,Vec3::new(q.x,1.8,q.y),Vec3::new(width,0.25,2.));for side in [-1.,1.]{let q=q+n*side*(width/2.);box_at(&mut c,&mut m,&roof,Vec3::new(q.x,0.9,q.y),Vec3::new(0.35,1.8,2.));}}let mid=(s.a+s.b)/2.;let mat=a.add(StandardMaterial{base_color:Color::srgba(0.17,0.62,0.90,0.50),alpha_mode:AlphaMode::Blend,unlit:true,..default()});c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.025,len))),MeshMaterial3d(mat),Transform::from_xyz(mid.x,0.22,mid.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}continue}
+        if s.kind==PlanTool::Tunnel{
+            metrics.tunnel+=len;
+            // Underground physical alignment with a schematic surface overlay. Terrain portals are not excavated.
+            let steps=(len/4.).ceil().clamp(2.,200.) as usize;
+            for i in 0..steps{
+                let t0=len*i as f32/steps as f32;let t1=len*(i+1) as f32/steps as f32;let p=s.a+dir*t0;let q=s.a+dir*t1;
+                let a0=Vec3::new(p.x,h(t0)-0.25,p.y);let b=Vec3::new(q.x,h(t1)-0.25,q.y);let delta=b-a0;let mid=(a0+b)/2.;
+                c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,delta.length()+0.03))),MeshMaterial3d(asphalt.clone()),Transform::from_translation(mid).with_rotation(Quat::from_rotation_arc(Vec3::Z,delta.normalize_or_zero()))));
+            }
+            if plan.show_tunnels{
+                let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
+                for (i,p) in [s.a,s.b].into_iter().enumerate(){let v=if i==0{dir}else{-dir};let q=p+v*1.5;
+                    c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.7,q.y).with_rotation(rot)));
+                    for side in [-1.,1.]{let q=q+n*side*(width/2.);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.35,2.7,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,1.35,q.y).with_rotation(rot)));}
+                }
+                let mid=(s.a+s.b)/2.;let mat=a.add(StandardMaterial{base_color:Color::srgba(0.17,0.62,0.90,0.50),alpha_mode:AlphaMode::Blend,unlit:true,..default()});c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.025,len))),MeshMaterial3d(mat),Transform::from_xyz(mid.x,0.22,mid.y).with_rotation(rot)));
+            }
+            // Protect entrance/exit corridors from generated buildings, not the entire underground route.
+            for (p,q) in [(s.a,s.a+dir*ramp.min(len*0.4)),(s.b,s.b-dir*ramp.min(len*0.4))]{obstacles.push(corridor(p,q,width/2.+1.));}
+            continue
+        }
         metrics.elevated+=len;let steps=(len/4.).ceil().clamp(2.,200.) as usize;
         for i in 0..steps{let t0=len*i as f32/steps as f32;let t1=len*(i+1) as f32/steps as f32;let a0=s.a+dir*t0;let b=s.a+dir*t1;let p0=Vec3::new(a0.x,h(t0)+0.25,a0.y);let p1=Vec3::new(b.x,h(t1)+0.25,b.y);let delta=p1-p0;let rot=Quat::from_rotation_arc(Vec3::Z,delta.normalize_or_zero());let mid=(p0+p1)/2.;
             c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.5,delta.length()+0.03))),MeshMaterial3d(asphalt.clone()),Transform::from_translation(mid).with_rotation(rot)));
