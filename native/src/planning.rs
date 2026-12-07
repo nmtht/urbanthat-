@@ -79,7 +79,7 @@ fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
     let Some((lo,hi))=bounds(p)else{return};let mut x=lo.x+margin;let mut count=0;while x+step.x<=hi.x-margin&&count<10000{let mut y=lo.y+margin;while y+step.y<=hi.y-margin&&count<10000{f(Vec2::new(x,y),Vec2::new(x+step.x,y+step.y));y+=step.y;count+=1;}x+=step.x;}
 }
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>){
-    if !plan.dirty&&plan.last_revision==streets.revision&&!streets.dirty{return}plan.dirty=false;plan.last_revision=streets.revision;for e in &old{c.entity(e).despawn();}
+    if !plan.dirty&&plan.last_revision==streets.revision{return}plan.dirty=false;plan.last_revision=streets.revision;for e in &old{c.entity(e).despawn();}
     let mut metrics=PlanMetrics::default();let mut obstacles=road_obstacles(&streets);
     obstacles.extend(plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)));
     for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
@@ -145,7 +145,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let step=spec.lot.max(8.);let mut cells=vec![];
             grid(part,Vec2::splat(step),0.,|lo,hi|{if available.contains(&rect(lo,hi)){cells.push((lo,hi));}});
             for (lo,hi) in cells{if zm.floor>=target||zm.footprint>=max_foot{continue}let margin=spec.setback.max(1.);let a0=lo+Vec2::splat(margin);let b=hi-Vec2::splat(margin);if (b-a0).min_element()<4.{continue}let fp=rect(a0,b);let area=fp.unsigned_area();if !available.contains(&fp)||zm.footprint+area>max_foot{continue}let max_floors=(spec.height/spec.floor).floor();let floors=((target-zm.floor)/area).floor().min(max_floors);if floors<1.{continue}
-                let h=floors as f32*spec.floor;let mid=(a0+b)/2.;let sz=b-a0;box_at(&mut c,&mut m,&walls,Vec3::new(mid.x,h/2.,mid.y),Vec3::new(sz.x,h,sz.y));box_at(&mut c,&mut m,&roof,Vec3::new(mid.x,h+0.12,mid.y),Vec3::new(sz.x+0.1,0.24,sz.y+0.1));zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
+                let h=floors as f32*spec.floor;let mid=(a0+b)/2.;let sz=b-a0;box_at(&mut c,&mut m,&walls,Vec3::new(mid.x,(h-0.24)/2.,mid.y),Vec3::new(sz.x,h-0.24,sz.y));box_at(&mut c,&mut m,&roof,Vec3::new(mid.x,h-0.12,mid.y),Vec3::new(sz.x+0.1,0.24,sz.y+0.1));zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
             }
         }
         obstacles.push(p);metrics.zones.push(zm);
