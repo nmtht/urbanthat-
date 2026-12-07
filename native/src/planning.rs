@@ -76,6 +76,21 @@ fn surface(p:&Polygon<f64>,y:f32)->Option<Mesh>{
 }
 fn flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
 fn box_at(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,pos:Vec3,size:Vec3){c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(size.x,size.y,size.z))),MeshMaterial3d(mat.clone()),Transform::from_translation(pos)));}
+#[derive(Default)]
+struct BoxBatch{positions:Vec<[f32;3]>,normals:Vec<[f32;3]>,indices:Vec<u32>}
+impl BoxBatch{
+    fn add(&mut self,center:Vec3,size:Vec3){
+        let half=size*0.5;
+        for (normal,u,v) in [(Vec3::X,Vec3::Y,Vec3::Z),(-Vec3::X,Vec3::Z,Vec3::Y),(Vec3::Y,Vec3::Z,Vec3::X),(-Vec3::Y,Vec3::X,Vec3::Z),(Vec3::Z,Vec3::X,Vec3::Y),(-Vec3::Z,Vec3::Y,Vec3::X)]{
+            let face=center+normal*half;let a=u*half;let b=v*half;let k=self.positions.len() as u32;
+            for p in [face-a-b,face+a-b,face+a+b,face-a+b]{self.positions.push(p.to_array());self.normals.push(normal.to_array());}
+            self.indices.extend([k,k+1,k+2,k,k+2,k+3]);
+        }
+    }
+    fn spawn(self,c:&mut Commands,m:&mut Assets<Mesh>,material:Handle<StandardMaterial>){if self.indices.is_empty(){return}
+        let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_indices(Indices::U32(self.indices));c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
+    }
+}
 fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{for o in obstacles{if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));}}region}
 fn bounds(p:&Polygon<f64>)->Option<(Vec2,Vec2)>{let r=p.bounding_rect()?;Some((Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)))}
 fn road_obstacles(streets:&StreetEditor)->Vec<Polygon<f64>>{
@@ -85,7 +100,7 @@ fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
     let Some((lo,hi))=bounds(p)else{return};let mut x=lo.x+margin;let mut count=0;while x+step.x<=hi.x-margin&&count<10000{let mut y=lo.y+margin;while y+step.y<=hi.y-margin&&count<10000{f(Vec2::new(x,y),Vec2::new(x+step.x,y+step.y));y+=step.y;count+=1;}x+=step.x;}
 }
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>){
-    if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn();}
+    if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut obstacles=road_obstacles(&streets);
     obstacles.extend(plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)));
@@ -100,7 +115,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         if s.kind==PlanTool::Tunnel{
             metrics.tunnel+=clipped_length(s.a,s.b,boundary.as_ref());
             // Underground physical alignment with a schematic surface overlay. Terrain portals are not excavated.
-            let steps=(len/4.).ceil().clamp(2.,200.) as usize;
+            let steps=(len/if streets.quality==0{10.}else if streets.quality==1{5.}else{3.}).ceil().clamp(2.,200.) as usize;
             for i in 0..steps{
                 let t0=len*i as f32/steps as f32;let t1=len*(i+1) as f32/steps as f32;let p=s.a+dir*t0;let q=s.a+dir*t1;
                 let a0=Vec3::new(p.x,h(t0)-0.25,p.y);let b=Vec3::new(q.x,h(t1)-0.25,q.y);let delta=b-a0;let mid=(a0+b)/2.;
@@ -121,26 +136,40 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         metrics.elevated+=clipped_length(s.a,s.b,boundary.as_ref());let steps=(len/4.).ceil().clamp(2.,200.) as usize;
         for i in 0..steps{let t0=len*i as f32/steps as f32;let t1=len*(i+1) as f32/steps as f32;let a0=s.a+dir*t0;let b=s.a+dir*t1;let p0=Vec3::new(a0.x,h(t0)+s.deck/2.,a0.y);let p1=Vec3::new(b.x,h(t1)+s.deck/2.,b.y);let delta=p1-p0;let rot=Quat::from_rotation_arc(Vec3::Z,delta.normalize_or_zero());let mid=(p0+p1)/2.;
             c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,s.deck,delta.length()+0.03))),MeshMaterial3d(asphalt.clone()),Transform::from_translation(mid).with_rotation(rot)));
+            let cross=Vec3::new(n.x,0.,n.y);
+            let core=s.profile.core()/2.;let mut edge=core;for (band,mat) in [(s.profile.parking,&asphalt),(s.profile.bike,&paint),(s.profile.green,&green),(s.profile.sidewalk,&roof)]{if band>0.01{for side in [-1.,1.]{let center=mid+cross*side*(edge+band/2.)+Vec3::Y*(s.deck/2.+0.035);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(band,0.07,delta.length()+0.02))),MeshMaterial3d(mat.clone()),Transform::from_translation(center).with_rotation(rot)));}edge+=band;}}
+            if s.profile.lanes>1{for lane in 1..s.profile.lanes{let o=lane as f32*s.profile.lane_width-s.profile.lanes as f32*s.profile.lane_width/2.;let center=mid+cross*o+Vec3::Y*(s.deck/2.+0.045);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.10,0.02,delta.length()*0.55))),MeshMaterial3d(paint.clone()),Transform::from_translation(center).with_rotation(rot)));}}
+            if s.profile.rail>0{for side in [-1.,1.]{for rail in [-0.7175,0.7175]{let o=side*s.profile.rail_width()/4.+rail;let center=mid+cross*o+Vec3::Y*(s.deck/2.+0.055);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.08,0.08,delta.length()+0.03))),MeshMaterial3d(roof.clone()),Transform::from_translation(center).with_rotation(rot)));}}}
             if s.railing{for side in [-1.,1.]{let edge=Vec3::new(n.x,0.,n.y)*side*(width/2.-0.18);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.25,0.8,delta.length()+0.03))),MeshMaterial3d(roof.clone()),Transform::from_translation(mid+edge+Vec3::Y*(s.deck/2.+0.4)).with_rotation(rot)));}}
         }
         let spacing=s.span.max(6.);let mut t=spacing;while t<len-spacing/2.{let q=s.a+dir*t;let height=h(t);if height>1.{box_at(&mut c,&mut m,&roof,Vec3::new(q.x,height/2.,q.y),Vec3::new(s.pier_width,height,s.pier_width));}t+=spacing;}
-        if s.style>0&&streets.quality>0{
+        if s.style==1&&streets.quality>0{
             // Cable-stayed or truss-style conceptual superstructure.
             let tower_t=len/2.;let q=s.a+dir*tower_t;let base=h(tower_t)+s.deck;let top=Vec3::new(q.x,base+if s.style==1{12.}else{6.},q.y);
             box_at(&mut c,&mut m,&roof,Vec3::new(q.x,(top.y+base)/2.,q.y),Vec3::new(0.8,top.y-base,0.8));
             for f in [0.20,0.32,0.68,0.80]{let t=len*f;let p=s.a+dir*t;let end=Vec3::new(p.x,h(t)+s.deck,p.y);let v=top-end;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.12,0.12,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((top+end)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}
         }
+        if s.style==2&&streets.quality>0{
+            // Two side trusses with alternating diagonal members and top chords.
+            let cells=(len/12.).ceil().clamp(2.,80.) as usize;
+            for side in [-1.,1.]{
+                let edge=n*side*(width/2.-0.25);
+                let pt=|t:f32,top:bool|{let p=s.a+dir*t+edge;Vec3::new(p.x,h(t)+s.deck+if top{4.5}else{0.25},p.y)};
+                for i in 0..cells{let t0=len*i as f32/cells as f32;let t1=len*(i+1) as f32/cells as f32;for (a0,b0) in [(pt(t0,true),pt(t1,true)),(pt(t0,false),pt(t0,true)),(pt(t0,i%2==0),pt(t1,i%2!=0))]{let v=b0-a0;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.22,0.22,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((a0+b0)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}}
+            }
+        }
         obstacles.push(corridor(s.a,s.b,width/2.+1.));
     }
     for stop in &plan.stops{
         if boundary.as_ref().is_none_or(|b|b.contains(&geo::Point::new(stop.p.x as f64,stop.p.y as f64))){metrics.stops+=1;}
-        let q=stop.p;let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let platform=rect(q-Vec2::new(half,1.5),q+Vec2::new(half,1.5));flat(&mut c,&mut m,&platform,0.18,&paint);
-        if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{box_at(&mut c,&mut m,&roof,Vec3::new(q.x+x,1.45,q.y+0.9),Vec3::new(0.12,2.9,0.12));}box_at(&mut c,&mut m,&roof,Vec3::new(q.x,2.9,q.y),Vec3::new(8.,0.16,2.));}
-        box_at(&mut c,&mut m,&paint,Vec3::new(q.x-4.,1.3,q.y),Vec3::new(0.12,2.6,0.12));
+        let q=stop.p;let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let dir=streets.streets.iter().flat_map(|s|s.points.windows(2)).filter(|w|w[0].distance(w[1])>0.1).min_by(|a,b|super::streets::closest(q,a[0],a[1]).distance(q).total_cmp(&super::streets::closest(q,b[0],b[1]).distance(q))).map(|w|(w[1]-w[0]).normalize_or_zero()).unwrap_or(Vec2::X);let n=Vec2::new(-dir.y,dir.x);let platform=poly(&[q-dir*half-n*1.5,q+dir*half-n*1.5,q+dir*half+n*1.5,q-dir*half+n*1.5]);flat(&mut c,&mut m,&platform,0.18,&paint);
+        if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{let p=q+dir*x+n*0.9;box_at(&mut c,&mut m,&roof,Vec3::new(p.x,1.45,p.y),Vec3::new(0.12,2.9,0.12));}c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(2.,0.16,8.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.9,q.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}
+        let pole=q-dir*(half-1.);box_at(&mut c,&mut m,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));
         obstacles.push(platform);
     }
     for z in &plan.zones{
         let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),..default()};let net=subtract(clip(&p),&obstacles);zm.net=net.unsigned_area();let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};let zone_mat=material(&mut a,color,0.97);let walls=material(&mut a,[0.76,0.72,0.65],0.82);
+        let mut wall_batch=BoxBatch::default();let mut roof_batch=BoxBatch::default();let mut glass_batch=BoxBatch::default();let glass=material(&mut a,[0.25,0.36,0.43],0.24);
         let target=zm.gross*spec.far as f64;let max_foot=zm.net*(spec.coverage.min(1.-spec.green)) as f64;let target_green=zm.net*spec.green as f64;
         for part in &net.0{
             if plan.show_zones{flat(&mut c,&mut m,part,0.025,&zone_mat);}
@@ -195,11 +224,12 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let max_floors=(f64::from(spec.height)/f64::from(spec.floor)).floor();
             for (a0,b,area) in chosen{let floors=((target-zm.floor)/area).floor().min(max_floors).min(desired);if floors<1.{continue}
                 let h=floors as f32*spec.floor;let mid=(a0+b)/2.;let sz=b-a0;
-                box_at(&mut c,&mut m,&walls,Vec3::new(mid.x,(h-0.24)/2.,mid.y),Vec3::new(sz.x,h-0.24,sz.y));box_at(&mut c,&mut m,&roof,Vec3::new(mid.x,h-0.12,mid.y),Vec3::new(sz.x,0.24,sz.y));
-                if streets.quality==2{let glass=material(&mut a,[0.25,0.36,0.43],0.24);for level in 0..(floors as u32).min(20){let y=(level as f32+0.55)*spec.floor;for side in [-1.,1.]{box_at(&mut c,&mut m,&glass,Vec3::new(mid.x,y,mid.y+side*(sz.y/2.+0.015)),Vec3::new(sz.x*0.80,spec.floor*0.42,0.03));}}}
+                wall_batch.add(Vec3::new(mid.x,(h-0.24)/2.,mid.y),Vec3::new(sz.x,h-0.24,sz.y));roof_batch.add(Vec3::new(mid.x,h-0.12,mid.y),Vec3::new(sz.x,0.24,sz.y));
+                if streets.quality==2{for level in 0..(floors as u32).min(20){let y=(level as f32+0.55)*spec.floor;for side in [-1.,1.]{glass_batch.add(Vec3::new(mid.x,y,mid.y+side*(sz.y/2.+0.015)),Vec3::new(sz.x*0.80,spec.floor*0.42,0.03));}}}
                 zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
             }
         }
+        wall_batch.spawn(&mut c,&mut m,walls);roof_batch.spawn(&mut c,&mut m,roof.clone());glass_batch.spawn(&mut c,&mut m,glass);
         obstacles.push(p);metrics.zones.push(zm);
     }plan.metrics=metrics;
 }
