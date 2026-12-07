@@ -1,90 +1,108 @@
 use super::*;
-use bevy::input::keyboard::{KeyboardInput, Key};
-use bevy::input::ButtonState;
-use std::sync::{mpsc, Mutex};
+use bevy_egui::{egui,EguiContexts};
+use std::sync::{mpsc,Mutex};
 
-#[derive(Component)]
-pub struct CityGeometry;
-#[derive(Component)]
-pub struct CoordinateText;
-#[derive(Component)]
-pub struct StatusText;
-#[derive(Component)]
-pub struct ImportButton;
-#[derive(Component)]
-pub struct ResetButton;
-#[derive(Component)] pub struct MapDialog;
-#[derive(Component)] pub struct MapPicture;
-#[derive(Component)] pub struct MapAction(i32);
-#[derive(Component)] pub struct MapLabel;
-
+#[derive(Component)]pub struct CityGeometry;
 #[derive(Resource)]
-pub struct ImportState {
-    input: String,
-    receiver: Option<Mutex<mpsc::Receiver<Result<(f64,f64,Osm),String>>>>,
-    status: String,
-    pub map_open: bool,
-    tile: (i32,i32,i32),
-    tile_rx: Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
-    map_status: String,
+pub struct ImportState{
+    input:String,receiver:Option<Mutex<mpsc::Receiver<Result<(f64,f64,Osm),String>>>>,status:String,
+    pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
+    map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState {
-    fn default()->Self { Self { input:"52.373, 4.895".into(), receiver:None, status:"Demo district".into(), map_open:false, tile:(0,0,15), tile_rx:None, map_status:String::new() } }
-}
-
-pub fn setup_ui(mut c:Commands) {
-    c.spawn((Node {
-        position_type:PositionType::Absolute, left:Val::Px(0.), top:Val::Px(0.),
-        width:Val::Percent(100.), height:Val::Px(60.), padding:UiRect::all(Val::Px(10.)),
-        flex_direction:FlexDirection::Row, align_items:AlignItems::Center, column_gap:Val::Px(14.), ..default()
-    },BackgroundColor(Color::srgba(0.055,0.07,0.085,0.96)),BorderRadius::all(Val::Px(12.))))
-    .with_children(|p|{
-        p.spawn((Text::new("URBAN THAT"),TextFont{font_size:24.,..default()},TextColor(Color::WHITE)));
-        
-        
-        
-        
-        p.spawn((Button,ImportButton,Node{padding:UiRect::all(Val::Px(12.)),..default()},BackgroundColor(Color::srgb(0.15,0.36,0.55)),BorderRadius::all(Val::Px(6.))))
-            .with_children(|b|{b.spawn((Text::new("Import OSM…"),TextFont{font_size:16.,..default()}));});
-        p.spawn((Button,ResetButton,Node{padding:UiRect::all(Val::Px(10.)),..default()},BackgroundColor(Color::srgb(0.15,0.18,0.21)),BorderRadius::all(Val::Px(6.))))
-            .with_children(|b|{b.spawn(Text::new("Reset camera"));});
-        p.spawn((StatusText,Text::new("Demo district"),TextFont{font_size:13.,..default()},TextColor(Color::srgb(0.72,0.82,0.88))));
-        
-    });
-}
+impl Default for ImportState{fn default()->Self{Self{input:"52.373, 4.895".into(),receiver:None,status:"Demo district".into(),map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
+fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
+fn coords(input:&str)->Option<(f64,f64)>{let mut it=input.split(',');let lat=it.next()?.trim().parse::<f64>().ok()?;let lon=it.next()?.trim().parse::<f64>().ok()?;if it.next().is_some()||!lat.is_finite()||!lon.is_finite()||lat.abs()>85.||lon.abs()>179.99{return None}Some((lat,lon))}
 fn start_import(state:&mut ImportState){
     if state.receiver.is_some(){return}
-    let parsed:Vec<f64>=state.input.split(|c:char|c==','||c.is_whitespace()).filter(|s|!s.is_empty()).filter_map(|s|s.parse().ok()).collect();
-    if parsed.len()!=2 || !parsed[0].is_finite() || !parsed[1].is_finite() || parsed[0].abs()>85. || parsed[1].abs()>179.99 {
-        state.status="Enter valid latitude, longitude".into();return
-    }
-    let (lat,lon)=(parsed[0],parsed[1]);
-    let (tx,rx)=mpsc::channel();
-    std::thread::spawn(move || {let _=tx.send(osm(lat,lon).map(|data|(lat,lon,data)));});
-    state.receiver=Some(Mutex::new(rx));
-    state.status="Downloading OSM… Please wait.".into();
+    let Some((lat,lon))=coords(&state.input)else{state.status="Invalid coordinates".into();return};
+    let (tx,rx)=mpsc::channel();std::thread::spawn(move||{let _=tx.send(osm(lat,lon).map(|d|(lat,lon,d)));});state.receiver=Some(Mutex::new(rx));state.status="Importing buildings and streets…".into();
 }
-pub fn editor_input(mut state:ResMut<ImportState>,mut keys:EventReader<KeyboardInput>,buttons:Query<(&Interaction,Option<&ImportButton>,Option<&ResetButton>),Changed<Interaction>>,mut orbit:ResMut<Orbit>,mut coords:Query<&mut Text,With<CoordinateText>>){
-    for event in keys.read(){
-        if event.state!=ButtonState::Pressed{continue}
-        match &event.logical_key{
-            Key::Backspace=>{state.input.pop();},
-            Key::Delete=>state.input.clear(),
-            Key::Enter=>{},
-            Key::Character(s)=>{if state.input.len()<64 && s.chars().all(|c|c.is_ascii_digit()||matches!(c,'.'|','|'-'|' ')){state.input.push_str(s);}},
-            Key::Space=>state.input.push(' '),
-            _=>{}
-        }
-    }
-    for (interaction,import,reset) in &buttons{
-        if *interaction==Interaction::Pressed{
-            if import.is_some(){state.map_open=true; let z=15; let n=2_f64.powi(z); let lat=52.373_f64.to_radians(); state.tile=(((4.895+180.)/360.*n).floor() as i32,((1.-lat.tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z); request_tile(&mut state);}
-            if reset.is_some(){*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO};}
-        }
-    }
-    for mut t in &mut coords{t.0=state.input.clone();}
+fn request_tile(state:&mut ImportState){
+    let (x,y,z)=state.tile;let (tx,rx)=mpsc::channel();state.tile_rx=Some(Mutex::new(rx));state.map_status="Loading map…".into();state.texture=None;
+    std::thread::spawn(move||{use std::io::Read;let url=format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");let result=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build().get(&url).set("User-Agent","UrbanThatNative/0.2 (https://github.com/nmtht/urbanthat-)").call().map_err(|e|e.to_string()).and_then(|r|{let mut b=vec![];r.into_reader().take(2_000_000).read_to_end(&mut b).map_err(|e|e.to_string())?;Ok(b)});let _=tx.send(result);});
 }
-pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<CityGeometry>>,mut status:Query<&mut Text,With<StatusText>>,mut orbit:ResMut<Orbit>,mut streets:ResMut<StreetEditor>){
+fn section(ui:&mut egui::Ui,title:&str){ui.add_space(12.);ui.label(egui::RichText::new(title).size(12.).strong().color(egui::Color32::from_rgb(105,112,123)));ui.add_space(5.);}
+fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
+    let mut changed=false;
+    section(ui,"CARRIAGEWAY");
+    changed|=ui.add(egui::Slider::new(&mut p.lanes,1..=8).text("General lanes")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.lane_width,2.0..=4.5).step_by(0.25).suffix(" m").text("Lane width")).changed();
+    changed|=ui.checkbox(&mut p.bus,"Dedicated bus lanes · 2 × 3.25 m").changed();
+    section(ui,"STREET EDGE · EACH SIDE");
+    changed|=ui.add(egui::Slider::new(&mut p.parking,0.0..=3.0).step_by(0.25).suffix(" m").text("Parking")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.green,0.0..=6.0).step_by(0.5).suffix(" m").text("Planting")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.sidewalk,0.0..=8.0).step_by(0.25).suffix(" m").text("Sidewalk")).changed();
+    section(ui,"DETAILS");
+    changed|=ui.add(egui::Slider::new(&mut p.radius,2.0..=15.0).step_by(0.5).suffix(" m").text("Corner radius")).changed();
+    changed|=ui.checkbox(&mut p.lamps,"Street lighting · 30 m spacing").changed();
+    ui.add_space(8.);
+    ui.horizontal_wrapped(|ui|{
+        for (name,profile) in [("Local",Profile::default()),("Complete street",Profile{parking:2.25,green:1.5,..default()}),("Transit avenue",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
+    });changed
+}
+fn diagram(ui:&mut egui::Ui,p:&Profile){
+    let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let paint=ui.painter();let mut x=rect.left();let total=p.total().max(1.);let scale=rect.width()/total;let mut band=|w:f32,c:egui::Color32|{if w>0.01{let next=x+w*scale;paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,rect.top()+8.),egui::pos2(next,rect.bottom()-8.)),2.,c);x=next;}};
+    let walk=egui::Color32::from_rgb(184,179,168);let green=egui::Color32::from_rgb(111,153,95);let park=egui::Color32::from_rgb(119,126,133);let bus=egui::Color32::from_rgb(178,88,68);let road=egui::Color32::from_rgb(56,63,70);
+    band(p.sidewalk,walk);band(p.green,green);band(p.parking,park);if p.bus{band(3.25,bus);}for i in 0..p.lanes{band(p.lane_width-0.06,road);band(0.06,if i==p.lanes-1{road}else{egui::Color32::WHITE});}if p.bus{band(3.25,bus);}band(p.parking,park);band(p.green,green);band(p.sidewalk,walk);
+    ui.horizontal_wrapped(|ui|{for (name,c) in [("Walk",walk),("Green",green),("Park",park),("Bus",bus),("Drive",road)]{ui.colored_label(c,"●");ui.small(name);}});
+}
+pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>){
+    let ctx=contexts.ctx_mut();
+    let mut style=(*ctx.style()).clone();style.visuals=egui::Visuals::light();style.spacing.item_spacing=egui::vec2(8.,7.);style.spacing.button_padding=egui::vec2(12.,7.);style.visuals.selection.bg_fill=egui::Color32::from_rgb(0,122,255);ctx.set_style(style);
+    egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
+        ui.horizontal(|ui|{
+            ui.label(egui::RichText::new("urban that.").size(23.).strong());ui.separator();
+            if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import map…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);}
+            if ui.add_enabled(!streets.undo.is_empty(),egui::Button::new("Undo")).clicked(){streets.undo();}
+            if ui.add_enabled(!streets.redo.is_empty(),egui::Button::new("Redo")).clicked(){streets.redo();}
+            ui.separator();if ui.button("Frame city").clicked(){*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO};}
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small(&state.status);});
+        });
+    });
+    egui::SidePanel::left("tools").resizable(false).exact_width(164.).show(ctx,|ui|{
+        section(ui,"DESIGN TOOLS");
+        for (tool,name,tip) in [(Tool::Select,"Select     V","Select an existing street"),(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch"),(Tool::Vertex,"Edit nodes  M","Select a street, drag its control points")]{if ui.selectable_label(streets.tool==tool,name).on_hover_text(tip).clicked(){streets.set_tool(tool);}}
+        ui.add_space(12.);if ui.add_enabled(streets.selected.is_some(),egui::Button::new("Delete street")).clicked(){streets.delete();}
+        ui.separator();ui.small(match streets.tool{Tool::Select=>"Click any street to inspect its profile.",Tool::Line=>"Click start and end. Snaps to nearby streets.",Tool::Curve=>"Click start, a point on the curve, then end.",Tool::Freehand=>"Hold left mouse and sketch a street.",Tool::Vertex=>"Drag a point to reshape the selected street."});
+        ui.add_space(12.);ui.small("Esc · Cancel tool");ui.small("Right drag · Orbit");ui.small("Shift + right · Pan");ui.small("Ctrl + right · Zoom");
+    });
+    egui::SidePanel::right("inspector").resizable(true).default_width(300.).width_range(260.0..=390.0).show(ctx,|ui|{
+        egui::ScrollArea::vertical().show(ui,|ui|{
+            ui.heading(if streets.selected.is_some(){"Street inspector"}else{"New street"});
+            let selected=streets.selected;
+            let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("{len:.1} m centerline"));streets.streets[i].profile.clone()}else{ui.small("Default profile for drawing tools");streets.default_profile.clone()};
+            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).size(30.).strong());ui.small("Total right-of-way");diagram(ui,&profile);
+            if profile_ui(ui,&mut profile){if let Some(i)=selected{streets.checkpoint();streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
+        });
+    });
+    egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
+        ui.horizontal(|ui|{ui.label(egui::RichText::new("TIME OF DAY").strong());for (h,label) in [(6.,"Dawn"),(12.,"Noon"),(18.,"Dusk"),(23.,"Night")]{if ui.button(label).clicked(){streets.hour=h;}}ui.add(egui::Slider::new(&mut streets.hour,0.0..=23.99).show_value(false));let min=(streets.hour*60.) as u32;ui.monospace(format!("{:02}:{:02}",min/60,min%60));ui.separator();ui.small(format!("{} streets",streets.streets.len()));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.small("Perspective · meters · © OpenStreetMap contributors");});});
+    });
+    if state.map_open{map_dialog(ctx,&mut state);}
+    streets.ui_blocked=state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
+    streets.keyboard_blocked=state.map_open||ctx.wants_keyboard_input();
+}
+fn map_dialog(ctx:&egui::Context,state:&mut ImportState){
+    let result=state.tile_rx.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Map worker stopped".into())),Err(mpsc::TryRecvError::Empty)=>None});
+    if let Some(result)=result{state.tile_rx=None;match result.and_then(|b|image::load_from_memory(&b).map_err(|e|e.to_string())){Ok(img)=>{let rgba=img.to_rgba8();state.texture=Some(ctx.load_texture("osm",egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize,rgba.height() as usize],rgba.as_raw()),egui::TextureOptions::LINEAR));state.map_status="Map ready".into();},Err(e)=>state.map_status=format!("Map error: {e}")}}
+    let mut open=true;egui::Window::new("Import OpenStreetMap").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,egui::vec2(0.,0.)).show(ctx,|ui|{
+        ui.small("Navigate the map or enter latitude, longitude.");
+        ui.horizontal(|ui|{ui.text_edit_singleline(&mut state.input);if ui.button("Go to").clicked(){if let Some((lat,lon))=coords(&state.input){state.tile=tile_for(lat,lon,state.tile.2);request_tile(state);}else{state.map_status="Invalid coordinates".into();}}});
+        let mut move_tile=(0,0,0);
+        if let Some(tex)=&state.texture{
+            let response=ui.add(egui::Image::new((tex.id(),egui::vec2(440.,440.))).sense(egui::Sense::drag()));
+            if response.dragged(){state.drag+=ctx.input(|i|i.pointer.delta());}
+            if response.drag_stopped(){move_tile.0=-(state.drag.x/70.).round() as i32;move_tile.1=-(state.drag.y/70.).round() as i32;state.drag=egui::Vec2::ZERO;}
+            if response.hovered(){let scroll=ctx.input(|i|i.smooth_scroll_delta.y);if scroll.abs()>10.{move_tile.2=if scroll>0.{1}else{-1};}}
+        }else{ui.allocate_ui(egui::vec2(440.,440.),|ui|{ui.label(&state.map_status);});}
+        ui.horizontal(|ui|{for (label,dx,dy,dz) in [("West",-1,0,0),("East",1,0,0),("North",0,-1,0),("South",0,1,0),("−",0,0,-1),("+",0,0,1)]{if ui.button(label).clicked(){move_tile=(dx,dy,dz);}}});
+        if move_tile!=(0,0,0){let (mut x,mut y,mut z)=state.tile;x+=move_tile.0;y+=move_tile.1;let new_z=(z+move_tile.2).clamp(12,18);if new_z!=z{let (lat,lon)=tile_center((x,y,z));(x,y,z)=tile_for(lat,lon,new_z);}let n=1_i32<<z;state.tile=(x.rem_euclid(n),y.clamp(0,n-1),z);let (lat,lon)=tile_center(state.tile);state.input=format!("{lat:.7}, {lon:.7}");request_tile(state);}
+        ui.small(&state.map_status);ui.small("Import uses a fixed geographic area around the entered coordinates.");
+        ui.horizontal(|ui|{if ui.button("Import area").clicked(){if coords(&state.input).is_some(){start_import(state);state.map_open=false;}else{state.map_status="Invalid coordinates".into();}}if ui.button("Cancel").clicked(){state.map_open=false;}ui.hyperlink_to("© OpenStreetMap contributors","https://www.openstreetmap.org/copyright");});
+    });if !open{state.map_open=false;}
+}
+pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<CityGeometry>>,mut orbit:ResMut<Orbit>,mut streets:ResMut<StreetEditor>){
     let result=state.receiver.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Import worker stopped".into())),Err(mpsc::TryRecvError::Empty)=>None});
     if let Some(result)=result{
         state.receiver=None;
@@ -105,7 +123,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         if let Some(mesh)=prism(&poly,h.clamp(2.,300.)){c.spawn((CityGeometry,Mesh3d(m.add(mesh)),MeshMaterial3d(wall.clone())));buildings+=1;}
                     }else if let Some(kind)=tags.get("highway"){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
-                        if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{points:poly,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},name:tags.get("name").cloned().unwrap_or_else(||kind.clone())});
+                        if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{points:poly,profile:Profile{lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
                         roads+=1;
                     }
                 }
@@ -117,75 +135,5 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
             }
         }
     }
-    for mut t in &mut status{t.0=state.status.clone();}
 }
 
-fn request_tile(state:&mut ImportState){
-    let (x,y,z)=state.tile;
-    let (tx,rx)=mpsc::channel();
-    state.tile_rx=Some(Mutex::new(rx));
-    state.map_status="Loading map…".into();
-    std::thread::spawn(move || {
-        use std::io::Read;
-        let url=format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
-        let result=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build().get(&url)
-            .set("User-Agent","UrbanThatNative/0.1 (https://github.com/nmtht/urbanthat-)").call()
-            .map_err(|e|e.to_string()).and_then(|r|{let mut bytes=Vec::new();r.into_reader().take(2_000_000).read_to_end(&mut bytes).map_err(|e|e.to_string())?;Ok(bytes)});
-        let _=tx.send(result);
-    });
-}
-pub fn map_ui(mut c:Commands,mut state:ResMut<ImportState>,dialog:Query<Entity,With<MapDialog>>,actions:Query<(&Interaction,&MapAction),Changed<Interaction>>,mut pictures:Query<&mut ImageNode,With<MapPicture>>,mut labels:Query<&mut Text,With<MapLabel>>,mut images:ResMut<Assets<Image>>){
-    if state.map_open && dialog.is_empty(){
-        c.spawn((MapDialog,Node{position_type:PositionType::Absolute,left:Val::Percent(0.),top:Val::Percent(0.),width:Val::Percent(100.),height:Val::Percent(100.),justify_content:JustifyContent::Center,align_items:AlignItems::Center,..default()},BackgroundColor(Color::srgba(0.,0.,0.,0.65)),GlobalZIndex(100)))
-        .with_children(|p|{
-            p.spawn((Node{width:Val::Px(590.),padding:UiRect::all(Val::Px(18.)),flex_direction:FlexDirection::Column,row_gap:Val::Px(8.),..default()},BackgroundColor(Color::srgb(0.10,0.12,0.15)),BorderRadius::all(Val::Px(12.)))).with_children(|p|{
-                p.spawn((Text::new("Import OpenStreetMap"),TextFont{font_size:24.,..default()}));
-                p.spawn((Text::new("Navigate to a district. Choose a district, then import around its center."),TextFont{font_size:14.,..default()}));
-                p.spawn((MapPicture,ImageNode::default(),Node{width:Val::Px(512.),height:Val::Px(512.),..default()}));
-                p.spawn((MapLabel,Text::new("Loading map…"),TextFont{font_size:13.,..default()}));
-                p.spawn(Node{column_gap:Val::Px(6.),flex_wrap:FlexWrap::Wrap,..default()}).with_children(|p|{
-                    for (id,label) in [(0,"West"),(1,"East"),(2,"North"),(3,"South"),(4,"+"),(5,"−"),(6,"Import area"),(7,"Cancel")]{
-                        p.spawn((Button,MapAction(id),Node{padding:UiRect::all(Val::Px(9.)),..default()},BackgroundColor(Color::srgb(0.20,0.32,0.44)))).with_children(|b|{b.spawn(Text::new(label));});
-                    }
-                });
-                p.spawn((Text::new("© OpenStreetMap contributors"),TextFont{font_size:12.,..default()}));
-            });
-        });
-    }
-    for (interaction,action) in &actions{
-        if *interaction!=Interaction::Pressed || !state.map_open{continue}
-        let (mut x,mut y,mut z)=state.tile;
-        match action.0{
-            0=>x-=1,1=>x+=1,2=>y-=1,3=>y+=1,
-            4=>{if z<17{x=x*2+1;y=y*2+1;z+=1;}},
-            5=>{if z>14{x/=2;y/=2;z-=1;}},
-            6=>{
-                let n=2_f64.powi(z);
-                let lon=(x as f64+0.5)/n*360.-180.;
-                let lat=(std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees();
-                state.input=format!("{lat:.7}, {lon:.7}");
-                start_import(&mut state);state.map_open=false;continue
-            },
-            7=>{state.map_open=false;continue},
-            _=>continue
-        }
-        let n=1_i32<<z;
-        state.tile=(x.rem_euclid(n),y.clamp(0,n-1),z);
-        request_tile(&mut state);
-    }
-    if !state.map_open{
-        for e in &dialog{c.entity(e).despawn_recursive();}
-        state.tile_rx=None;return
-    }
-    if !pictures.is_empty(){
-        let result=state.tile_rx.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Map worker stopped".into())),Err(mpsc::TryRecvError::Empty)=>None});
-        if let Some(result)=result{
-            state.tile_rx=None;
-            match result.and_then(|bytes|image::load_from_memory(&bytes).map_err(|e|e.to_string())){
-                Ok(decoded)=>{let handle=images.add(Image::from_dynamic(decoded,true,RenderAssetUsages::default()));for mut p in &mut pictures{p.image=handle.clone();}state.map_status="Map ready | Import around tile center".into();},
-                Err(e)=>state.map_status=format!("Map error: {e}")
-            }
-        }
-    }
-    for mut label in &mut labels{label.0=state.map_status.clone();}
-}
