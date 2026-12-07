@@ -105,7 +105,7 @@ pub fn preview_street(state:Res<StreetEditor>,mut gizmos:Gizmos){
     if let Some(h)=state.hover{if state.snap_enabled{let q=pos(h);gizmos.line(q-Vec3::X*0.65,q+Vec3::X*0.65,color);gizmos.line(q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
     if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);gizmos.line(p-Vec3::X*0.8,p+Vec3::X*0.8,color);gizmos.line(p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
 }
-pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),With<StreetLight>>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>){
+pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>){
     let diff=(state.hour-state.shown_hour+12.).rem_euclid(24.)-12.;
     state.shown_hour=(state.shown_hour+diff*(1.-(-time.delta_secs()*4.).exp())).rem_euclid(24.);
     let angle=(state.shown_hour-6.)*std::f32::consts::TAU/24.;let elevation=angle.sin();
@@ -151,11 +151,13 @@ fn junction_reach(n:&Junction)->f32{
         if angle<1.6{let gap=(angle*0.5).tan().max(0.08);reach=reach.max((a.outer.max(b.outer)+a.radius.min(b.radius)*0.45)/gap);}
     }reach.clamp(3.,65.)
 }
-pub fn junction_exclusions(streets:&[Street])->Vec<(Vec2,f32)>{
-    let mut segs=vec![];for (i,s) in streets.iter().enumerate(){let mut off=0.;for w in s.points.windows(2){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});}off+=len;}}
-    intersections(&segs,streets).into_iter().filter(|n|n.layer==0).map(|n|(n.p,junction_reach(&n)*1.12)).collect()
+pub fn road_exclusion_shapes(streets:&[Street])->Vec<Vec<Vec2>>{
+    let mut segs=vec![];let mut shapes=vec![];
+    for (i,s) in streets.iter().enumerate(){let mut off=0.;for (j,w) in s.points.windows(2).enumerate(){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});let r=s.profile.total()/2.+1.;let d=(w[1]-w[0])/len;let na=join(&s.points,j);let nb=join(&s.points,j+1);shapes.push(vec![w[0]-d-na*r,w[1]+d-nb*r,w[1]+d+nb*r,w[0]-d+na*r]);}off+=len;}}
+    for n in intersections(&segs,streets){let p=junction_polygon(&n,true);if p.len()>=3{shapes.push(p);}}shapes
 }
 fn junction_polygon(n:&Junction,outer:bool)->Vec<Vec2>{
+    use geo::ConvexHull;
     let mut arms=n.arms.clone();arms.sort_by(|a,b|a.d.y.atan2(a.d.x).total_cmp(&b.d.y.atan2(b.d.x)));
     let reach=junction_reach(n);let width=|a:&Arm|if outer{a.outer}else{a.core};let normal=|d:Vec2|Vec2::new(-d.y,d.x);
     let mut out=vec![];
@@ -163,7 +165,11 @@ fn junction_polygon(n:&Junction,outer:bool)->Vec<Vec2>{
         out.extend([right,left]);let p=n.p+normal(a.d)*width(a);let q=n.p-normal(b.d)*width(b);let den=a.d.perp_dot(b.d);let mut control=if den.abs()>0.05{p+a.d*((q-p).perp_dot(b.d)/den)}else{(p+q)*0.5};
         if a.d.perp_dot(b.d)<0.{control=(p+q)*0.5;}else if control.distance(n.p)>reach*0.94{control=n.p+(control-n.p).normalize_or_zero()*reach*0.94;}
         for k in 1..8{let t=k as f32/8.;out.push(left*(1.-t).powi(2)+control*2.*t*(1.-t)+next*t*t);}
-    }out
+    }
+    let mut invalid=false;
+    for i in 0..out.len(){for j in i+2..out.len(){if i==0&&j==out.len()-1{continue}if crossing(out[i],out[(i+1)%out.len()],out[j],out[(j+1)%out.len()]).is_some(){invalid=true;break}}if invalid{break}}
+    if invalid{let points=geo::MultiPoint::new(out.iter().map(|p|geo::Point::new(p.x as f64,p.y as f64)).collect());let hull=points.convex_hull();return hull.exterior().0.iter().take(hull.exterior().0.len().saturating_sub(1)).map(|p|Vec2::new(p.x as f32,p.y as f32)).collect();}
+    out
 }
 fn normal(d:Vec2)->Vec2{Vec2::new(-d.y,d.x)}
 fn join(points:&[Vec2],i:usize)->Vec2{
