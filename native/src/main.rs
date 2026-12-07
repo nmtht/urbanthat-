@@ -12,7 +12,7 @@ struct Coord { lat:f64, lon:f64 }
 
 fn main() {
     App::new().add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440.,900.).into(), ..default() }), ..default()
+        primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO})
     .add_systems(Startup,setup).add_systems(Update,camera).run();
@@ -124,7 +124,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         for side in [-1.,1.] {for k in 0..3{
             let x=center.x+(k as f32-1.)*14.;
             let z=center.y+side*17.;
-            let floors=3+((i*17+j*7+k*3).rem_euclid(5));
+            let floors: i32 = 3 + (i * 17 + j * 7 + k * 3).rem_euclid(5);
             let h=floors as f32*3.2;
             cube(&mut c,&mut m,wall.clone(),Vec3::new(x,h/2.,z),Vec3::new(12.,h,11.));
             cube(&mut c,&mut m,roof.clone(),Vec3::new(x,h+0.12,z),Vec3::new(12.4,0.24,11.4));
