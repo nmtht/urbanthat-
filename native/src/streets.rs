@@ -122,6 +122,7 @@ pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut D
     for (mut l,mut tr) in &mut sun{l.illuminance=200.+day*22000.+warm*3400.;l.shadows_enabled=state.quality>0;l.color=Color::srgb(0.55+0.45*day.max(warm),0.66+0.29*day-0.25*warm,1.-0.62*warm);let p=Vec3::new(angle.cos(),elevation.max(0.08),0.42);*tr=Transform::from_translation(p*300.).looking_at(Vec3::ZERO,Vec3::Y);}
     ambient.brightness=(110.+day*240.)*if day<0.5{1.+(1.-day)*0.45}else{1.};
     ambient.color=Color::srgb(0.57+0.24*day+0.12*warm,0.65+0.19*day,0.9+0.1*day);clear.0=Color::srgb((0.025+0.63*day+0.65*warm).min(1.),(0.04+0.69*day+0.19*warm).min(1.),0.09+0.75*day-0.08*warm);
+    if day>0.999{for (_,_,mut l) in &mut lamps{if l.intensity!=0.{l.intensity=0.;}}return}
     let mut ranked=lamps.iter_mut().map(|(e,t,_)|(e,t.translation.distance_squared(orbit.target))).collect::<Vec<_>>();ranked.sort_by(|a,b|a.1.total_cmp(&b.1));let active:std::collections::HashSet<_>=ranked.iter().take(match state.quality{0=>0,1=>48,_=>128}).map(|p|p.0).collect();
     for (e,_,mut l) in &mut lamps{l.intensity=if active.contains(&e){(1.-day)*18000.*state.night_gain}else{0.};}
 }
@@ -131,7 +132,7 @@ impl Batch{
     fn tri(&mut self,a:Vec3,b:Vec3,c:Vec3){let mut b=b;let mut c=c;if (b-a).cross(c-a).y<0.{std::mem::swap(&mut b,&mut c);}let n=(b-a).cross(c-a).normalize_or_zero();if n.length_squared()<0.1{return}let k=self.p.len() as u32;self.p.extend([a.to_array(),b.to_array(),c.to_array()]);self.n.extend([n.to_array();3]);self.idx.extend([k,k+1,k+2]);}
     fn quad(&mut self,a:Vec2,b:Vec2,c:Vec2,d:Vec2,y:f32){let p=|v:Vec2|Vec3::new(v.x,y,v.y);self.tri(p(a),p(b),p(c));self.tri(p(a),p(c),p(d));}
     fn polygon(&mut self,p:&[Vec2],y:f32){if p.len()<3{return}let xy:Vec<f64>=p.iter().flat_map(|v|[v.x as f64,v.y as f64]).collect();if let Ok(indices)=earcutr::earcut(&xy,&[],2){let v=|i:usize|Vec3::new(p[i].x,y,p[i].y);for t in indices.chunks_exact(3){self.tri(v(t[0]),v(t[1]),v(t[2]));}}}
-    fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}Some(Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_indices(Indices::U32(self.idx)))}
+    fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}let uv=self.p.iter().map(|p|[p[0]/4.,p[2]/4.]).collect::<Vec<_>>();Some(Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.idx)))}
 }
 #[derive(Clone,Copy)]struct Segment{street:usize,a:Vec2,b:Vec2,offset:f32,len:f32}
 #[derive(Clone)]struct Arm{d:Vec2,core:f32,outer:f32,radius:f32}
@@ -190,7 +191,7 @@ fn gaps(s:&Segment,nodes:&[Junction],layer:i32)->Vec<(f32,f32)>{
     for n in nodes{if n.layer!=layer{continue}let t=(n.p-s.a).dot(d);let lateral=(n.p-s.a).perp_dot(d).abs();if lateral>0.6{continue}let r=junction_reach(n);if t+r<0.||t-r>s.len{continue}blocked.push(((t-r).max(0.),(t+r).min(s.len)));}
     blocked.sort_by(|a,b|a.0.total_cmp(&b.0));let mut cursor:f32=0.;let mut out=vec![];for (a,b) in blocked{if a>cursor+0.02{out.push((cursor,a));}cursor=cursor.max(b);}if cursor<s.len-0.02{out.push((cursor,s.len));}out
 }
-pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<StreetMesh>>){
+pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<StreetMesh>>,mut images:ResMut<Assets<Image>>){
     if !state.dirty||state.ui_dragging{return}state.dirty=false;for e in &old{c.entity(e).despawn();}
     let mut batches:[Batch;10]=std::array::from_fn(|_|Batch::default());
     let mut segs=vec![];
@@ -230,7 +231,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                 }
                 if p.rail>0{let rw=p.rail_width()/2.;ribbon(&mut batches[8],aa,bb,na,nb,-rw,rw,0.136);for side in [-1.,1.]{for rail in [-0.7175,0.7175]{let o=side*rw/2.+rail;ribbon(&mut batches[9],aa,bb,na,nb,o-0.04,o+0.04,0.16);}}}
                 let mut t=((offset+lo)/7.).ceil()*7.-offset;
-                while t+2.<hi{for lane in 1..p.lanes{let mut o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0{if o.abs()<0.01{continue}o+=o.signum()*p.rail_width()/2.;}ribbon(&mut batches[5],a+d*t,a+d*(t+2.),n,n,o-0.055,o+0.055,0.145);}t+=7.;}
+                while t+2.<hi{for lane in 1..p.lanes{let left=p.lanes/2;let mut o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0{if lane==left{continue}o=if lane<left{-p.rail_width()/2.-(left-lane) as f32*p.lane_width}else{p.rail_width()/2.+(lane-left) as f32*p.lane_width};}ribbon(&mut batches[5],a+d*t,a+d*(t+2.),n,n,o-0.055,o+0.055,0.145);}t+=7.;}
                 if p.parking>0.5{let mut t=((offset+lo)/6.).ceil()*6.-offset;while t+0.15<hi{for side in [-1.,1.]{let l=(side*core).min(side*(core+p.parking));let r=(side*core).max(side*(core+p.parking));ribbon(&mut batches[5],a+d*t,a+d*(t+0.12),n,n,l,r,0.145);}t+=6.;}}
                 if state.quality>0&&p.green>=1.5{
                     let mut t=((offset+lo+3.)/12.).ceil()*12.-offset;
@@ -250,7 +251,19 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             }offset+=len;
         }
     }
-    for (batch,rgb) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70]]){if let Some(mesh)=batch.mesh(){let mat=material(&mut materials,rgb,if state.quality==2{0.78}else{0.92});c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
+    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70]]).enumerate(){if let Some(mesh)=batch.mesh(){let mat=if state.quality==2&&matches!(idx,0|1|2|3|8){let tex=surface_texture(&mut images,idx as u32);materials.add(StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),base_color_texture:Some(tex),perceptual_roughness:0.91,..default()})}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
+}
+fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
+    use bevy::image::{ImageAddressMode,ImageSampler,ImageSamplerDescriptor};
+    let size=128_u32;let mut img=image::RgbaImage::new(size,size);
+    for y in 0..size{for x in 0..size{
+        let hash=x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263)).wrapping_add(kind.wrapping_mul(2246822519));
+        let noise=((hash^(hash>>13)).wrapping_mul(1274126177)>>24) as u8;
+        let value=if kind==1&&(y%16==0||(x+if y/16%2==0{0}else{8})%16==0){154}else{205+noise/6};
+        img.put_pixel(x,y,image::Rgba([value,value,value,255]));
+    }}
+    let mut image=Image::from_dynamic(image::DynamicImage::ImageRgba8(img),true,RenderAssetUsages::default());
+    image.sampler=ImageSampler::Descriptor(ImageSamplerDescriptor{address_mode_u:ImageAddressMode::Repeat,address_mode_v:ImageAddressMode::Repeat,..default()});images.add(image)
 }
 #[cfg(test)]mod tests{use super::*;
 #[test]fn cross(){assert_eq!(crossing(Vec2::new(-1.,0.),Vec2::new(1.,0.),Vec2::new(0.,-1.),Vec2::new(0.,1.)),Some((0.5,0.5)));}
