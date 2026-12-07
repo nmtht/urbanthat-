@@ -171,6 +171,31 @@ impl BoxBatch{
         let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_indices(Indices::U32(self.indices));c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
     }
 }
+// Continuous swept rectangular section. Adjacent spans share vertices, with separate normals
+// on each cross-section face. No overlapping cuboids or internal segment caps.
+fn sweep_section(a:Vec2,dir:Vec2,len:f32,steps:usize,offset:f32,width:f32,bottom:f32,top:f32,height:impl Fn(f32)->f32)->Option<Mesh>{
+    if len<0.1||width<0.01||top<=bottom{return None}
+    let n=Vec2::new(-dir.y,dir.x);let steps=steps.max(2);
+    let at=|i:usize,x:f32,y:f32|{let t=len*i as f32/steps as f32;let p=a+dir*t+n*(offset+x);Vec3::new(p.x,height(t)+y,p.y)};
+    let w=width/2.;let mut pos=vec![];let mut norm=vec![];let mut indices=vec![];
+    // Left, right, bottom and top surfaces; tangential normals on sloped sections.
+    for (x0,y0,x1,y1) in [(-w,bottom,-w,top),(w,top,w,bottom),(w,bottom,-w,bottom),(-w,top,w,top)]{
+        let base=pos.len() as u32;
+        for i in 0..=steps{let p=at(i,x0,y0);let q=at(i,x1,y1);let tangent=at((i+1).min(steps),x0,y0)-at(i.saturating_sub(1),x0,y0);
+            let normal=(q-p).cross(tangent).normalize_or_zero();pos.extend([p.to_array(),q.to_array()]);norm.extend([normal.to_array();2]);
+            if i<steps{let k=base+2*i as u32;indices.extend([k,k+1,k+2,k+1,k+3,k+2]);}
+        }
+    }
+    for i in [0,steps]{let corners=[at(i,-w,bottom),at(i,w,bottom),at(i,w,top),at(i,-w,top)];let base=pos.len() as u32;
+        let normal=if i==0{-Vec3::new(dir.x,0.,dir.y)}else{Vec3::new(dir.x,0.,dir.y)};
+        pos.extend(corners.map(|v|v.to_array()));norm.extend([normal.to_array();4]);if i==0{indices.extend([base,base+1,base+2,base,base+2,base+3]);}else{indices.extend([base,base+2,base+1,base,base+3,base+2]);}
+    }
+    Some(Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,pos).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,norm).with_inserted_indices(Indices::U32(indices)))
+}
+fn spawn_section(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,a:Vec2,dir:Vec2,len:f32,steps:usize,offset:f32,width:f32,bottom:f32,top:f32,h:impl Fn(f32)->f32){if let Some(mesh)=sweep_section(a,dir,len,steps,offset,width,bottom,top,h){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
+fn ramp_height(t:f32,len:f32,ramp:f32,height:f32)->f32{
+    let u=(t.min(len-t)/ramp.max(0.1)).clamp(0.,1.);height*u*u*(3.-2.*u)
+}
 fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{let Some(bounds)=region.bounding_rect()else{return region};for o in obstacles{if let Some(b)=o.bounding_rect(){if b.min().x>bounds.max().x||b.max().x<bounds.min().x||b.min().y>bounds.max().y||b.max().y<bounds.min().y{continue}}if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));if region.0.is_empty(){break}}}region}
 fn bounds(p:&Polygon<f64>)->Option<(Vec2,Vec2)>{let r=p.bounding_rect()?;Some((Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)))}
 fn road_obstacles(streets:&StreetEditor)->Vec<Polygon<f64>>{
@@ -196,16 +221,12 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         grid(part,Vec2::new(2.7,16.),0.5,|lo,hi|{if !part.contains(&rect(lo,hi)){return}for z in [lo.y,hi.y-5.2]{let stall=rect(Vec2::new(lo.x,z),Vec2::new(hi.x,z+5.2));if part.contains(&stall){metrics.stalls+=1;box_at(&mut c,&mut m,&paint,Vec3::new(lo.x,0.10,z+2.6),Vec3::new(0.09,0.025,5.2));box_at(&mut c,&mut m,&paint,Vec3::new((lo.x+hi.x)/2.,0.10,z),Vec3::new(2.7,0.025,0.09));}}});
     }obstacles.push(p);}
     for s in &plan.structures{
-        let d=s.b-s.a;let len=d.length();if len<1.{continue}let dir=d.normalize_or_zero();let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total();let sign=if s.kind==PlanTool::Tunnel{-1.}else{1.};let ramp=(s.height/(s.grade/100.).max(0.01)).min(len*0.45);let h=|t:f32|sign*s.height*(t/ramp.max(1.)).min((len-t)/ramp.max(1.)).clamp(0.,1.);
+        let d=s.b-s.a;let len=d.length();if len<1.{continue}let dir=d.normalize_or_zero();let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total();let sign=if s.kind==PlanTool::Tunnel{-1.}else{1.};let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);let h=|t:f32|ramp_height(t,len,ramp,sign*s.height);
         if s.kind==PlanTool::Tunnel{
             metrics.tunnel+=clipped_length(s.a,s.b,boundary.as_ref());
             // Underground physical alignment with a schematic surface overlay. Terrain portals are not excavated.
             let steps=(len/if streets.quality==0{10.}else if streets.quality==1{5.}else{3.}).ceil().clamp(2.,200.) as usize;
-            for i in 0..steps{
-                let t0=len*i as f32/steps as f32;let t1=len*(i+1) as f32/steps as f32;let p=s.a+dir*t0;let q=s.a+dir*t1;
-                let a0=Vec3::new(p.x,h(t0)-0.25,p.y);let b=Vec3::new(q.x,h(t1)-0.25,q.y);let delta=b-a0;let mid=(a0+b)/2.;
-                c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,delta.length()+0.03))),MeshMaterial3d(asphalt.clone()),Transform::from_translation(mid).with_rotation(Quat::from_rotation_arc(Vec3::Z,delta.normalize_or_zero()))));
-            }
+            spawn_section(&mut c,&mut m,&asphalt,s.a,dir,len,steps,0.,width,-0.35,0.,h);
             if plan.show_tunnels{
                 let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
                 for (i,p) in [s.a,s.b].into_iter().enumerate(){let v=if i==0{dir}else{-dir};let q=p+v*1.5;
@@ -215,31 +236,34 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
                 let mid=(s.a+s.b)/2.;let mat=a.add(StandardMaterial{base_color:Color::srgba(0.17,0.62,0.90,0.50),alpha_mode:AlphaMode::Blend,unlit:true,..default()});c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.025,len))),MeshMaterial3d(mat),Transform::from_xyz(mid.x,0.22,mid.y).with_rotation(rot)));
             }
             // Protect entrance/exit corridors from generated buildings, not the entire underground route.
-            for (p,q) in [(s.a,s.a+dir*ramp.min(len*0.4)),(s.b,s.b-dir*ramp.min(len*0.4))]{obstacles.push(corridor(p,q,width/2.+1.));}
+            for (p,q) in [(s.a,s.a+dir*ramp.min(len*0.45)),(s.b,s.b-dir*ramp.min(len*0.4))]{obstacles.push(corridor(p,q,width/2.+1.));}
             continue
         }
-        metrics.elevated+=clipped_length(s.a,s.b,boundary.as_ref());let steps=(len/4.).ceil().clamp(2.,200.) as usize;
-        for i in 0..steps{let t0=len*i as f32/steps as f32;let t1=len*(i+1) as f32/steps as f32;let a0=s.a+dir*t0;let b=s.a+dir*t1;let p0=Vec3::new(a0.x,h(t0)+s.deck/2.,a0.y);let p1=Vec3::new(b.x,h(t1)+s.deck/2.,b.y);let delta=p1-p0;let rot=Quat::from_rotation_arc(Vec3::Z,delta.normalize_or_zero());let mid=(p0+p1)/2.;
-            c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,s.deck,delta.length()+0.03))),MeshMaterial3d(asphalt.clone()),Transform::from_translation(mid).with_rotation(rot)));
-            let cross=Vec3::new(n.x,0.,n.y);
-            let core=s.profile.core()/2.;let mut edge=core;for (band,mat) in [(s.profile.parking,&asphalt),(s.profile.bike,&paint),(s.profile.green,&green),(s.profile.sidewalk,&roof)]{if band>0.01{for side in [-1.,1.]{let center=mid+cross*side*(edge+band/2.)+Vec3::Y*(s.deck/2.+0.035);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(band,0.07,delta.length()+0.02))),MeshMaterial3d(mat.clone()),Transform::from_translation(center).with_rotation(rot)));}edge+=band;}}
-            if s.profile.lanes>1{for lane in 1..s.profile.lanes{let o=lane as f32*s.profile.lane_width-s.profile.lanes as f32*s.profile.lane_width/2.;let center=mid+cross*o+Vec3::Y*(s.deck/2.+0.045);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.10,0.02,delta.length()*0.55))),MeshMaterial3d(paint.clone()),Transform::from_translation(center).with_rotation(rot)));}}
-            if s.profile.rail>0{for side in [-1.,1.]{for rail in [-0.7175,0.7175]{let o=side*s.profile.rail_width()/4.+rail;let center=mid+cross*o+Vec3::Y*(s.deck/2.+0.055);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.08,0.08,delta.length()+0.03))),MeshMaterial3d(roof.clone()),Transform::from_translation(center).with_rotation(rot)));}}}
-            if s.railing{for side in [-1.,1.]{let edge=Vec3::new(n.x,0.,n.y)*side*(width/2.-0.18);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.25,0.8,delta.length()+0.03))),MeshMaterial3d(roof.clone()),Transform::from_translation(mid+edge+Vec3::Y*(s.deck/2.+0.4)).with_rotation(rot)));}}
+        metrics.elevated+=clipped_length(s.a,s.b,boundary.as_ref());let steps=(len/if streets.quality==0{5.}else if streets.quality==1{2.5}else{1.25}).ceil().clamp(16.,400.) as usize;
+        let top=|t:f32|h(t)+0.12;
+        spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,0.,width,-s.deck,0.,top);
+        let core=s.profile.core()/2.;let p=&s.profile;
+        spawn_section(&mut c,&mut m,&asphalt,s.a,dir,len,steps,0.,core*2.,0.,0.07,top);
+        for side in [-1.,1.]{
+            let mut edge=core;
+            for (band,mat,elev) in [(p.parking,&asphalt,0.07),(p.bike,&paint,0.10),(p.green,&green,0.12),(p.sidewalk,&roof,0.18)]{if band>0.01{spawn_section(&mut c,&mut m,mat,s.a,dir,len,steps,side*(edge+band/2.),band,0.,elev,top);edge+=band;}}
+            if s.railing{spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,side*(width/2.-0.16),0.25,0.12,1.0,top);}
+            if p.rail>0{for rail in [-0.7175,0.7175]{let o=side*p.rail_width()/4.+rail;spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,o,0.08,0.07,0.15,top);}}
         }
-        let spacing=s.span.max(6.);let mut t=spacing;while t<len-spacing/2.{let q=s.a+dir*t;let height=h(t);if height>1.{box_at(&mut c,&mut m,&roof,Vec3::new(q.x,height/2.,q.y),Vec3::new(s.pier_width,height,s.pier_width));}t+=spacing;}
+        let mut t=3.;while t+2.<len-3.{for lane in 1..p.lanes{let o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0&&o.abs()<p.rail_width()/2.{continue}spawn_section(&mut c,&mut m,&paint,s.a+dir*t,dir,2.,2,o,0.11,0.071,0.084,|x|top(t+x));}t+=7.;}
+        let spacing=s.span.max(6.);let mut t=spacing;while t<len-spacing/2.{let q=s.a+dir*t;let height=h(t)+0.12-s.deck;if height>1.{box_at(&mut c,&mut m,&roof,Vec3::new(q.x,height/2.,q.y),Vec3::new(s.pier_width,height,s.pier_width));}t+=spacing;}
         if s.style==1&&streets.quality>0{
             // Cable-stayed or truss-style conceptual superstructure.
-            let tower_t=len/2.;let q=s.a+dir*tower_t;let base=h(tower_t)+s.deck;let top=Vec3::new(q.x,base+if s.style==1{12.}else{6.},q.y);
+            let tower_t=len/2.;let q=s.a+dir*tower_t;let base=h(tower_t)+0.12;let top=Vec3::new(q.x,base+if s.style==1{12.}else{6.},q.y);
             box_at(&mut c,&mut m,&roof,Vec3::new(q.x,(top.y+base)/2.,q.y),Vec3::new(0.8,top.y-base,0.8));
-            for f in [0.20,0.32,0.68,0.80]{let t=len*f;let p=s.a+dir*t;let end=Vec3::new(p.x,h(t)+s.deck,p.y);let v=top-end;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.12,0.12,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((top+end)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}
+            for f in [0.20,0.32,0.68,0.80]{let t=len*f;let p=s.a+dir*t;let end=Vec3::new(p.x,h(t)+0.12,p.y);let v=top-end;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.12,0.12,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((top+end)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}
         }
         if s.style==2&&streets.quality>0{
             // Two side trusses with alternating diagonal members and top chords.
             let cells=(len/12.).ceil().clamp(2.,80.) as usize;
             for side in [-1.,1.]{
                 let edge=n*side*(width/2.-0.25);
-                let pt=|t:f32,top:bool|{let p=s.a+dir*t+edge;Vec3::new(p.x,h(t)+s.deck+if top{4.5}else{0.25},p.y)};
+                let pt=|t:f32,top:bool|{let p=s.a+dir*t+edge;Vec3::new(p.x,h(t)+0.12+if top{4.5}else{0.25},p.y)};
                 for i in 0..cells{let t0=len*i as f32/cells as f32;let t1=len*(i+1) as f32/cells as f32;for (a0,b0) in [(pt(t0,true),pt(t1,true)),(pt(t0,false),pt(t0,true)),(pt(t0,i%2==0),pt(t1,i%2!=0))]{let v=b0-a0;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.22,0.22,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((a0+b0)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}}
             }
         }
@@ -348,7 +372,7 @@ fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
         dirty|=ui.checkbox(&mut s.railing,"Safety barriers").changed();
         let style=s.style;egui::ComboBox::from_id_salt("bridge_style").selected_text(["Girder","Cable stayed","Truss concept"][s.style as usize]).show_ui(ui,|ui|{for (i,label) in ["Girder","Cable stayed","Truss concept"].into_iter().enumerate(){ui.selectable_value(&mut s.style,i as u8,label);}});dirty|=style!=s.style;
     }
-    let len=s.a.distance(s.b);if len>1.{let actual=(s.height/(s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));if actual>s.grade+0.1{ui.colored_label(egui::Color32::DARK_RED,"Span too short for requested slope.");}}
+    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));if actual>s.grade+0.1{ui.colored_label(egui::Color32::DARK_RED,"Span too short for requested slope.");}}
     ui.collapsing("Cross-section",|ui|{dirty|=super::editor::profile_ui(ui,&mut s.profile);});
     dirty
 }
