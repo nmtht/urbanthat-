@@ -88,3 +88,28 @@ Materials window: choose presets for eight surface roles, tint, repeat length in
 
 ### Current boundaries
 This is the foundation pass, not a completed P0 architecture. Persistent domain snapshots exist, but the live editor still uses existing StreetEditor and Planning resources; geometry generation remains synchronous and full-layer rebuilds still occur after edits. True per-object incremental mesh updates and asynchronous geometry generation are the next required refactor. Fixed visibility layers do not support arbitrary per-object layer assignment; group edits and transforms are preliminary and not a fully constrained CAD solver. No measured FPS or visual acceptance on macOS has been performed. The asset installer must be executed on a network-enabled machine to verify the downloads and resulting rendering. 
+
+## Offline visual starter and workspace refresh
+
+The editor now embeds actual starter assets in its executable. On startup it materializes six photographic surface categories (asphalt, paving, grass/ground, brick, plaster and concrete), available normal/roughness maps, and a pre-optimized textured deciduous tree derived from Poly Haven's tree_small_02. Medium and High automatically use those assets without internet access or Blender. Additional 1K/2K Poly Haven downloads are optional. If a selected downloaded preset is unavailable, the nearest starter surface is used. Optional normal/AO/roughness/metallic maps do not block the base colour image; separate channel maps can be packed into ARM. Additional species are not bundled yet. The base tree is geometry plus baked alpha-masked foliage, not a 7-million-triangle scan.
+
+Open the italic urban that! logo to access New, Open, Save, Save As, Recover, Import, Undo/Redo and preferences. Only transient path/confirmation dialogs remain. The UI uses Manrope and EB Garamond Italic, as in nmtht/web, and KaTeX Main Italic (Computer Modern style) for the logo.
+
+Run normally:
+```sh
+cargo run --release --manifest-path native/Cargo.toml
+```
+For a populated, isolated visual test scene (not your current project):
+```sh
+cargo run --release --manifest-path native/Cargo.toml -- --visual-test
+```
+To capture the actual rendered acceptance scene and exit after visible mapped ground, road, buildings and loaded tree scenes are detected:
+```sh
+cargo run --release --manifest-path native/Cargo.toml -- --visual-smoke /tmp/urbanthat-visual.png
+```
+Normal launches still begin empty. The visual test disables recovery autosave. The CI smoke test uses a fresh asset directory and Mesa Vulkan with Xvfb on Linux; the resulting PNG, if generated, is an Actions artifact. GPU screenshot review and macOS performance are distinct from source/unit tests.
+
+### Starter credits
+- Photographic texture source: Poly Haven, CC0 1.0, https://polyhaven.com/license. Asphalt 02, Brick Wall 001, White Stucco and Concrete Wall 008 are re-encoded copies documented in https://github.com/roszhan2684/california-drive/blob/main/ASSET_LICENSES.md . Aerial Grass Rock and Concrete Floor Worn 001 maps are copies from https://github.com/OmniTender-Systems/game-visual-assets/tree/main/vendor/polyhaven .
+- Optimized tree geometry and foliage atlas: Poly Haven Tree Small 02, converted and released CC0 by Heaven3D, https://github.com/lolgg313/Heaven3D/blob/main/packages/tropical_islands/ASSETS_LICENSE.md . The embedded NPZ is converted to ordinary glTF; the alpha atlas is reconstructed from binary parts.
+- Typography: Manrope and EB Garamond (SIL OFL 1.1); KaTeX Main Italic (see bundled licenses).
