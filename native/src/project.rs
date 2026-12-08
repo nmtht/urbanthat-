@@ -61,7 +61,7 @@ pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<Street
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
         if cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
         if cmd&&keys.just_pressed(KeyCode::KeyS){session.request=Some(ProjectAction::Save);}
-        if cmd&&keys.just_pressed(KeyCode::KeyO){session.open=true;}if cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}
+        if cmd&&keys.just_pressed(KeyCode::KeyO){session.open=true;}if cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
     }
     if streets.ui_dragging&&session.request.is_none(){return}
     if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
