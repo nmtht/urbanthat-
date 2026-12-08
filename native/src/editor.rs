@@ -1,5 +1,6 @@
 use super::*;
-use bevy_egui::{egui,EguiContexts};
+use bevy::window::PrimaryWindow;
+use bevy_egui::{egui, EguiContext, EguiContexts};
 use std::sync::{mpsc,Mutex};
 
 #[derive(Component)]pub struct CityGeometry;
@@ -51,6 +52,15 @@ pub fn diagram(ui:&mut egui::Ui,p:&Profile){
     let cycle=egui::Color32::from_rgb(55,120,100);let rail=egui::Color32::from_rgb(135,130,120);band(p.sidewalk,walk);band(p.green,green);band(p.bike,cycle);band(p.parking,park);band(p.transit_width()/2.,bus);for i in 0..p.lanes{if i==p.lanes/2{band(p.rail_width(),rail);}band(p.lane_width-0.06,road);band(0.06,if i==p.lanes-1{road}else{egui::Color32::WHITE});}if p.lanes==0{band(p.rail_width(),rail);}band(p.transit_width()/2.,bus);band(p.parking,park);band(p.bike,cycle);band(p.green,green);band(p.sidewalk,walk);
     ui.horizontal_wrapped(|ui|{for (name,c) in [("Walk",walk),("Green",green),("Park",park),("Cycle",cycle),("Bus/BRT",bus),("Rail",rail),("Drive",road)]{ui.colored_label(c,"●");ui.small(name);}});
 }
+pub fn initialize_workspace_style(
+    mut contexts: Query<&mut EguiContext, (With<PrimaryWindow>, Added<EguiContext>)>,
+) {
+    // egui activates new font definitions when the next pass begins.
+    for mut context in &mut contexts {
+        configure_workspace(context.get_mut());
+    }
+}
+
 fn configure_workspace(ctx:&egui::Context){
     let mut fonts=egui::FontDefinitions::default();
     fonts.font_data.insert("manrope".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/Manrope.ttf")).into());
@@ -76,8 +86,8 @@ fn configure_workspace(ctx:&egui::Context){
     style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::new(23.,egui::FontFamily::Name("editorial".into())));
     ctx.set_style(style);
 }
-pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut styled:Local<bool>){
-    let ctx=contexts.ctx_mut();if !*styled{configure_workspace(ctx);*styled=true;}
+pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>){
+    let ctx=contexts.ctx_mut();
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal(|ui|{
             ui.menu_button(egui::RichText::new("urban that!").font(egui::FontId::new(26.,egui::FontFamily::Name("brand".into()))),|ui|{

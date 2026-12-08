@@ -1,6 +1,6 @@
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
-use bevy_egui::EguiPlugin;
+use bevy_egui::{EguiPlugin, EguiSet};
 mod editor;
 use editor::*;
 mod streets;
@@ -38,7 +38,9 @@ fn main() {
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();app.add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
         primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
-    })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
+    })).add_plugins(EguiPlugin)
+    .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))
+    .insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
     .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,project_tick,solar,update_environment,preview_street,preview_planning,camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
 }
