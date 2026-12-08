@@ -40,6 +40,7 @@ pub struct PlanningData {
     groups:std::collections::BTreeMap<u64,u64>,locked:std::collections::BTreeSet<u64>,layer_mask:u8,
 }
 impl PlanningData {
+    pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
     pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||s.profile.rail>2)||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 impl Planning {
@@ -909,4 +910,16 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
     assert!(fire_link(&access,&streets,&[],6.).is_some());
 }
 #[test]fn building_key_stable(){let p=rect(Vec2::ZERO,Vec2::splat(20.));assert_eq!(building_key(&p,false),building_key(&p.clone(),false));assert_ne!(building_key(&p,false),building_key(&p,true));}
+
+#[test]fn stable_id_and_pin_survive_serialization(){
+    let mut plan=Planning::default();let id=new_id();let key=77;let fp=rect(Vec2::ZERO,Vec2::splat(20.));
+    plan.building_ids.insert(key,id);plan.pinned.insert(key,BuildingRecord{key,owner:None,footprint:fp.clone(),height:12.,floor:3.,count:4,kind:0,imported:false});
+    plan.building_overrides.insert(key,BuildingSpec::new(4,0));plan.locked.insert(id);
+    let bytes=serde_json::to_vec(&plan.snapshot()).unwrap();let restored:PlanningData=serde_json::from_slice(&bytes).unwrap();restored.validate().unwrap();
+    let mut next=Planning::default();next.restore(restored);assert_eq!(next.building_ids[&key],id);assert_eq!(next.pinned[&key].footprint,fp);assert!(next.locked.contains(&id));
+}
+#[test]fn copy_paste_street_preserves_original_id(){
+    let mut plan=Planning::default();let mut streets=StreetEditor::default();let id=new_id();streets.streets.push(Street{id,points:vec![Vec2::ZERO,Vec2::new(50.,0.)],profile:Profile::default(),name:"Original".into(),layer:0});
+    plan.selected=Some(Pick::Street(0));plan.copy_selection(&streets);plan.paste_selection(&mut streets);assert_eq!(streets.streets.len(),2);assert_eq!(streets.streets[0].id,id);assert_ne!(streets.streets[1].id,id);assert_eq!(streets.streets[1].points[0],Vec2::new(20.,0.));
+}
 }
