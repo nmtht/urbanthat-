@@ -43,6 +43,15 @@ impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
     pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||s.profile.rail>2)||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
+// Deliberate, isolated visual acceptance scene; normal projects still start empty.
+pub fn seed_visual_test(plan:&mut Planning){
+    let quad=|x:f32,z:f32,w:f32,d:f32|vec![Vec2::new(x,z),Vec2::new(x+w,z),Vec2::new(x+w,z+d),Vec2::new(x,z+d)];
+    plan.imported_buildings=vec![(quad(-35.,14.,21.,15.),15.),(quad(-9.,14.,20.,16.),19.),(quad(16.,14.,20.,18.),12.)];
+    plan.existing_footprints=plan.imported_buildings.iter().map(|(p,_)|p.clone()).collect();
+    for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){let key=building_key(&poly(p),true);let mut spec=BuildingSpec::new(5,0);spec.style=[1,2,4][i];plan.building_overrides.insert(key,spec);}
+    plan.zones.push(Zone{id:new_id(),poly:quad(-37.,-43.,74.,29.),spec:ZoneSpec{tree_spacing:8.,..ZoneSpec::preset(LandUse::Park)}});
+    plan.show_zones=false;plan.dirty=true;
+}
 impl Planning {
     pub fn snapshot(&self)->PlanningData{PlanningData{zones:self.zones.clone(),parking:self.parking.clone(),parking_ids:self.parking_ids.clone(),structures:self.structures.clone(),stops:self.stops.clone(),boundary:self.boundary.clone(),boundary_id:self.boundary_id,existing_footprints:self.existing_footprints.clone(),imported_buildings:self.imported_buildings.clone(),building_overrides:self.building_overrides.clone(),deleted_buildings:self.deleted_buildings.clone(),building_ids:self.building_ids.clone(),pinned:self.pinned.clone(),groups:self.groups.clone(),locked:self.locked.clone(),layer_mask:self.layer_mask}}
     pub fn restore(&mut self,d:PlanningData){let clipboard=std::mem::take(&mut self.clipboard);*self=Self{clipboard,zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};}
