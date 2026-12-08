@@ -291,7 +291,8 @@ impl BoxBatch{
     }
     fn append(&mut self,other:BoxBatch){let base=self.positions.len() as u32;self.positions.extend(other.positions);self.normals.extend(other.normals);self.indices.extend(other.indices.into_iter().map(|i|i+base));}
     fn spawn(self,c:&mut Commands,m:&mut Assets<Mesh>,material:Handle<StandardMaterial>){if self.indices.is_empty(){return}
-        let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_indices(Indices::U32(self.indices));c.spawn((PlanMesh,BuildingVisual,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
+        let uv=self.positions.iter().zip(&self.normals).map(|(p,n)|if n[1].abs()>0.5{[p[0]/4.,p[2]/4.]}else if n[0].abs()>n[2].abs(){[p[2]/4.,p[1]/4.]}else{[p[0]/4.,p[1]/4.]}).collect::<Vec<_>>();
+        let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.indices));let _=mesh.generate_tangents();c.spawn((PlanMesh,BuildingVisual,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
     }
 }
 // Continuous swept rectangular section. Adjacent spans share vertices, with separate normals
@@ -479,21 +480,21 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 }
 #[derive(Default)]
 struct BuildingRenderCache{
-    base:std::collections::HashMap<(i32,i32,[u8;3],u8),BoxBatch>,
+    base:std::collections::HashMap<(i32,i32,[u8;3],u8,usize,bool),BoxBatch>,
     materials:std::collections::HashMap<([u8;3],u8),Handle<StandardMaterial>>
 }
 impl BuildingRenderCache{
     fn key(rgb:[f32;3],rough:f32)->([u8;3],u8){(rgb.map(|v|(v.clamp(0.,1.)*255.).round() as u8),(rough.clamp(0.,1.)*255.).round() as u8)}
     fn mat(&mut self,a:&mut Assets<StandardMaterial>,rgb:[f32;3],rough:f32)->Handle<StandardMaterial>{let key=Self::key(rgb,rough);self.materials.entry(key).or_insert_with(||material(a,rgb,rough)).clone()}
-    fn add(&mut self,center:Vec2,rgb:[f32;3],rough:f32,batch:BoxBatch){let (color,r)=Self::key(rgb,rough);let x=(center.x/120.).floor() as i32;let y=(center.y/120.).floor() as i32;self.base.entry((x,y,color,r)).or_default().append(batch);}
-    fn flush(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>){for ((_,_,rgb,r),batch) in std::mem::take(&mut self.base){let mat=self.mat(a,rgb.map(|v|v as f32/255.),r as f32/255.);batch.spawn(c,m,mat);}}
+    fn add(&mut self,center:Vec2,rgb:[f32;3],rough:f32,role:usize,custom:bool,batch:BoxBatch){let (color,r)=Self::key(rgb,rough);let x=(center.x/120.).floor() as i32;let y=(center.y/120.).floor() as i32;self.base.entry((x,y,color,r,role,custom)).or_default().append(batch);}
+    fn flush(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,library:&VisualLibrary,settings:&VisualSettings,quality:u8){let mut mats=std::collections::HashMap::new();for ((_,_,rgb,r,role,custom),batch) in std::mem::take(&mut self.base){let color=rgb.map(|v|v as f32/255.);let mat=mats.entry((rgb,r,role,custom)).or_insert_with(||{if role<8{let mut mat=library.material(settings,role,quality,color,r as f32/255.);if custom&&mat.base_color_texture.is_some(){mat.base_color=Color::srgb(color[0],color[1],color[2]);}a.add(mat)}else{material(a,color,r as f32/255.)}}).clone();batch.spawn(c,m,mat);}}
 }
 fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache){
     let mut wall=BoxBatch::default();let mut roof=BoxBatch::default();let mut unused=BoxBatch::default();
     extrude_building(&b.footprint,b.height,b.floor,0,&mut wall,&mut roof,&mut unused);
     let Some((lo,hi))=bounds(&b.footprint)else{return};let mid=(lo+hi)/2.;let center=Vec3::new(mid.x,b.height*0.5,mid.y);
     let roof_color=if spec.green_roof{[0.29,0.44,0.21]}else if season==3{[0.81,0.84,0.86]}else{[0.34,0.35,0.37]};
-    cache.add(mid,spec.palette(),if spec.style==3{0.35}else{0.82},wall);cache.add(mid,roof_color,0.91,roof);
+    let role=match spec.style{0=>3,1=>4,2=>5,3=>8,_=>6};cache.add(mid,spec.palette(),if spec.style==3{0.35}else{0.82},role,spec.custom_color,wall);cache.add(mid,roof_color,0.91,if spec.green_roof{2}else if season==3{8}else{7},false,roof);
     if quality==0{return}
     let mut windows=BoxBatch::default();let mut trim=BoxBatch::default();let mut balconies=BoxBatch::default();let mut ground=BoxBatch::default();let mut roof_detail=BoxBatch::default();
     for (idx,ring) in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors().iter()).enumerate(){
@@ -565,7 +566,7 @@ pub fn sync_transport(plan:Res<Planning>,mut streets:ResMut<StreetEditor>){
         approaches.push((s.a,dir,s.profile.clone()));approaches.push((s.b,-dir,s.profile.clone()));}
     if approaches!=streets.approaches{streets.approaches=approaches;streets.dirty=true;}
 }
-pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>){
+pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>){
     let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache::default();let mut fire_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
@@ -712,7 +713,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         obstacles.push(p);metrics.zones.push(zm);
     }
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
-    building_cache.flush(&mut c,&mut m,&mut a);
+    building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
     let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&fire_axes);metrics.network=network.stats;plan.network=network;
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
 }
