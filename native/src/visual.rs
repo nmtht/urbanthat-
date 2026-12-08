@@ -13,14 +13,15 @@ pub struct SurfaceSettings{pub preset:usize,pub tint:[f32;3],pub roughness:f32,p
 #[serde(default)]
 pub struct VisualSettings{pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub hdri:bool,pub hdri_intensity:f32,pub tree_models:bool}
 impl Default for VisualSettings{fn default()->Self{Self{enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
-pub fn asset_exists(path:&str)->bool{std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(path).is_file()}
+pub fn asset_exists(path:&str)->bool{asset_root().join(path).is_file()}
 #[derive(Resource,Default)]
-pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>}
+pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>,pub generation:u64}
 #[derive(Clone)]
 struct MaterialMaps{color:Handle<Image>,normal:Option<Handle<Image>>,arm:Option<Handle<Image>>}
 impl VisualLibrary{
-    pub fn load(&mut self,server:&AssetServer,settings:&VisualSettings,quality:u8){
-        let presets=std::array::from_fn(|i|settings.surfaces[i].preset);let key=(quality,settings.enabled,settings.hdri,settings.tree_models,presets);if self.loaded==Some(key){return}self.loaded=Some(key);self.maps.clear();self.trees=None;self.fir=None;self.diffuse=None;self.specular=None;
+    pub fn invalidate(&mut self){self.loaded=None;}
+    pub fn load(&mut self,server:&AssetServer,settings:&VisualSettings,quality:u8)->bool{
+        let presets=std::array::from_fn(|i|settings.surfaces[i].preset);let key=(quality,settings.enabled,settings.hdri,settings.tree_models,presets);if self.loaded==Some(key){return false}self.loaded=Some(key);self.generation=self.generation.wrapping_add(1);self.maps.clear();self.trees=None;self.fir=None;self.diffuse=None;self.specular=None;
         for (i,(_,slug)) in MATERIALS.iter().enumerate(){if quality==0||!settings.enabled||!presets.contains(&i){continue}let high=quality==2&&(["jpg","png"].into_iter().any(|e|asset_exists(&format!("materials/{slug}/2k/diff.{e}"))));{
             let folder=format!("materials/{slug}/{}",if high{"2k"}else{"1k"});
             let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let Some(color)=image_path("diff")else{continue};
@@ -28,27 +29,40 @@ impl VisualLibrary{
             let normal=image_path("nor_gl");let arm=image_path("arm");
             self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:normal.map(|path|load(path,false)),arm:arm.map(|path|load(path,false))});
         }}
-        if quality==2&&settings.tree_models&&asset_exists("trees/tree.glb"){self.trees=Some(server.load("trees/tree.glb#Scene0"));}else if quality==2&&settings.tree_models&&asset_exists("trees/tree.gltf"){self.trees=Some(server.load("trees/tree.gltf#Scene0"));}
-        if quality==2&&settings.tree_models&&asset_exists("trees/fir.glb"){self.fir=Some(server.load("trees/fir.glb#Scene0"));}
+        if quality>0&&settings.tree_models{self.trees=tree_path("tree").map(|p|server.load(format!("{p}#Scene0")));self.fir=tree_path("fir").map(|p|server.load(format!("{p}#Scene0")));}
         if quality>0&&settings.hdri&&asset_exists("environment/pisa_diffuse_rgb9e5_zstd.ktx2")&&asset_exists("environment/pisa_specular_rgb9e5_zstd.ktx2"){self.diffuse=Some(server.load("environment/pisa_diffuse_rgb9e5_zstd.ktx2"));self.specular=Some(server.load("environment/pisa_specular_rgb9e5_zstd.ktx2"));}
+        true
     }
     pub fn material(&self,settings:&VisualSettings,role:usize,quality:u8,rgb:[f32;3],rough:f32)->StandardMaterial{
         let p=&settings.surfaces[role.min(7)];let maps=if settings.enabled&&quality>0{self.maps.get(&(p.preset,quality==2)).or_else(||self.maps.get(&(p.preset,false)))}else{None};
         let Some(m)=maps else{return StandardMaterial{base_color:Color::srgb(rgb[0]*p.tint[0],rgb[1]*p.tint[1],rgb[2]*p.tint[2]),perceptual_roughness:(rough*p.roughness).clamp(0.09,1.),..default()}};
-        StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:if quality==2{m.normal.clone()}else{None},metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:p.roughness.clamp(0.09,1.),uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
+        StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:m.normal.clone(),metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:p.roughness.clamp(0.09,1.),uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
     }
 }
-pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServer>,env:Res<Environment>,streets:Res<StreetEditor>){library.load(&server,&env.visual,streets.quality);}
-pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrary)->bool{
+pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServer>,env:Res<Environment>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>){if library.load(&server,&env.visual,streets.quality){streets.dirty=true;plan.dirty=true;}}
+pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrary,pack:&mut AssetPack,server:&AssetServer,quality:u8)->bool{
     if !env.materials_open{return false}let before=env.visual.clone();let mut open=env.materials_open;
     egui::Window::new("Material library").open(&mut open).default_width(430.).show(ctx,|ui|{
         ui.checkbox(&mut env.visual.enabled,"Use installed photo-scanned PBR materials");
         ui.checkbox(&mut env.visual.tree_models,"Use installed tree model in High");
         ui.checkbox(&mut env.visual.hdri,"HDR environment lighting");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Environment intensity"));
-        ui.small(format!("Loaded texture sets (active presets): {} · HDRI: {} · tree: {}",library.maps.len(),library.diffuse.is_some(),library.trees.is_some()));
-        if library.maps.is_empty(){ui.small("Run python3 native/tools/install_visual_assets.py, then restart Urban That.");}
+        ui.separator();ui.strong("Visual asset manager");
+        let installed=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"1k")).count();
+        let high=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"2k")).count();
+        let ready=library.maps.values().filter(|m|server.is_loaded_with_dependencies(m.color.id())&&m.normal.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&m.arm.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count();
+        ui.label(format!("Complete PBR sets on disk: {installed}/12 (1K), {high}/12 (2K)"));
+        ui.label(format!("Active PBR sets ready in Bevy: {ready}/{}",library.maps.len()));
+        ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
+        ui.small(format!("Asset folder: {}",asset_root().display()));
+        if quality==0{ui.colored_label(egui::Color32::DARK_RED,"Low quality: scanned materials and trees are disabled. Switch to Medium or High.");}
+        if pack.running{ui.add(egui::ProgressBar::new(pack.done as f32/pack.total.max(1) as f32).show_percentage());}
+        ui.label(&pack.message);
+        ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Install / repair 1K + trees")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Install 2K pack")).clicked(){pack.request=Some(true);}});
+        if !pack.errors.is_empty(){ui.collapsing(format!("Download errors ({})",pack.errors.len()),|ui|{egui::ScrollArea::vertical().max_height(130.).show(ui,|ui|{for e in &pack.errors{ui.colored_label(egui::Color32::DARK_RED,e);}});});}
+        ui.separator();
         egui::ScrollArea::vertical().max_height(510.).show(ui,|ui|{for (i,role) in ROLES.iter().enumerate(){ui.collapsing(*role,|ui|{
-            let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){ui.selectable_value(&mut p.preset,j,*name);}});
+            let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){let slug=MATERIALS[j].1;let label=if complete_set(slug,"1k"){format!("{name} ✓")}else{format!("{name} · not installed")};ui.selectable_value(&mut p.preset,j,label);}});
+            let slug=MATERIALS[p.preset].1;if let Some(path)=map_path(slug,"1k","diff"){let cache_id=egui::Id::new(("material_preview",p.preset));let texture=ctx.data_mut(|d|d.get_temp::<egui::TextureHandle>(cache_id));let texture=texture.or_else(||{let image=image::open(asset_root().join(path)).ok()?.thumbnail(128,128).to_rgba8();let t=ctx.load_texture(format!("material-preview-{}",p.preset),egui::ColorImage::from_rgba_unmultiplied([image.width() as usize,image.height() as usize],image.as_raw()),egui::TextureOptions::LINEAR);ctx.data_mut(|d|d.insert_temp(cache_id,t.clone()));Some(t)});if let Some(t)=texture{ui.image((t.id(),egui::vec2(96.,96.)));}}
             ui.color_edit_button_rgb(&mut p.tint);ui.add(egui::Slider::new(&mut p.tile_m,0.25..=20.).suffix(" m").text("Texture repeat"));ui.add(egui::Slider::new(&mut p.roughness,0.09..=1.).text("Roughness multiplier"));ui.add(egui::Slider::new(&mut p.metal,0.0..=1.).text("Metallic multiplier"));
         });}});
         if ui.button("Reset material defaults").clicked(){env.visual=VisualSettings::default();}
@@ -61,7 +75,7 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
         if active{
             let sun=solar_position(streets.shown_hour,env.season).1.max(0.);
             let intensity=env.visual.hdri_intensity*(0.035+0.965*sun.sqrt())*if env.weather==0{1.}else{0.65};
-            if existing.is_none_or(|old|(old.intensity-intensity).abs()>1.){c.entity(entity).insert(EnvironmentMapLight{diffuse_map:library.diffuse.as_ref().unwrap().clone(),specular_map:library.specular.as_ref().unwrap().clone(),intensity,..default()});}
+            if existing.is_none_or(|old|(old.intensity-intensity).abs()>1.||old.diffuse_map!=*library.diffuse.as_ref().unwrap()||old.specular_map!=*library.specular.as_ref().unwrap()){c.entity(entity).insert(EnvironmentMapLight{diffuse_map:library.diffuse.as_ref().unwrap().clone(),specular_map:library.specular.as_ref().unwrap().clone(),intensity,..default()});}
         }else if existing.is_some(){c.entity(entity).remove::<EnvironmentMapLight>();}
     }
 }
@@ -85,4 +99,11 @@ pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSetting
         if let Some(model)=&model{e.insert(TreeDistance{center:pos,range:105.,model:model.clone(),near:false});}
     }
     if let Some(model)=model{let mut e=c.spawn((SceneRoot(model.clone()),Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(hash*std::f32::consts::PI)).with_scale(Vec3::splat(scale)),Visibility::Hidden,TreeDistance{center:pos,range:105.,model,near:true}));if street{e.insert(StreetMesh);}else{e.insert(PlanMesh);}}
+}
+
+pub fn update_ground_material(env:Res<Environment>,library:Res<VisualLibrary>,streets:Res<StreetEditor>,ground:Query<&MeshMaterial3d<StandardMaterial>,With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut last:Local<Option<(VisualSettings,u8,u8,u64)>>){
+    let key=(env.visual.clone(),env.season,streets.quality,library.generation);if last.as_ref()==Some(&key){return}
+    let rgb=match env.season{0=>[0.43,0.54,0.32],2=>[0.51,0.43,0.28],3=>[0.79,0.82,0.83],_=>[0.37,0.45,0.30]};
+    for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){*mat=if env.season==3{StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),perceptual_roughness:0.98,..default()}}else{library.material(&env.visual,2,streets.quality,rgb,0.98)};}}
+    *last=Some(key);
 }
