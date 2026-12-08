@@ -1,0 +1,23 @@
+name: Native Rust
+on:
+  push:
+    branches: [rewrite/rust-city-engine]
+    paths: ['native/**', '.github/workflows/native-rust.yml']
+  workflow_dispatch:
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo check --manifest-path native/Cargo.toml
+      - run: cargo test --manifest-path native/Cargo.toml
