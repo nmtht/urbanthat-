@@ -21,7 +21,7 @@ T or the top-bar Perspective / Top control switches between perspective and true
 
 ## Unified tools
 - **Edit:** V selects any supported design object; M edits vertices/endpoints; Delete removes it. In the right inspector, Scene objects permits explicit selection even where geometry overlaps. Elevated deck picking also tests the 3D surface. Properties depend on the selected object. Completed objects are selected automatically. Vertex edits preview before mouse release and reject invalid polygons.
-- **Mobility:** Straight (R), Curve (C), Freehand (F), transit stops, surface parking. Edit street cross-sections via the shared inspector. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo/redo street operations only.
+- **Mobility:** Straight (R), Curve (C), Freehand (F), transit stops, surface parking. Edit street cross-sections via the shared inspector. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z now use shared project history.
 - **Structures:** bridge, viaduct and tunnel. Choose type, cross-section, height/depth, ramp grade, pier spacing/width, deck thickness, barriers and structural style. Click two endpoints. Modify later using the shared inspector or M.
 - **Land use:** zone drawing and inspection. Choose land use, morphology, FAR, height, floor height, coverage, setback, greenery, module size, seed and internal access width. Enter or click the first vertex to finish polygons.
 - **Project:** draw the project boundary and press Enter. It scopes analytics and clips generated zoning/parking geometry. Context outside remains visible. Importing OSM replaces scene content; set boundary afterward.
@@ -47,7 +47,7 @@ Low, Medium and High modes retain previous performance/detail tradeoffs. Environ
 
 ## Limitations
 - Symmetric street profiles, schematic rail lines and conceptual infrastructure without routable graph or terrain excavation.
-- No full-project save/load or unified planning-object undo/redo.
+- Project persistence and unified snapshot history are now available; see Foundation below.
 - OSM map picker is tile-based and imports a fixed area.
 - Regression tests cover geometry, boundary clipping, morphology, stop placement and smooth bridge sections, including 3D picking. GitHub Actions macOS/Linux workflow is configured. This revision has not been locally compiled or visually verified.
 
@@ -59,4 +59,32 @@ Low, Medium and High modes retain previous performance/detail tradeoffs. Environ
 - Fire access: Mobility > Fire access road creates an editable street with a default 6 m single carriageway. Zone settings include automatic connection to an adjacent motor-road axis, width and clearance references based on the zone height, and candidate 15 × 15 m turning pads. The perimeter courtyard loop reserves a facade clearance strip and entrance gate. Auto links reserve polygon area from buildings and green patches, and their connector axes enter the geometric graph. Internal generated access surfaces do not yet have a fully routable lane graph. Inspect zones for connection and turning-pad counts and warnings. Links are limited to a local 80 m search, reject collisions with existing buildings and selected obstacles, and can fail on constrained sites.
 - Normative references: SP 42.13330.2016 (urban planning); SP 4.13130.2013, section 8.1 (changes 1–4, as applicable in December 2026): preliminary width references 3.5 m up to 13 m, 4.2 m above 13 through 46 m, 6 m above 46 m; facade distance references 5–8 m through 28 m and 8–10 m above 28 m; 15 × 15 m turning pads. Amendment 5 takes effect 2027-01-01. These are geometric planning checks, not a certificate of regulatory compliance. Full facade coverage, access by fire class, all dead-end turn intervals, swept paths, structural loading, hydrants, actual building heights and fire breaks require separate validation.
 - Bridge barriers use continuous parapets, top rails and detail-dependent metal posts. Street signals, stop benches and bins are schematic static objects.
-- All geometry remains concept-design level. No project save/load or unified undo/redo; street-only undo can desynchronize moved structure connections. LOD reduces rendered detail, not all geometry generation or memory; no benchmark or GPU visual validation has been performed.
+- All geometry remains concept-design level. Project persistence and unified snapshot history are now available; see Foundation below. LOD reduces rendered detail, not all geometry generation or memory; no benchmark or GPU visual validation has been performed.
+
+## Foundation / Visual Engine
+
+### Project files
+The Project button opens a file panel. Enter an absolute path or use the default ~/Documents/UrbanThat/Untitled.urbanthat. Save (Cmd/Ctrl+S), open the panel (Cmd/Ctrl+O), create a new project or Recover autosave. The JSON file contains versioned domain state, georeference origin, street profiles, zones, infrastructure, imported footprints, pinned building geometry, architecture overrides, visibility, group and lock metadata, time and visual settings. GPU handles, derived meshes and transient selection/camera state are excluded. The format is version 1; incompatible versions are rejected. Saving uses a same-directory temporary file, fsync and rename; on macOS/Linux this replaces the destination atomically. Recovery.urbanthat is separate from the named project and written by a worker every 30 seconds when there are unsaved changes. Recovery is explicit; it does not overwrite your named project. New/open/recover require confirmation if unsaved changes exist.
+
+Unified undo/redo: Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z. The history stores up to 40 snapshots and a 96 MiB undo budget; slider drags are coalesced, completed clicks and key actions trigger capture. This replaces the old road-only history. The history itself is session-local and is not saved in the project file.
+
+### Editing and identity
+Use V or Scene objects to select; Shift-click adds objects. Layers / visibility controls streets, planning/infrastructure, buildings, terrain and fine details. These are fixed display categories, not arbitrary CAD layers; hiding a category does not remove objects from analysis. Lock / Unlock prevents direct editing and deletion. Group / Ungroup and Select group manage persistent group membership. Transform applies translation in metres and rotation in degrees around the selected centroid. Cmd/Ctrl+C copies selected object data into the editor clipboard, Cmd/Ctrl+V pastes an offset copy; Cmd/Ctrl+D duplicates using Transform. Copied objects receive new IDs. Pasted buildings become independent pinned geometry; invalid overlaps can cause a paste to be rejected. Stops must still have a compatible corridor. The project boundary is unique and is not duplicated.
+
+All authored objects have stored 64-bit IDs, distinct from array indices. Generated buildings reconcile identity by quantized footprint; enable Pin geometry across regeneration in the building inspector to retain the exact building and its identity even when a zone changes. Unpinned buildings that change footprint may acquire new IDs. Pinned buildings are reserved from later generation; inspect conflicts if streets or zones are changed substantially. A pin is not a full constraint solver.
+
+### Install real visual assets
+Run from the repository root:
+```sh
+python3 native/tools/install_visual_assets.py
+# Optional 2K textures:
+python3 native/tools/install_visual_assets.py --high
+# Optional actual tree GLB models, with Blender installed:
+python3 native/tools/install_visual_assets.py --high --trees
+```
+The installer retrieves 12 CC0 photo-scanned material presets from Poly Haven, with albedo/diffuse, OpenGL normal and packed AO/roughness/metallic maps. It verifies provider hashes/sizes when available. It also retrieves Bevy v0.15.3 example prefiltered environment maps. For trees, it downloads two source glTF models and uses Blender to normalize to 6 m and target 12k triangles; specify --blender /path/to/blender if needed. Network or missing assets may prevent individual downloads; available resources are usable independently. Large assets are local, not committed. Restart after installation. Without installed assets the editor retains the procedural/flat material and tree proxy fallback.
+
+Materials window: choose presets for eight surface roles, tint, repeat length in metres, roughness and metallic multipliers, toggle scanned materials, HDR environment lighting and real tree models. Medium uses available 1K maps; High prefers 2K and adds normal/AO detail. Only active materials and current resolution are loaded. Roads, sidewalks, parking/access surfaces, vegetation patches, building facades and roofs receive mapped materials. Glass remains a separate procedural material. Night/time/overcast attenuate the HDR lighting; AgX tone mapping and HDR camera are enabled. The environment map is prefiltered image-based lighting, not a fully calibrated sky/solar simulator. Near High trees use imported models with fallback geometry when unloaded or distant. Trees retain proxy vegetation in Medium. Source models may need additional species-specific optimization and seasonal variants.
+
+### Current boundaries
+This is the foundation pass, not a completed P0 architecture. Persistent domain snapshots exist, but the live editor still uses existing StreetEditor and Planning resources; geometry generation remains synchronous and full-layer rebuilds still occur after edits. True per-object incremental mesh updates and asynchronous geometry generation are the next required refactor. Fixed visibility layers do not support arbitrary per-object layer assignment; group edits and transforms are preliminary and not a fully constrained CAD solver. No measured FPS or visual acceptance on macOS has been performed. The asset installer must be executed on a network-enabled machine to verify the downloads and resulting rendering. 
