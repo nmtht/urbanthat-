@@ -14,7 +14,7 @@ pub fn update_lod(camera:Query<&Transform,With<Camera3d>>,orbit:Res<Orbit>,stree
         if *visible!=next{*visible=next;}
     }
 }
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
 pub struct BuildingSpec{
     pub style:u8,pub green_roof:bool,pub floors:Vec<u8>,pub glazing:f32,pub balconies:bool,pub color:[f32;3],pub custom_color:bool
 }
