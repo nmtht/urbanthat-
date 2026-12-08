@@ -15,7 +15,7 @@ pub struct VisualSettings{pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub 
 impl Default for VisualSettings{fn default()->Self{Self{enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
 pub fn asset_exists(path:&str)->bool{asset_root().join(path).is_file()}
 #[derive(Resource,Default)]
-pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>,pub generation:u64}
+pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>,pub generation:u64,tree_cost:u64,fir_cost:u64}
 #[derive(Clone)]
 struct MaterialMaps{color:Handle<Image>,normal:Option<Handle<Image>>,arm:Option<Handle<Image>>}
 impl VisualLibrary{
@@ -29,7 +29,7 @@ impl VisualLibrary{
             let normal=image_path("nor_gl");let arm=image_path("arm");
             self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:normal.map(|path|load(path,false)),arm:arm.map(|path|load(path,false))});
         }}
-        if quality>0&&settings.tree_models{self.trees=tree_path("tree").map(|p|server.load(format!("{p}#Scene0")));self.fir=tree_path("fir").map(|p|server.load(format!("{p}#Scene0")));}
+        if quality>0&&settings.tree_models{self.trees=tree_path("tree").map(|p|server.load(format!("{p}#Scene0")));self.fir=tree_path("fir").map(|p|server.load(format!("{p}#Scene0")));self.tree_cost=model_cost("tree");self.fir_cost=model_cost("fir");}
         if quality>0&&settings.hdri&&asset_exists("environment/pisa_diffuse_rgb9e5_zstd.ktx2")&&asset_exists("environment/pisa_specular_rgb9e5_zstd.ktx2"){self.diffuse=Some(server.load("environment/pisa_diffuse_rgb9e5_zstd.ktx2"));self.specular=Some(server.load("environment/pisa_specular_rgb9e5_zstd.ktx2"));}
         true
     }
@@ -80,27 +80,46 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
     }
 }
 #[derive(Component)]pub struct BuildingVisual;
-pub fn apply_layers(server:Res<AssetServer>,plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeDistance>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
+pub fn apply_layers(plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
     let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
-    for (mut v,lod,street,planning,building,ground,tree) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
+    for (mut v,lod,street,planning,building,ground) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
         let allowed=plan.layer_mask&bit!=0&&(lod.is_none()||plan.layer_mask&16!=0);
-        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v))&&tree.is_none_or(|t|{let ready=server.is_loaded_with_dependencies(t.model.id());let close=ready&&position.distance(t.center)<t.range;close==t.near});
+        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v));
         let next=if visible{Visibility::Inherited}else{Visibility::Hidden};if *v!=next{*v=next;}
     }
 }
-
-#[derive(Component)]
-pub struct TreeDistance{center:Vec3,range:f32,model:Handle<Scene>,near:bool}
-pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSettings,quality:u8,street:bool,pos:Vec3,scale:f32,trunk:Handle<Mesh>,crown:Handle<Mesh>,bark:Handle<StandardMaterial>,leaves:Handle<StandardMaterial>,trunk_transform:Transform,crown_transform:Transform){
-    let hash=(pos.x*17.17+pos.z*9.39).sin();let model=if quality==2&&settings.tree_models{if hash>0.65{library.fir.clone().or_else(||library.trees.clone())}else{library.trees.clone().or_else(||library.fir.clone())}}else{None};
-    for (mesh,mat,transform) in [(trunk,bark,trunk_transform),(crown,leaves,crown_transform)]{
-        let mut e=c.spawn((Mesh3d(mesh),MeshMaterial3d(mat),transform));
-        if street{e.insert(StreetMesh);}else{e.insert(PlanMesh);}
-        if let Some(model)=&model{e.insert(TreeDistance{center:pos,range:105.,model:model.clone(),near:false});}
-    }
-    if let Some(model)=model{let mut e=c.spawn((SceneRoot(model.clone()),Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(hash*std::f32::consts::PI)).with_scale(Vec3::splat(scale)),Visibility::Hidden,TreeDistance{center:pos,range:105.,model,near:true}));if street{e.insert(StreetMesh);}else{e.insert(PlanMesh);}}
+fn model_cost(name:&str)->u64{
+    if asset_root().join(format!("trees/{name}.glb")).is_file(){return 12_000}
+    std::fs::read_to_string(asset_root().join(format!("trees/{name}/triangles.txt"))).ok().and_then(|s|s.trim().parse().ok()).unwrap_or(250_000)
 }
-
+#[derive(Component)]
+pub struct TreeAnchor{center:Vec3,scale:f32,rotation:f32,model:Handle<Scene>,cost:u64,proxies:[Entity;2],detail:Option<Entity>}
+pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSettings,quality:u8,street:bool,pos:Vec3,scale:f32,trunk:Handle<Mesh>,crown:Handle<Mesh>,bark:Handle<StandardMaterial>,leaves:Handle<StandardMaterial>,trunk_transform:Transform,crown_transform:Transform){
+    let hash=(pos.x*17.17+pos.z*9.39).sin();
+    let deciduous=library.trees.clone().map(|h|(h,library.tree_cost));let conifer=library.fir.clone().map(|h|(h,library.fir_cost));
+    let model=if quality>0&&settings.tree_models{if hash>0.65{conifer.or(deciduous)}else{deciduous.or(conifer)}}else{None};
+    let mut parent=c.spawn((Transform::default(),Visibility::Inherited));if street{parent.insert(StreetMesh);}else{parent.insert(PlanMesh);}let root=parent.id();
+    let a=c.spawn((Mesh3d(trunk),MeshMaterial3d(bark),trunk_transform)).id();
+    let b=c.spawn((Mesh3d(crown),MeshMaterial3d(leaves),crown_transform)).id();
+    c.entity(root).add_children(&[a,b]);
+    if let Some((model,cost))=model{c.entity(root).insert(TreeAnchor{center:pos,scale,rotation:hash*std::f32::consts::PI,model,cost:cost.max(1),proxies:[a,b],detail:None});}
+}
+pub fn update_tree_models(mut c:Commands,server:Res<AssetServer>,orbit:Res<Orbit>,streets:Res<StreetEditor>,env:Res<Environment>,cam:Query<&Transform,With<Camera3d>>,mut trees:Query<(Entity,&Visibility,&mut TreeAnchor)>,scene_children:Query<&Children,With<SceneRoot>>,mut proxies:Query<&mut Visibility,(Without<TreeAnchor>,Without<StreetMesh>,Without<PlanMesh>)>){
+    let Ok(cam)=cam.get_single()else{return};
+    let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
+    let range=if streets.quality==2{170.}else{90.};let budget=if streets.quality==2{1_500_000}else{350_000};let max_instances=if streets.quality==2{48}else{12};
+    let mut candidates=vec![];
+    if env.visual.tree_models&&streets.quality>0{for (id,visible,t) in &trees{let dist=position.distance(t.center);if *visible!=Visibility::Hidden&&dist<range&&server.is_loaded_with_dependencies(t.model.id()){candidates.push((id,dist,t.cost));}}}
+    candidates.sort_by(|a,b|a.1.total_cmp(&b.1));let mut used=0;let mut selected=std::collections::HashSet::new();
+    for (id,_,cost) in candidates{if selected.len()>=max_instances{break}if used+cost>budget&&!selected.is_empty(){continue}used+=cost;selected.insert(id);}
+    for (root,_,mut t) in &mut trees{
+        if selected.contains(&root){
+            if t.detail.is_none(){let model=c.spawn((SceneRoot(t.model.clone()),Transform::from_translation(t.center).with_rotation(Quat::from_rotation_y(t.rotation)).with_scale(Vec3::splat(t.scale)))).id();c.entity(root).add_child(model);t.detail=Some(model);}
+        }else if let Some(model)=t.detail.take(){c.entity(model).despawn_recursive();}
+        let ready=t.detail.is_some_and(|e|scene_children.get(e).is_ok_and(|children|!children.is_empty()));
+        for e in t.proxies{if let Ok(mut v)=proxies.get_mut(e){let next=if ready{Visibility::Hidden}else{Visibility::Inherited};if *v!=next{*v=next;}}}
+    }
+}
 pub fn update_ground_material(env:Res<Environment>,library:Res<VisualLibrary>,streets:Res<StreetEditor>,ground:Query<&MeshMaterial3d<StandardMaterial>,With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut last:Local<Option<(VisualSettings,u8,u8,u64)>>){
     let key=(env.visual.clone(),env.season,streets.quality,library.generation);if last.as_ref()==Some(&key){return}
     let rgb=match env.season{0=>[0.43,0.54,0.32],2=>[0.51,0.43,0.28],3=>[0.79,0.82,0.83],_=>[0.37,0.45,0.30]};
