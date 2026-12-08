@@ -12,6 +12,7 @@ use cross_section::*;
 mod streets;
 use streets::*;
 mod planning;
+mod parking;
 use planning::*;
 mod environment;
 use environment::*;
