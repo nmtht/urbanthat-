@@ -17,15 +17,16 @@ impl ProjectData{
         let d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
         if d.version!=VERSION{return Err(format!("Unsupported project version {}",d.version))}
         if d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||s.profile.rail>2){return Err("Invalid project settings or street geometry".into())}
-        d.planning.validate()?;
+        d.planning.validate()?;let mut ids=d.planning.object_ids();ids.extend(d.streets.iter().map(|s|s.id));let mut seen=std::collections::BTreeSet::new();if ids.iter().any(|&id|id==0||id==u64::MAX||!seen.insert(id)){return Err("Duplicate or invalid object IDs".into())}if let Some(max)=ids.into_iter().max(){NEXT_ID.fetch_max(max,Ordering::Relaxed);}
         Ok(d)
     }
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo}
+struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 #[derive(Resource)]
-pub struct ProjectSession{pub path:String,pub open:bool,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,undo:VecDeque<Vec<u8>>,redo:Vec<Vec<u8>>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>}
-impl Default for ProjectSession{fn default()->Self{Self{path:default_path().to_string_lossy().into_owned(),open:false,autosave:true,message:"New unsaved project".into(),request:None,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None}}}
+pub struct ProjectSession{pub path:String,pub open:bool,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,undo:VecDeque<Vec<u8>>,redo:Vec<Vec<u8>>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
+impl Default for ProjectSession{fn default()->Self{Self{path:default_path().to_string_lossy().into_owned(),open:false,autosave:true,message:"New unsaved project".into(),request:None,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Untitled.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{
@@ -56,7 +57,7 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
     });p.open=open;
 }
 pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
-    let now=time.elapsed_secs();
+    let now=time.elapsed_secs();let recovery_result=session.recovery_worker.as_ref().and_then(|job|{match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Recovery writer disconnected".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None}});if let Some(result)=recovery_result{if let Some(job)=session.recovery_worker.take(){match result{Ok(())=>session.last_recovery=Some(job.bytes),Err(e)=>session.message=format!("Autosave failed: {e}")}}}
     if !streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
         if cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
@@ -84,7 +85,7 @@ pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<Street
             }
         }
     }
-    if session.autosave&&now>=session.autosave_at{session.autosave_at=now+30.;if session.dirty&&session.current!=session.last_recovery{if let Some(bytes)=session.current.clone(){match atomic_save(&recovery_path(),&bytes){Ok(())=>session.last_recovery=Some(bytes),Err(e)=>session.message=format!("Autosave failed: {e}")}}}}
+    if session.autosave&&now>=session.autosave_at&&session.recovery_worker.is_none(){session.autosave_at=now+30.;if session.dirty&&session.current!=session.last_recovery{if let Some(bytes)=session.current.clone(){let (tx,rx)=std::sync::mpsc::channel();let data=bytes.clone();std::thread::spawn(move||{let _=tx.send(atomic_save(&recovery_path(),&data));});session.recovery_worker=Some(RecoveryWorker{bytes,rx:std::sync::Mutex::new(rx)});}}}
 }
 #[cfg(test)]mod tests{use super::*;
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
