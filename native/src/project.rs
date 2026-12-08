@@ -55,16 +55,16 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
         if let Some(action)=p.confirm{ui.separator();ui.colored_label(egui::Color32::DARK_RED,"Unsaved changes. Save first or explicitly discard.");ui.horizontal(|ui|{if ui.button("Discard and continue").clicked(){p.confirm=None;p.dirty=false;p.request=Some(action);p.saved=p.current.clone();}if ui.button("Cancel").clicked(){p.confirm=None;}});}
     });p.open=open;
 }
-pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,time:Res<Time>){
+pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
     let now=time.elapsed_secs();
     if !streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
         if cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
         if cmd&&keys.just_pressed(KeyCode::KeyS){session.request=Some(ProjectAction::Save);}
-        if cmd&&keys.just_pressed(KeyCode::KeyO){session.open=true;}
+        if cmd&&keys.just_pressed(KeyCode::KeyO){session.open=true;}if cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}
     }
     if streets.ui_dragging&&session.request.is_none(){return}
-    if session.current.is_none()||now>=session.check_at||session.request.is_some(){
+    if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
         session.check_at=now+0.35;
         match serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){Ok(bytes)=>{if session.current.is_none(){session.reset_history(bytes,true);}else{session.observe(bytes);}},Err(e)=>session.message=format!("Snapshot failed: {e}")}
     }
@@ -77,7 +77,7 @@ pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<Street
                 let loaded=std::fs::metadata(&path).map_err(|e|e.to_string()).and_then(|m|if m.len()>256*1024*1024{Err("Project exceeds 256 MiB".into())}else{std::fs::read(&path).map_err(|e|e.to_string())}).and_then(|bytes|ProjectData::decode(&bytes).map(|d|(d,bytes)));
                 match loaded{Ok((data,bytes))=>{data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.reset_history(bytes,action==ProjectAction::Open);session.message=format!("Opened {}",path.display());},Err(e)=>session.message=format!("Open failed: {e}")}
             },
-            ProjectAction::New=>{streets.replace(vec![]);plan.clear();*env=Environment::default();import.origin=None;import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.path=default_path().to_string_lossy().into_owned();session.message="New project".into();},
+            ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.origin=None;import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.path=default_path().to_string_lossy().into_owned();session.message="New project".into();},
             ProjectAction::Undo|ProjectAction::Redo=>{
                 let next=if action==ProjectAction::Undo{session.undo.pop_back()}else{session.redo.pop()};
                 if let Some(bytes)=next{match ProjectData::decode(&bytes){Ok(data)=>{if let Some(old)=session.current.replace(bytes){if action==ProjectAction::Undo{session.redo.push(old);}else{session.undo.push_back(old);}}data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.dirty=session.saved.as_ref()!=session.current.as_ref();session.message=if action==ProjectAction::Undo{"Undo".into()}else{"Redo".into()};},Err(e)=>session.message=format!("History error: {e}")}}
