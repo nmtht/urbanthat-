@@ -55,3 +55,8 @@ coverage/
 /native/assets/source_models/
 /native/tools/__pycache__/
 *.urbanthat
+
+# Runtime-derived starter maps and converted tree (source files are committed)
+/native/assets/starter/tree/render_v1/
+/native/assets/starter/grass/arm.png
+/native/assets/starter/paving/arm.png
