@@ -47,3 +47,11 @@ coverage/
 .DS_Store
 .AppleDouble
 .LSOverride
+
+# Native external art assets and user projects
+/native/assets/materials/
+/native/assets/environment/
+/native/assets/trees/
+/native/assets/source_models/
+/native/tools/__pycache__/
+*.urbanthat
