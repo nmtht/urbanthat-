@@ -22,9 +22,8 @@ pub fn solar_position(hour:f32,season:u8)->(f32,f32){
     let hour=hour.rem_euclid(24.);let phase=if hour>=rise&&hour<=set{(hour-rise)/(set-rise)*std::f32::consts::PI}else{let after=if hour<rise{hour+24.}else{hour};std::f32::consts::PI+(after-set)/(24.-set+rise)*std::f32::consts::PI};
     (phase,phase.sin()*peak)
 }
-pub fn update_environment(env:Res<Environment>,orbit:Res<Orbit>,streets:Res<StreetEditor>,time:Res<Time>,mut fog:Query<&mut DistanceFog,With<Camera3d>>,ground:Query<&MeshMaterial3d<StandardMaterial>,With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut sun:Query<&mut DirectionalLight>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,mut gizmos:Gizmos){
-    let grass=match env.season{0=>[0.43,0.54,0.32],2=>[0.51,0.43,0.28],3=>[0.79,0.82,0.83],_=>[0.37,0.45,0.30]};
-    for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){let color=Color::srgb(grass[0],grass[1],grass[2]);if mat.base_color!=color{mat.base_color=color;}}}
+pub fn update_environment(env:Res<Environment>,orbit:Res<Orbit>,streets:Res<StreetEditor>,time:Res<Time>,mut fog:Query<&mut DistanceFog,With<Camera3d>>,mut sun:Query<&mut DirectionalLight>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,mut gizmos:Gizmos){
+
     if env.weather>0{let factor=if env.weather==1{0.42}else{0.27};for mut light in &mut sun{light.illuminance*=factor;light.shadows_enabled=false;}
         ambient.brightness*=1.08;let daylight=solar_position(streets.shown_hour,env.season).1.max(0.);clear.0=Color::srgb(0.09+0.48*daylight,0.11+0.49*daylight,0.15+0.51*daylight);}
     for mut f in &mut fog{let active=env.fog&&!orbit.top;let sun=solar_position(streets.shown_hour,env.season).1.max(0.);let factor=0.28+0.72*sun;f.color=if active{Color::srgba(env.fog_tint[0]*factor,env.fog_tint[1]*factor,env.fog_tint[2]*factor,env.fog_opacity)}else{Color::NONE};f.falloff=if active&&env.fog_exponential{FogFalloff::Exponential{density:3.0/env.fog_end.max(10.)}}else if active{FogFalloff::Linear{start:env.fog_start,end:env.fog_end.max(env.fog_start+10.)}}else{FogFalloff::Linear{start:100000.,end:200000.}};}
