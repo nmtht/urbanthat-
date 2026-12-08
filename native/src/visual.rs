@@ -1,5 +1,5 @@
 use super::*;
-use bevy::{image::{ImageLoaderSettings,ImageSampler,ImageSamplerDescriptor,ImageAddressMode},math::Affine2,pbr::EnvironmentMapLight};
+use bevy::{image::{ImageLoaderSettings,ImageSampler,ImageSamplerDescriptor,ImageAddressMode},math::Affine2,pbr::prelude::EnvironmentMapLight};
 use bevy_egui::egui;
 pub const MATERIALS:[(&str,&str);12]=[
     ("Asphalt","asphalt_02"),("Concrete paving","concrete_pavement_02"),("Grass","leafy_grass"),("Red brick","red_bricks_04"),
