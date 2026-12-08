@@ -19,7 +19,7 @@ pub fn asset_root()->&'static Path{
 pub fn map_path(slug:&str,res:&str,kind:&str)->Option<String>{
     ["jpg","png"].into_iter().map(|ext|format!("materials/{slug}/{res}/{kind}.{ext}")).find(|p|asset_root().join(p).is_file())
 }
-pub fn complete_set(slug:&str,res:&str)->bool{["diff","nor_gl","arm"].iter().all(|kind|map_path(slug,res,kind).is_some())}
+pub fn complete_set(slug:&str,res:&str)->bool{map_path(slug,res,"diff").is_some()}
 pub fn tree_path(name:&str)->Option<String>{
     [format!("trees/{name}.glb"),format!("trees/{name}/model.gltf")].into_iter().find(|p|asset_root().join(p).is_file())
 }
@@ -34,7 +34,7 @@ fn fetch(agent:&ureq::Agent,url:&str,limit:u64)->Result<Vec<u8>,String>{
     }Err(format!("{url}: {last}"))
 }
 fn api(agent:&ureq::Agent,slug:&str)->Result<Value,String>{let bytes=fetch(agent,&format!("https://api.polyhaven.com/files/{slug}"),8*1024*1024)?;serde_json::from_slice(&bytes).map_err(|e|format!("{slug}: {e}"))}
-fn atomic(path:&Path,bytes:&[u8])->Result<(),String>{
+pub(crate) fn atomic(path:&Path,bytes:&[u8])->Result<(),String>{
     if let Some(parent)=path.parent(){std::fs::create_dir_all(parent).map_err(|e|e.to_string())?;}
     let tmp=path.with_extension(format!("part-{}",new_id()));let result=std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(&tmp,path));if result.is_err(){let _=std::fs::remove_file(tmp);}result.map_err(|e|e.to_string())
 }
@@ -53,17 +53,26 @@ fn download(agent:&ureq::Agent,meta:&Value,path:&Path,check:impl Fn(&[u8])->bool
     atomic(path,&bytes)
 }
 fn image_ok(bytes:&[u8])->bool{image::load_from_memory(bytes).is_ok_and(|i|i.width()>0&&i.height()>0)}
+fn provider_map(agent:&ureq::Agent,slug:&str,data:&Value,res:&str,kind:&str,aliases:&[&str])->Result<bool,String>{
+    for alias in aliases{for ext in ["jpg","jpeg","png"]{let meta=&data[*alias][res][ext];if meta["url"].is_string(){let ext=if ext=="jpeg"{"jpg"}else{ext};download(agent,meta,&asset_root().join(format!("materials/{slug}/{res}/{kind}.{ext}")),image_ok)?;return Ok(true)}}}Ok(false)
+}
 fn material_set(agent:&ureq::Agent,slug:&str,data:&Value,res:&str)->Result<(),String>{
-    let mut errors=vec![];
-    for kind in ["diff","nor_gl","arm"]{
-        let variants=&data[kind][res];
-        let entry=["jpg","png"].into_iter().find_map(|ext|variants[ext]["url"].as_str().map(|_|(ext,&variants[ext])));
-        match entry{
-            Some((ext,meta))=>{let path=asset_root().join(format!("materials/{slug}/{res}/{kind}.{ext}"));if let Err(e)=download(agent,meta,&path,image_ok){errors.push(e);}},
-            None=>errors.push(format!("{slug}/{res}/{kind}: provider has no JPG/PNG file")),
+    if !provider_map(agent,slug,data,res,"diff",&["diff","diffuse","albedo","basecolor","color"])?{return Err(format!("{slug}/{res}: no compatible color map; provider keys: {}",data.as_object().map(|o|o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()))}
+    let _=provider_map(agent,slug,data,res,"nor_gl",&["nor_gl","normal_gl","normal"])?;
+    if !provider_map(agent,slug,data,res,"arm",&["arm","orm"])?{
+        let _=provider_map(agent,slug,data,res,"rough",&["rough","roughness"])?;
+        let _=provider_map(agent,slug,data,res,"ao",&["ao","ambient_occlusion"])?;
+        let _=provider_map(agent,slug,data,res,"metal",&["metal","metallic","metalness"])?;
+        let read=|kind|map_path(slug,res,kind).and_then(|p|image::open(asset_root().join(p)).ok()).map(|im|im.to_luma8());
+        let rough=read("rough");let ao=read("ao");let metal=read("metal");
+        if let Some(size)=rough.as_ref().or(ao.as_ref()).or(metal.as_ref()).map(|i|i.dimensions()){
+            let resize=|im:Option<image::GrayImage>,fallback:u8|im.map(|i|image::imageops::resize(&i,size.0,size.1,image::imageops::FilterType::Triangle)).unwrap_or_else(||image::GrayImage::from_pixel(size.0,size.1,image::Luma([fallback])));
+            let r=resize(rough,220);let a=resize(ao,255);let m=resize(metal,0);
+            let arm=image::RgbImage::from_fn(size.0,size.1,|x,y|image::Rgb([a.get_pixel(x,y)[0],r.get_pixel(x,y)[0],m.get_pixel(x,y)[0]]));
+            let mut out=std::io::Cursor::new(Vec::new());image::DynamicImage::ImageRgb8(arm).write_to(&mut out,image::ImageFormat::Png).map_err(|e|e.to_string())?;
+            atomic(&asset_root().join(format!("materials/{slug}/{res}/arm.png")),out.get_ref())?;
         }
-    }
-    if errors.is_empty(){Ok(())}else{Err(errors.join("; "))}
+    }Ok(())
 }
 fn hdr_ok(b:&[u8])->bool{b.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n")}
 fn environment_maps(agent:&ureq::Agent)->Result<(),String>{
@@ -141,7 +150,7 @@ fn install_tree(agent:&ureq::Agent,slug:&str,name:&str)->Result<(),String>{
 pub enum PackEvent{Progress(String,usize,usize),Ready,Error(String),Done}
 pub fn install_pack(high:bool,emit:impl Fn(PackEvent)){
     let agent=ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build();
-    let total=MATERIALS.len()*(if high{2}else{1})+3;let mut done=0;
+    let total=MATERIALS.len()*(if high{2}else{1})+1;let mut done=0;
     // Load default roles first, then the rest of the library.
     let order=[0,1,2,4,3,5,6,7,8,9,10,11];
     for res in if high{vec!["1k","2k"]}else{vec!["1k"]}{
@@ -150,7 +159,6 @@ pub fn install_pack(high:bool,emit:impl Fn(PackEvent)){
         }
     }
     emit(PackEvent::Progress("HDR environment".into(),done,total));match environment_maps(&agent){Ok(())=>emit(PackEvent::Ready),Err(e)=>emit(PackEvent::Error(e))}done+=1;
-    for (slug,name) in TREES{emit(PackEvent::Progress(format!("Vegetation · {slug}"),done,total));match install_tree(&agent,slug,name){Ok(())=>emit(PackEvent::Ready),Err(e)=>emit(PackEvent::Error(e))}done+=1;}
     emit(PackEvent::Progress("Finished".into(),total,total));emit(PackEvent::Done);
 }
 #[derive(Resource,Default)]
@@ -159,7 +167,7 @@ impl AssetPack{
     fn start(&mut self,high:bool){if self.running{return}let (tx,rx)=mpsc::channel();self.rx=Some(Mutex::new(rx));self.running=true;self.errors.clear();self.done=0;self.total=0;self.message="Connecting to Poly Haven…".into();std::thread::spawn(move||install_pack(high,|e|{let _=tx.send(e);}));}
 }
 pub fn poll_asset_pack(mut pack:ResMut<AssetPack>,mut library:ResMut<VisualLibrary>){
-    if !pack.auto_checked{pack.auto_checked=true;if MATERIALS.iter().any(|(_,slug)|!complete_set(slug,"1k"))||tree_path("tree").is_none()||tree_path("fir").is_none()||HDR_FILES.iter().any(|n|!asset_root().join("environment").join(n).is_file()){pack.request=Some(false);}}
+    if !pack.auto_checked{pack.auto_checked=true;pack.message="Bundled starter assets ready. Optional online packs can be installed here.".into();}
     if let Some(high)=pack.request.take(){pack.start(high);}
     let mut events=vec![];if let Some(rx)=&pack.rx{if let Ok(rx)=rx.lock(){loop{match rx.try_recv(){Ok(e)=>events.push(e),Err(mpsc::TryRecvError::Disconnected)=>{if !events.iter().any(|e|matches!(e,PackEvent::Done)){events.push(PackEvent::Error("Asset downloader disconnected".into()));events.push(PackEvent::Done);}break},Err(mpsc::TryRecvError::Empty)=>break}}}}
     for e in events{match e{PackEvent::Progress(name,done,total)=>{pack.message=name;pack.done=done;pack.total=total;},PackEvent::Ready=>library.invalidate(),PackEvent::Error(e)=>pack.errors.push(e),PackEvent::Done=>{pack.running=false;pack.rx=None;pack.message=if pack.errors.is_empty(){"Visual pack installed".into()}else{"Finished with errors — retry available".into()};library.invalidate();}}}
