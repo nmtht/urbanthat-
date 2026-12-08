@@ -11,6 +11,8 @@ mod environment;
 use environment::*;
 mod network;
 use network::*;
+mod visual;
+use visual::*;
 mod project;
 use project::*;
 mod detail;
@@ -26,11 +28,11 @@ struct Way { geometry:Option<Vec<Coord>>, tags:Option<std::collections::HashMap<
 struct Coord { lat:f64, lon:f64 }
 
 fn main() {
-    App::new().add_plugins(DefaultPlugins.set(WindowPlugin {
+    App::new().add_plugins(DefaultPlugins.set(AssetPlugin{file_path:concat!(env!("CARGO_MANIFEST_DIR"),"/assets").into(),..default()}).set(WindowPlugin {
         primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().add_systems(Startup,setup).add_systems(Update,(poll_import,workspace_ui,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,project_tick,solar,update_environment,preview_street,preview_planning,camera,update_lod).chain()).run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,project_tick,solar,update_environment,preview_street,preview_planning,camera,hdri_lighting,apply_layers,update_lod).chain()).run();
 }
 
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
@@ -97,7 +99,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     c.spawn((GroundSurface,Mesh3d(m.add(Cuboid::new(2000.,0.4,2000.))),MeshMaterial3d(grass),Transform::from_xyz(0.,-0.25,0.)));
     c.insert_resource(AmbientLight{color:Color::srgb(0.78,0.85,1.),brightness:350.,..default()});
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
-    c.spawn((Camera3d::default(),DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
+    c.spawn((Camera3d::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
 }
 
