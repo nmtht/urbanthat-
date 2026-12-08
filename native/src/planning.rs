@@ -567,7 +567,7 @@ pub fn sync_transport(plan:Res<Planning>,mut streets:ResMut<StreetEditor>){
     if approaches!=streets.approaches{streets.approaches=approaches;streets.dirty=true;}
 }
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>){
-    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn();}
+    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache::default();let mut fire_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
@@ -694,7 +694,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         // Perimeter courtyards are the central green space; park targets may exceed the minimum.
         green_areas=MultiPolygon(green_areas).difference(&reserved_access).0;
         for patch in &green_areas{zm.green+=patch.unsigned_area();flat(&mut c,&mut m,patch,0.055,&green);
-            if streets.quality>0{for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);c.spawn((PlanMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale))));c.spawn((PlanMesh,Mesh3d(crown.clone()),MeshMaterial3d(tree.clone()),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale)));}}
+            if streets.quality>0{for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));}}
         }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}
         if spec.morphology==Morphology::Point&&zm.buildings>0{footprints.clear();}
