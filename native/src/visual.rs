@@ -15,21 +15,22 @@ pub struct VisualSettings{pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub 
 impl Default for VisualSettings{fn default()->Self{Self{enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
 pub fn asset_exists(path:&str)->bool{std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(path).is_file()}
 #[derive(Resource,Default)]
-pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>}
+pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>}
 #[derive(Clone)]
 struct MaterialMaps{color:Handle<Image>,normal:Option<Handle<Image>>,arm:Option<Handle<Image>>}
 impl VisualLibrary{
-    pub fn load(&mut self,server:&AssetServer){
-        for (i,(_,slug)) in MATERIALS.iter().enumerate(){for high in [false,true]{
+    pub fn load(&mut self,server:&AssetServer,settings:&VisualSettings,quality:u8){
+        let presets=std::array::from_fn(|i|settings.surfaces[i].preset);let key=(quality,settings.enabled,settings.hdri,settings.tree_models,presets);if self.loaded==Some(key){return}self.loaded=Some(key);self.maps.clear();self.trees=None;self.fir=None;self.diffuse=None;self.specular=None;
+        for (i,(_,slug)) in MATERIALS.iter().enumerate(){if quality==0||!settings.enabled||!presets.contains(&i){continue}let high=quality==2&&(["jpg","png"].into_iter().any(|e|asset_exists(&format!("materials/{slug}/2k/diff.{e}"))));{
             let folder=format!("materials/{slug}/{}",if high{"2k"}else{"1k"});
             let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let Some(color)=image_path("diff")else{continue};
             let load=|path:String,srgb:bool|server.load_with_settings(path,move|s:&mut ImageLoaderSettings|{s.is_srgb=srgb;s.sampler=ImageSampler::Descriptor(ImageSamplerDescriptor{address_mode_u:ImageAddressMode::Repeat,address_mode_v:ImageAddressMode::Repeat,..ImageSamplerDescriptor::linear()});});
             let normal=image_path("nor_gl");let arm=image_path("arm");
             self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:normal.map(|path|load(path,false)),arm:arm.map(|path|load(path,false))});
         }}
-        if asset_exists("trees/tree.glb"){self.trees=Some(server.load("trees/tree.glb#Scene0"));}else if asset_exists("trees/tree.gltf"){self.trees=Some(server.load("trees/tree.gltf#Scene0"));}
-        if asset_exists("trees/fir.glb"){self.fir=Some(server.load("trees/fir.glb#Scene0"));}
-        if asset_exists("environment/pisa_diffuse_rgb9e5_zstd.ktx2")&&asset_exists("environment/pisa_specular_rgb9e5_zstd.ktx2"){self.diffuse=Some(server.load("environment/pisa_diffuse_rgb9e5_zstd.ktx2"));self.specular=Some(server.load("environment/pisa_specular_rgb9e5_zstd.ktx2"));}
+        if quality==2&&settings.tree_models&&asset_exists("trees/tree.glb"){self.trees=Some(server.load("trees/tree.glb#Scene0"));}else if quality==2&&settings.tree_models&&asset_exists("trees/tree.gltf"){self.trees=Some(server.load("trees/tree.gltf#Scene0"));}
+        if quality==2&&settings.tree_models&&asset_exists("trees/fir.glb"){self.fir=Some(server.load("trees/fir.glb#Scene0"));}
+        if quality>0&&settings.hdri&&asset_exists("environment/pisa_diffuse_rgb9e5_zstd.ktx2")&&asset_exists("environment/pisa_specular_rgb9e5_zstd.ktx2"){self.diffuse=Some(server.load("environment/pisa_diffuse_rgb9e5_zstd.ktx2"));self.specular=Some(server.load("environment/pisa_specular_rgb9e5_zstd.ktx2"));}
     }
     pub fn material(&self,settings:&VisualSettings,role:usize,quality:u8,rgb:[f32;3],rough:f32)->StandardMaterial{
         let p=&settings.surfaces[role.min(7)];let maps=if settings.enabled&&quality>0{self.maps.get(&(p.preset,quality==2)).or_else(||self.maps.get(&(p.preset,false)))}else{None};
@@ -37,14 +38,14 @@ impl VisualLibrary{
         StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:if quality==2{m.normal.clone()}else{None},metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:p.roughness.clamp(0.09,1.),uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
     }
 }
-pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServer>){library.load(&server);}
+pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServer>,env:Res<Environment>,streets:Res<StreetEditor>){library.load(&server,&env.visual,streets.quality);}
 pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrary)->bool{
     if !env.materials_open{return false}let before=env.visual.clone();let mut open=env.materials_open;
     egui::Window::new("Material library").open(&mut open).default_width(430.).show(ctx,|ui|{
         ui.checkbox(&mut env.visual.enabled,"Use installed photo-scanned PBR materials");
         ui.checkbox(&mut env.visual.tree_models,"Use installed tree model in High");
         ui.checkbox(&mut env.visual.hdri,"HDR environment lighting");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Environment intensity"));
-        ui.small(format!("Installed texture sets: {} · HDRI: {} · tree: {}",library.maps.len(),library.diffuse.is_some(),library.trees.is_some()));
+        ui.small(format!("Loaded texture sets (active presets): {} · HDRI: {} · tree: {}",library.maps.len(),library.diffuse.is_some(),library.trees.is_some()));
         if library.maps.is_empty(){ui.small("Run python3 native/tools/install_visual_assets.py, then restart Urban That.");}
         egui::ScrollArea::vertical().max_height(510.).show(ui,|ui|{for (i,role) in ROLES.iter().enumerate(){ui.collapsing(*role,|ui|{
             let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){ui.selectable_value(&mut p.preset,j,*name);}});
@@ -69,7 +70,7 @@ pub fn apply_layers(server:Res<AssetServer>,plan:Res<Planning>,orbit:Res<Orbit>,
     let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
     for (mut v,lod,street,planning,building,ground,tree) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
         let allowed=plan.layer_mask&bit!=0&&(lod.is_none()||plan.layer_mask&16!=0);
-        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v))&&tree.is_none_or(|t|{let ready=server.is_loaded_with_dependencies(t.model.id());let threshold=if (*v==Visibility::Hidden)==t.near{t.range*0.9}else{t.range*1.1};let close=ready&&position.distance(t.center)<threshold;close==t.near});
+        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v))&&tree.is_none_or(|t|{let ready=server.is_loaded_with_dependencies(t.model.id());let close=ready&&position.distance(t.center)<t.range;close==t.near});
         let next=if visible{Visibility::Inherited}else{Visibility::Hidden};if *v!=next{*v=next;}
     }
 }
