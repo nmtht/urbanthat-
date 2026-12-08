@@ -145,7 +145,7 @@ impl Batch{
     fn tri(&mut self,a:Vec3,b:Vec3,c:Vec3){let mut b=b;let mut c=c;if (b-a).cross(c-a).y<0.{std::mem::swap(&mut b,&mut c);}let n=(b-a).cross(c-a).normalize_or_zero();if n.length_squared()<0.1{return}let k=self.p.len() as u32;self.p.extend([a.to_array(),b.to_array(),c.to_array()]);self.n.extend([n.to_array();3]);self.idx.extend([k,k+1,k+2]);}
     fn quad(&mut self,a:Vec2,b:Vec2,c:Vec2,d:Vec2,y:f32){let p=|v:Vec2|Vec3::new(v.x,y,v.y);self.tri(p(a),p(b),p(c));self.tri(p(a),p(c),p(d));}
     fn polygon(&mut self,p:&[Vec2],y:f32){if p.len()<3{return}let xy:Vec<f64>=p.iter().flat_map(|v|[v.x as f64,v.y as f64]).collect();if let Ok(indices)=earcutr::earcut(&xy,&[],2){let v=|i:usize|Vec3::new(p[i].x,y,p[i].y);for t in indices.chunks_exact(3){self.tri(v(t[0]),v(t[1]),v(t[2]));}}}
-    fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}let uv=self.p.iter().map(|p|[p[0]/4.,p[2]/4.]).collect::<Vec<_>>();Some(Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.idx)))}
+    fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}let uv=self.p.iter().map(|p|[p[0]/4.,p[2]/4.]).collect::<Vec<_>>();let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.idx));let _=mesh.generate_tangents();Some(mesh)}
 }
 #[derive(Clone,Copy)]struct Segment{street:usize,a:Vec2,b:Vec2,offset:f32,len:f32}
 #[derive(Clone)]struct Arm{d:Vec2,core:f32,outer:f32,radius:f32}
@@ -217,7 +217,7 @@ fn gaps(s:&Segment,nodes:&[Junction],layer:i32)->Vec<(f32,f32)>{
     for n in nodes{if n.layer!=layer{continue}let t=(n.p-s.a).dot(d);let lateral=(n.p-s.a).perp_dot(d).abs();if lateral>0.6{continue}let r=junction_reach(n);if t+r<0.||t-r>s.len{continue}blocked.push(((t-r).max(0.),(t+r).min(s.len)));}
     blocked.sort_by(|a,b|a.0.total_cmp(&b.0));let mut cursor:f32=0.;let mut out=vec![];for (a,b) in blocked{if a>cursor+0.02{out.push((cursor,a));}cursor=cursor.max(b);}if cursor<s.len-0.02{out.push((cursor,s.len));}out
 }
-pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<StreetMesh>>,mut images:ResMut<Assets<Image>>){
+pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<StreetMesh>>,mut images:ResMut<Assets<Image>>,env:Res<Environment>,library:Res<VisualLibrary>){
     if !state.dirty||state.ui_dragging{return}state.dirty=false;for e in &old{c.entity(e).despawn();}
     let mut batches:[Batch;11]=std::array::from_fn(|_|Batch::default());
     let mut segs=vec![];
@@ -292,7 +292,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             offset+=len;
         }
     }
-    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if state.quality==2&&matches!(idx,0|1|2|3|8){let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();materials.add(StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),base_color_texture:Some(tex),perceptual_roughness:0.91,..default()})}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
+    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mut mat=library.material(&env.visual,role,state.quality,rgb,0.92);if mat.base_color_texture.is_none()&&state.quality==2&&env.visual.enabled{let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();mat.base_color_texture=Some(tex);}materials.add(mat)}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
 }
 fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
     use bevy::image::{ImageAddressMode,ImageSampler,ImageSamplerDescriptor};
