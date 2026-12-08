@@ -24,19 +24,19 @@ impl VisualLibrary{
         let presets=std::array::from_fn(|i|settings.surfaces[i].preset);let key=(quality,settings.enabled,settings.hdri,settings.tree_models,presets);if self.loaded==Some(key){return false}self.loaded=Some(key);self.generation=self.generation.wrapping_add(1);self.maps.clear();self.trees=None;self.fir=None;self.diffuse=None;self.specular=None;
         for (i,(_,slug)) in MATERIALS.iter().enumerate(){if quality==0||!settings.enabled||!presets.contains(&i){continue}let high=quality==2&&(["jpg","png"].into_iter().any(|e|asset_exists(&format!("materials/{slug}/2k/diff.{e}"))));{
             let folder=format!("materials/{slug}/{}",if high{"2k"}else{"1k"});
-            let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let starter=["asphalt","paving","grass","brick","concrete","plaster","concrete","paving","brick","plaster","paving","concrete"][i];let bundled=|kind:&str|{let path=format!("starter/{starter}/{kind}.jpg");asset_exists(&path).then_some(path)};let external=image_path("diff");let is_external=external.is_some();let Some(color)=external.or_else(||bundled("diff"))else{continue};
+            let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let starter=["asphalt","paving","grass","brick","concrete","plaster","concrete","paving","brick","plaster","paving","concrete"][i];let bundled=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("starter/{starter}/{kind}.{ext}")).find(|path|asset_exists(path));let external=image_path("diff");let is_external=external.is_some();let Some(color)=external.or_else(||bundled("diff"))else{continue};
             let load=|path:String,srgb:bool|server.load_with_settings(path,move|s:&mut ImageLoaderSettings|{s.is_srgb=srgb;s.sampler=ImageSampler::Descriptor(ImageSamplerDescriptor{address_mode_u:ImageAddressMode::Repeat,address_mode_v:ImageAddressMode::Repeat,..ImageSamplerDescriptor::linear()});});
-            let normal=if is_external{image_path("nor_gl")}else{bundled("nor_gl")};let arm=if is_external{image_path("arm")}else{None};
+            let normal=if is_external{image_path("nor_gl")}else{bundled("nor_gl")};let arm=if is_external{image_path("arm")}else{bundled("arm")};
             self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:normal.map(|path|load(path,false)),arm:arm.map(|path|load(path,false))});
         }}
-        if quality>0&&settings.tree_models{self.trees=tree_path("tree").map(|p|server.load(format!("{p}#Scene0")));self.fir=tree_path("fir").map(|p|server.load(format!("{p}#Scene0")));self.tree_cost=model_cost("tree");self.fir_cost=model_cost("fir");}
+        if quality>0&&settings.tree_models{let bundled="starter/tree/render_v1/model.gltf";let cost=std::fs::read_to_string(asset_root().join("starter/tree/render_v1/triangles.txt")).ok().and_then(|s|s.trim().parse::<u64>().ok()).unwrap_or(20_000);self.trees=if asset_exists(bundled){Some(server.load(format!("{bundled}#Scene0")))}else{tree_path("tree").map(|p|server.load(format!("{p}#Scene0")))};self.fir=tree_path("fir").filter(|_|model_cost("fir")<=100_000).map(|p|server.load(format!("{p}#Scene0")));self.tree_cost=if asset_exists(bundled){cost}else{model_cost("tree")};self.fir_cost=model_cost("fir");}
         if quality>0&&settings.hdri&&asset_exists("environment/pisa_diffuse_rgb9e5_zstd.ktx2")&&asset_exists("environment/pisa_specular_rgb9e5_zstd.ktx2"){self.diffuse=Some(server.load("environment/pisa_diffuse_rgb9e5_zstd.ktx2"));self.specular=Some(server.load("environment/pisa_specular_rgb9e5_zstd.ktx2"));}
         true
     }
     pub fn material(&self,settings:&VisualSettings,role:usize,quality:u8,rgb:[f32;3],rough:f32)->StandardMaterial{
         let p=&settings.surfaces[role.min(7)];let maps=if settings.enabled&&quality>0{self.maps.get(&(p.preset,quality==2)).or_else(||self.maps.get(&(p.preset,false)))}else{None};
         let Some(m)=maps else{return StandardMaterial{base_color:Color::srgb(rgb[0]*p.tint[0],rgb[1]*p.tint[1],rgb[2]*p.tint[2]),perceptual_roughness:(rough*p.roughness).clamp(0.09,1.),..default()}};
-        StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:m.normal.clone(),metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:p.roughness.clamp(0.09,1.),uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
+        StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:m.normal.clone(),metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:if m.arm.is_some(){p.roughness.clamp(0.09,1.)}else{(rough*p.roughness).clamp(0.09,1.)},uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
     }
 }
 pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServer>,env:Res<Environment>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>){if library.load(&server,&env.visual,streets.quality){streets.dirty=true;plan.dirty=true;}}
@@ -51,7 +51,7 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
         let high=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"2k")).count();
         let ready=library.maps.values().filter(|m|server.is_loaded_with_dependencies(m.color.id())&&m.normal.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))&&m.arm.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))).count();
         ui.label(format!("Optional downloaded color sets: {installed}/12 (1K), {high}/12 (2K)"));
-        ui.label("Bundled starter: 6 photographic materials · offline");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
+        ui.label("Bundled starter: 6 photographic materials · offline");ui.small("Unused downloaded presets use the nearest bundled surface until installed.");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
         ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
         ui.small(format!("Asset folder: {}",asset_root().display()));
         if quality==0{ui.colored_label(egui::Color32::DARK_RED,"Low quality: scanned materials and trees are disabled. Switch to Medium or High.");}
@@ -107,7 +107,7 @@ pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSetting
 pub fn update_tree_models(mut c:Commands,server:Res<AssetServer>,orbit:Res<Orbit>,streets:Res<StreetEditor>,env:Res<Environment>,cam:Query<&Transform,With<Camera3d>>,mut trees:Query<(Entity,&Visibility,&mut TreeAnchor)>,scene_children:Query<&Children,With<SceneRoot>>,mut proxies:Query<&mut Visibility,(Without<TreeAnchor>,Without<StreetMesh>,Without<PlanMesh>)>){
     let Ok(cam)=cam.get_single()else{return};
     let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
-    let range=if streets.quality==2{170.}else{90.};let budget=if streets.quality==2{1_500_000}else{350_000};let max_instances=if streets.quality==2{48}else{12};
+    let range=if streets.quality==2{220.}else{145.};let budget=if streets.quality==2{1_500_000}else{350_000};let max_instances=if streets.quality==2{48}else{12};
     let mut candidates=vec![];
     if env.visual.tree_models&&streets.quality>0{for (id,visible,t) in &trees{let dist=position.distance(t.center);if *visible!=Visibility::Hidden&&dist<range&&server.is_loaded_with_dependencies(t.model.id()){candidates.push((id,dist,t.cost));}}}
     candidates.sort_by(|a,b|a.1.total_cmp(&b.1));let mut used=0;let mut selected=std::collections::HashSet::new();
