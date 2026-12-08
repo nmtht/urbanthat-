@@ -15,19 +15,20 @@ pub struct VisualSettings{pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub 
 impl Default for VisualSettings{fn default()->Self{Self{enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
 pub fn asset_exists(path:&str)->bool{std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(path).is_file()}
 #[derive(Resource,Default)]
-pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>}
+pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>}
 #[derive(Clone)]
 struct MaterialMaps{color:Handle<Image>,normal:Option<Handle<Image>>,arm:Option<Handle<Image>>}
 impl VisualLibrary{
     pub fn load(&mut self,server:&AssetServer){
         for (i,(_,slug)) in MATERIALS.iter().enumerate(){for high in [false,true]{
             let folder=format!("materials/{slug}/{}",if high{"2k"}else{"1k"});
-            let color=format!("{folder}/diff.jpg");if !asset_exists(&color){continue}
+            let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let Some(color)=image_path("diff")else{continue};
             let load=|path:String,srgb:bool|server.load_with_settings(path,move|s:&mut ImageLoaderSettings|{s.is_srgb=srgb;s.sampler=ImageSampler::Descriptor(ImageSamplerDescriptor{address_mode_u:ImageAddressMode::Repeat,address_mode_v:ImageAddressMode::Repeat,..ImageSamplerDescriptor::linear()});});
-            let normal=format!("{folder}/nor_gl.jpg");let arm=format!("{folder}/arm.jpg");
-            self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:asset_exists(&normal).then(||load(normal,false)),arm:asset_exists(&arm).then(||load(arm,false))});
+            let normal=image_path("nor_gl");let arm=image_path("arm");
+            self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:normal.map(|path|load(path,false)),arm:arm.map(|path|load(path,false))});
         }}
         if asset_exists("trees/tree.glb"){self.trees=Some(server.load("trees/tree.glb#Scene0"));}else if asset_exists("trees/tree.gltf"){self.trees=Some(server.load("trees/tree.gltf#Scene0"));}
+        if asset_exists("trees/fir.glb"){self.fir=Some(server.load("trees/fir.glb#Scene0"));}
         if asset_exists("environment/pisa_diffuse_rgb9e5_zstd.ktx2")&&asset_exists("environment/pisa_specular_rgb9e5_zstd.ktx2"){self.diffuse=Some(server.load("environment/pisa_diffuse_rgb9e5_zstd.ktx2"));self.specular=Some(server.load("environment/pisa_specular_rgb9e5_zstd.ktx2"));}
     }
     pub fn material(&self,settings:&VisualSettings,role:usize,quality:u8,rgb:[f32;3],rough:f32)->StandardMaterial{
@@ -64,11 +65,23 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
     }
 }
 #[derive(Component)]pub struct BuildingVisual;
-pub fn apply_layers(plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
+pub fn apply_layers(server:Res<AssetServer>,plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeDistance>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
     let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
-    for (mut v,lod,street,planning,building,ground) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
+    for (mut v,lod,street,planning,building,ground,tree) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
         let allowed=plan.layer_mask&bit!=0&&(lod.is_none()||plan.layer_mask&16!=0);
-        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v));
+        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v))&&tree.is_none_or(|t|{let ready=server.is_loaded_with_dependencies(t.model.id());let threshold=if (*v==Visibility::Hidden)==t.near{t.range*0.9}else{t.range*1.1};let close=ready&&position.distance(t.center)<threshold;close==t.near});
         let next=if visible{Visibility::Inherited}else{Visibility::Hidden};if *v!=next{*v=next;}
     }
+}
+
+#[derive(Component)]
+pub struct TreeDistance{center:Vec3,range:f32,model:Handle<Scene>,near:bool}
+pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSettings,quality:u8,street:bool,pos:Vec3,scale:f32,trunk:Handle<Mesh>,crown:Handle<Mesh>,bark:Handle<StandardMaterial>,leaves:Handle<StandardMaterial>,trunk_transform:Transform,crown_transform:Transform){
+    let hash=(pos.x*17.17+pos.z*9.39).sin();let model=if quality==2&&settings.tree_models{if hash>0.65{library.fir.clone().or_else(||library.trees.clone())}else{library.trees.clone().or_else(||library.fir.clone())}}else{None};
+    for (mesh,mat,transform) in [(trunk,bark,trunk_transform),(crown,leaves,crown_transform)]{
+        let mut e=c.spawn((Mesh3d(mesh),MeshMaterial3d(mat),transform));
+        if street{e.insert(StreetMesh);}else{e.insert(PlanMesh);}
+        if let Some(model)=&model{e.insert(TreeDistance{center:pos,range:105.,model:model.clone(),near:false});}
+    }
+    if let Some(model)=model{let mut e=c.spawn((SceneRoot(model.clone()),Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(hash*std::f32::consts::PI)).with_scale(Vec3::splat(scale)),Visibility::Hidden,TreeDistance{center:pos,range:105.,model,near:true}));if street{e.insert(StreetMesh);}else{e.insert(PlanMesh);}}
 }
