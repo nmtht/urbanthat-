@@ -54,7 +54,7 @@ fn download(agent:&ureq::Agent,meta:&Value,path:&Path,check:impl Fn(&[u8])->bool
 }
 fn image_ok(bytes:&[u8])->bool{image::load_from_memory(bytes).is_ok_and(|i|i.width()>0&&i.height()>0)}
 fn provider_map(agent:&ureq::Agent,slug:&str,data:&Value,res:&str,kind:&str,aliases:&[&str])->Result<bool,String>{
-    for alias in aliases{for ext in ["jpg","jpeg","png"]{let meta=&data[*alias][res][ext];if meta["url"].is_string(){let ext=if ext=="jpeg"{"jpg"}else{ext};download(agent,meta,&asset_root().join(format!("materials/{slug}/{res}/{kind}.{ext}")),image_ok)?;return Ok(true)}}}Ok(false)
+    for alias in aliases{let Some((_,map))=data.as_object().and_then(|o|o.iter().find(|(k,_)|k.eq_ignore_ascii_case(alias)))else{continue};for ext in ["jpg","jpeg","png"]{let Some((_,meta))=map[res].as_object().and_then(|o|o.iter().find(|(k,_)|k.eq_ignore_ascii_case(ext)))else{continue};if meta["url"].is_string(){let ext=if ext=="jpeg"{"jpg"}else{ext};download(agent,meta,&asset_root().join(format!("materials/{slug}/{res}/{kind}.{ext}")),image_ok)?;return Ok(true)}}}Ok(false)
 }
 fn material_set(agent:&ureq::Agent,slug:&str,data:&Value,res:&str)->Result<(),String>{
     if !provider_map(agent,slug,data,res,"diff",&["diff","diffuse","albedo","basecolor","color"])?{return Err(format!("{slug}/{res}: no compatible color map; provider keys: {}",data.as_object().map(|o|o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()))}
