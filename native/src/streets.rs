@@ -371,7 +371,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                             let q = a + d * t + n * lateral;
                             let pos = Vec3::new(q.x, 0.0, q.y);
                             let radius = (width * 0.62).clamp(0.9, 2.5);
-                            spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk.clone(),crown.clone(),leaves.clone(),Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));
+                            spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk.clone(),crown.clone(),bark.clone(),leaves.clone(),Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));
                         }
                         t += 12.0;
                     }
