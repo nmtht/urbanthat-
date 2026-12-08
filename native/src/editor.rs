@@ -54,38 +54,25 @@ pub fn diagram(ui:&mut egui::Ui,p:&Profile){
 }
 pub fn initialize_workspace_style(
     mut contexts: Query<&mut EguiContext, (With<PrimaryWindow>, Added<EguiContext>)>,
+    appearance: Res<Appearance>,
 ) {
     // egui activates new font definitions when the next pass begins.
     for mut context in &mut contexts {
-        configure_workspace(context.get_mut());
+        let ctx = context.get_mut();
+        configure_workspace_fonts(ctx);
+        appearance.apply(ctx);
     }
 }
 
-fn configure_workspace(ctx:&egui::Context){
+fn configure_workspace_fonts(ctx:&egui::Context){
     let mut fonts=egui::FontDefinitions::default();
     fonts.font_data.insert("manrope".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/Manrope.ttf")).into());
     fonts.font_data.insert("computer-modern".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/ComputerModern-Italic.ttf")).into());
     fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0,"manrope".into());
     fonts.families.insert(egui::FontFamily::Name("brand".into()),vec!["computer-modern".into(),"manrope".into()]);
     ctx.set_fonts(fonts);
-
-    ctx.set_theme(egui::Theme::Dark);
-    let mut style = (*ctx.style()).clone();
-    let mut visuals = egui::Visuals::dark();
-    visuals.override_text_color = Some(egui::Color32::WHITE);
-    visuals.panel_fill = egui::Color32::BLACK;
-    visuals.window_fill = egui::Color32::BLACK;
-    visuals.extreme_bg_color = egui::Color32::BLACK;
-    visuals.faint_bg_color = egui::Color32::from_gray(15);
-    style.visuals = visuals;
-    style.spacing.item_spacing=egui::vec2(8.,6.);style.spacing.button_padding=egui::vec2(9.,6.);style.spacing.interact_size.y=26.;
-    style.text_styles.insert(egui::TextStyle::Body,egui::FontId::new(13.,egui::FontFamily::Proportional));
-    style.text_styles.insert(egui::TextStyle::Button,egui::FontId::new(12.5,egui::FontFamily::Proportional));
-    style.text_styles.insert(egui::TextStyle::Small,egui::FontId::new(11.,egui::FontFamily::Proportional));
-    style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::new(23.,egui::FontFamily::Proportional));
-    ctx.set_style(style);
 }
-pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>){
+pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>){
     let ctx=contexts.ctx_mut();
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal(|ui|{
@@ -103,7 +90,9 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
                 ui.separator();ui.small("EDIT");
                 if ui.add_enabled(project.can_undo(),egui::Button::new("Undo                            ⌘Z")).clicked(){project.request=Some(ProjectAction::Undo);ui.close_menu();}
                 if ui.add_enabled(project.can_redo(),egui::Button::new("Redo                          ⇧⌘Z")).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
-                ui.separator();ui.small("PREFERENCES");ui.checkbox(&mut project.autosave,"Recovery autosave");
+                ui.separator();ui.small("PREFERENCES");
+                if ui.button("Interface…").clicked(){appearance.open=true;ui.close_menu();}
+                ui.checkbox(&mut project.autosave,"Recovery autosave");
                 let quality=streets.quality;ui.menu_button(format!("Graphics · {}",["Low","Medium","High"][quality as usize]),|ui|{for (i,label) in ["Low","Medium","High"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
                 if ui.button("Materials & visual assets").clicked(){env.materials_open=true;ui.close_menu();}
                 if ui.button("Environment settings").clicked(){env.open=true;ui.close_menu();}
@@ -158,6 +147,7 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
     });
     if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project);statistics(ctx,&mut plan,&streets);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
     if state.map_open{map_dialog(ctx,&mut state);}
+    appearance.show(ctx);
     streets.ui_blocked=state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=state.map_open||ctx.wants_keyboard_input();
     streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());

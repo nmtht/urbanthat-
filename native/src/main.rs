@@ -1,6 +1,8 @@
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
 use bevy_egui::{EguiPlugin, EguiSet};
+mod appearance;
+use appearance::Appearance;
 mod editor;
 use editor::*;
 mod streets;
@@ -39,6 +41,7 @@ fn main() {
     let mut app=App::new();app.add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
         primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin)
+    .insert_resource(Appearance::load())
     .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))
     .insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
