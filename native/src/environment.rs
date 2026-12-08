@@ -2,8 +2,8 @@ use super::*;
 use bevy_egui::egui;
 #[derive(Component)]pub struct GroundSurface;
 #[derive(Resource,Clone,serde::Serialize,serde::Deserialize)]
-pub struct Environment{pub season:u8,pub weather:u8,pub fog:bool,pub fog_start:f32,pub fog_end:f32,pub fog_opacity:f32,pub fog_tint:[f32;3],pub fog_exponential:bool,pub precipitation:f32,#[serde(skip)]pub open:bool}
-impl Default for Environment{fn default()->Self{Self{season:1,weather:0,fog:false,fog_start:60.,fog_end:450.,fog_opacity:0.85,fog_tint:[0.73,0.78,0.82],fog_exponential:false,precipitation:0.65,open:false}}}
+pub struct Environment{pub season:u8,pub weather:u8,pub fog:bool,pub fog_start:f32,pub fog_end:f32,pub fog_opacity:f32,pub fog_tint:[f32;3],pub fog_exponential:bool,pub precipitation:f32,#[serde(skip)]pub open:bool,#[serde(default)]pub visual:VisualSettings,#[serde(skip)]pub materials_open:bool}
+impl Default for Environment{fn default()->Self{Self{season:1,weather:0,fog:false,fog_start:60.,fog_end:450.,fog_opacity:0.85,fog_tint:[0.73,0.78,0.82],fog_exponential:false,precipitation:0.65,open:false,visual:VisualSettings::default(),materials_open:false}}}
 pub fn environment_ui(ctx:&egui::Context,env:&mut Environment){
     let mut open=env.open;if !open{return}
     egui::Window::new("Environment").open(&mut open).default_width(310.).show(ctx,|ui|{
