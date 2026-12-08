@@ -31,7 +31,7 @@ pub fn build_network(streets:&[Street],structures:&[(Vec2,Vec2)],fire:&[(Vec2,Ve
     let components=(0..parent.len()).map(|i|root(&mut parent,i)).collect::<HashSet<_>>().len();graph.stats=NetworkStats{nodes:graph.nodes.len(),edges:graph.edges.len(),components,structures_connected:attached};graph
 }
 #[cfg(test)]mod tests{use super::*;
-fn street(a:Vec2,b:Vec2,layer:i32)->Street{Street{points:vec![a,b],profile:Profile::default(),name:"test".into(),layer}}
+fn street(a:Vec2,b:Vec2,layer:i32)->Street{Street{id:new_id(),points:vec![a,b],profile:Profile::default(),name:"test".into(),layer}}
 #[test]fn bridge_connects_two_roads_without_joining_crossing(){
     let roads=[street(Vec2::new(-40.,0.),Vec2::ZERO,0),street(Vec2::new(100.,0.),Vec2::new(140.,0.),0),street(Vec2::new(50.,-40.),Vec2::new(50.,40.),0)];
     let g=build_network(&roads,&[(Vec2::ZERO,Vec2::new(100.,0.))],&[]);assert_eq!(g.stats.structures_connected,2);assert_eq!(g.stats.components,2);
