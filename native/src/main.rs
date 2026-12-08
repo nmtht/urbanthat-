@@ -11,6 +11,7 @@ mod environment;
 use environment::*;
 mod network;
 use network::*;
+mod starter_assets;
 mod asset_pack;
 use asset_pack::*;
 mod visual;
@@ -30,10 +31,11 @@ struct Way { geometry:Option<Vec<Coord>>, tags:Option<std::collections::HashMap<
 struct Coord { lat:f64, lon:f64 }
 
 fn main() {
+    if let Err(e)=starter_assets::install_starter(){eprintln!("Bundled asset preparation failed: {e}");}
     let args:Vec<_>=std::env::args().collect();if args.iter().any(|a|a=="--install-assets"){std::process::exit(if pack_cli(args.iter().any(|a|a=="--high")){0}else{1});}
     if let Err(e)=std::fs::create_dir_all(asset_root()){eprintln!("Asset directory: {e}");}
     App::new().add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
-        primary_window:Some(Window { title:"Urban That | Native".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
+        primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins(EguiPlugin).insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
     .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,project_tick,solar,update_environment,preview_street,preview_planning,camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).run();
