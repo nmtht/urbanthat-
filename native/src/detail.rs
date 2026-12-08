@@ -5,8 +5,9 @@ pub struct DetailLod{center:Vec3,range:f32,min_quality:u8}
 impl DetailLod{
     pub fn near(center:Vec3,range:f32)->Self{Self{center,range,min_quality:2}}
     pub fn medium(center:Vec3,range:f32)->Self{Self{center,range,min_quality:1}}
+    pub fn visible_at(&self,position:Vec3,quality:u8,current:Visibility)->bool{let limit=self.range*if quality==2{1.}else{0.65};let threshold=if current==Visibility::Hidden{limit*0.9}else{limit*1.1};quality>=self.min_quality&&position.distance(self.center)<threshold}
 }
-pub fn update_lod(camera:Query<&Transform,With<Camera3d>>,orbit:Res<Orbit>,streets:Res<StreetEditor>,mut objects:Query<(&DetailLod,&mut Visibility)>){
+pub fn update_lod(camera:Query<&Transform,With<Camera3d>>,orbit:Res<Orbit>,streets:Res<StreetEditor>,mut objects:Query<(&DetailLod,&mut Visibility),(Without<StreetMesh>,Without<PlanMesh>)>){
     let Ok(cam)=camera.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
     for (lod,mut visible) in &mut objects{let distance=position.distance(lod.center);let limit=lod.range*if streets.quality==2{1.}else{0.65};
         let threshold=if *visible==Visibility::Hidden{limit*0.9}else{limit*1.1};
