@@ -84,9 +84,9 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
                 ui.set_min_width(245.);
                 ui.small("FILE");
                 if ui.button("New project                  ⌘N").clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}
-                if ui.button("Open…                          ⌘O").clicked(){project.dialog_action=ProjectAction::Open;project.open=true;ui.close_menu();}
+                if ui.button("Open…                          ⌘O").clicked(){project.show_file_dialog(ProjectAction::Open);ui.close_menu();}
                 if ui.button("Save                             ⌘S").clicked(){project.request=Some(ProjectAction::Save);ui.close_menu();}
-                if ui.button("Save as…                    ⇧⌘S").clicked(){project.dialog_action=ProjectAction::Save;project.open=true;ui.close_menu();}
+                if ui.button("Save as…                    ⇧⌘S").clicked(){project.show_file_dialog(ProjectAction::Save);ui.close_menu();}
                 if ui.button("Recover autosave").clicked(){project.request=Some(ProjectAction::Recover);ui.close_menu();}
                 if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import OpenStreetMap…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);ui.close_menu();}
                 ui.separator();ui.small("EDIT");
