@@ -3,15 +3,76 @@ use bevy::window::PrimaryWindow;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Profile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<CrossSection>,
+    #[serde(default)]
+    pub road_class: RoadClass,
+    #[serde(default)]
+    pub direction: Direction,
+    #[serde(default)]
+    pub speed_limit_kph: Option<u16>,
     pub lanes:u32, pub lane_width:f32, pub sidewalk:f32,
     pub parking:f32, pub green:f32, pub bus:bool, pub lamps:bool, pub radius:f32, pub lamp_spacing:f32,pub bike:f32,pub brt:bool,pub rail:u8,pub fire_access:bool,
 }
-impl Default for Profile {fn default()->Self{Self{lanes:2,lane_width:3.25,sidewalk:2.,parking:0.,green:0.,bus:false,lamps:true,radius:5.,lamp_spacing:20.,bike:0.,brt:false,rail:0,fire_access:false}}}
+impl Default for Profile {fn default()->Self{Self{section:None,road_class:RoadClass::default(),direction:Direction::default(),speed_limit_kph:None,lanes:2,lane_width:3.25,sidewalk:2.,parking:0.,green:0.,bus:false,lamps:true,radius:5.,lamp_spacing:20.,bike:0.,brt:false,rail:0,fire_access:false}}}
 impl Profile {
     pub fn transit_width(&self)->f32{if self.brt{7.5}else if self.bus{6.5}else{0.}}
     pub fn rail_width(&self)->f32{match self.rail{1=>6.5,2=>8.,_=>0.}}
     pub fn core(&self)->f32{self.lanes as f32*self.lane_width+self.transit_width()+self.rail_width()}
-    pub fn total(&self)->f32{self.core()+2.*(self.sidewalk+self.parking+self.green+self.bike)}
+    pub fn total(&self) -> f32 {
+        let [min, max] = self.bounds();
+        max - min
+    }
+
+    pub fn bounds(&self) -> [f32; 2] {
+        self.section.as_ref().map_or_else(
+            || {
+                let half = self.core() * 0.5 + self.sidewalk + self.parking + self.green + self.bike;
+                [-half, half]
+            },
+            CrossSection::bounds,
+        )
+    }
+
+    pub fn carriageway_bounds(&self) -> [f32; 2] {
+        self.section.as_ref().map_or_else(
+            || { let half = self.core() * 0.5 + self.parking; [-half, half] },
+            CrossSection::carriageway_bounds,
+        )
+    }
+
+    pub fn band_count(&self, kind: BandKind) -> usize {
+        self.section.as_ref().map_or_else(
+            || match kind {
+                BandKind::Travel => self.lanes as usize,
+                BandKind::Bus if self.bus && !self.brt => 2,
+                BandKind::Brt if self.brt => 2,
+                BandKind::Tram if self.rail == 1 => 2,
+                BandKind::Rail if self.rail == 2 => 2,
+                BandKind::Cycle if self.bike > 0.0 => 2,
+                _ => 0,
+            },
+            |section| section.bands().filter(|band| band.kind == kind).count(),
+        )
+    }
+
+    pub fn edge_width(&self, kind: BandKind) -> f32 {
+        self.section.as_ref().map_or_else(
+            || 2.0 * match kind {
+                BandKind::Sidewalk => self.sidewalk,
+                BandKind::Parking => self.parking,
+                BandKind::Planting => self.green,
+                _ => 0.0,
+            },
+            |section| section.bands().filter(|band| band.kind == kind).map(|band| band.width).sum(),
+        )
+    }
+
+    pub fn valid(&self) -> bool {
+        self.rail <= 2 && self.speed_limit_kph.is_none_or(|speed| (1..=200).contains(&speed))
+            && self.section.as_ref().is_none_or(CrossSection::valid)
+    }
+
 }
 #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Street {pub id:u64,pub points:Vec<Vec2>,pub profile:Profile,pub name:String,pub layer:i32}
@@ -54,12 +115,24 @@ impl StreetEditor{
         for (i,s) in self.streets.iter().enumerate(){if Some(i)==skip||s.layer!=0{continue}
             if self.snap_ends{for &q in &s.points{offer(q,0.70);}}
             for w in s.points.windows(2){if self.snap_midpoints{offer((w[0]+w[1])*0.5,0.85);}if self.snap_center{offer(closest(p,w[0],w[1]),1.);}
-                if edges&&self.snap_edges{let d=(w[1]-w[0]).normalize_or_zero();let n=Vec2::new(-d.y,d.x)*s.profile.total()/2.;for side in [-1.,1.]{offer(closest(p,w[0]+n*side,w[1]+n*side),0.9);}}
+                if edges&&self.snap_edges{let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);for side in s.profile.bounds(){offer(closest(p,w[0]+n*side,w[1]+n*side),0.9);}}
             }
         }best
     }
 }
-pub fn select(p:Vec2,streets:&[Street])->Option<usize>{streets.iter().enumerate().filter_map(|(i,s)|{let d=s.points.windows(2).map(|w|closest(p,w[0],w[1]).distance(p)).fold(f32::INFINITY,f32::min);(d<s.profile.total()/2.+2.).then_some((i,d))}).min_by(|a,b|a.1.total_cmp(&b.1)).map(|(i,_)|i)}
+pub fn select(p: Vec2, streets: &[Street]) -> Option<usize> {
+    streets.iter().enumerate().filter_map(|(i, street)| {
+        let [min, max] = street.profile.bounds();
+        let distance = street.points.windows(2).filter_map(|points| {
+            let axis = (points[1] - points[0]).normalize_or_zero();
+            let delta = p - closest(p, points[0], points[1]);
+            let n = normal(axis);
+            let edge = delta.dot(n).clamp(min, max);
+            ((delta - n * edge).length() < 2.0).then_some(delta.length())
+        }).min_by(f32::total_cmp)?;
+        Some((i, distance))
+    }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+}
 pub fn crossing(a:Vec2,b:Vec2,c:Vec2,d:Vec2)->Option<(f32,f32)>{
     let u=b-a;let v=d-c;let den=u.perp_dot(v);if den.abs()<0.00001{return None}
     let t=(c-a).perp_dot(v)/den;let s=(c-a).perp_dot(u)/den;
@@ -120,7 +193,7 @@ pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizm
     let color=Color::srgb(0.1,0.65,1.);let pos=|p:Vec2|Vec3::new(p.x,0.35,p.y);
     let mut p=state.draft.clone();if let Some(h)=state.hover{if !p.is_empty()&&state.tool!=Tool::Freehand{p.push(h);}}
     if state.tool==Tool::Curve&&p.len()==3{p=quadratic(p[0],p[1],p[2]);}
-    for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=Vec2::new(-d.y,d.x)*state.default_profile.total()/2.;gizmos.line(pos(w[0]),pos(w[1]),color);for side in [-1.,1.]{gizmos.line(pos(w[0]+n*side),pos(w[1]+n*side),color);}}
+    for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);gizmos.line(pos(w[0]),pos(w[1]),color);for side in state.default_profile.bounds(){gizmos.line(pos(w[0]+n*side),pos(w[1]+n*side),color);}}
     if let Some(h)=state.hover{if state.snap_enabled{let q=pos(h);gizmos.line(q-Vec3::X*0.65,q+Vec3::X*0.65,color);gizmos.line(q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
     if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
     if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);gizmos.line(p-Vec3::X*0.8,p+Vec3::X*0.8,color);gizmos.line(p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
@@ -148,7 +221,19 @@ impl Batch{
     fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}let uv=self.p.iter().zip(&self.n).map(|(p,n)|if n[1].abs()>0.5{[p[0]/4.,p[2]/4.]}else if n[0].abs()>n[2].abs(){[p[2]/4.,p[1]/4.]}else{[p[0]/4.,p[1]/4.]}).collect::<Vec<_>>();let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.idx));let _=mesh.generate_tangents();Some(mesh)}
 }
 #[derive(Clone,Copy)]struct Segment{street:usize,a:Vec2,b:Vec2,offset:f32,len:f32}
-#[derive(Clone)]struct Arm{d:Vec2,core:f32,outer:f32,radius:f32}
+#[derive(Clone)]
+struct Arm { d: Vec2, core: [f32; 2], outer: [f32; 2], radius: f32 }
+
+impl Arm {
+    fn new(d: Vec2, profile: &Profile, reversed: bool) -> Self {
+        let orient = |[min, max]: [f32; 2]| if reversed { [-max, -min] } else { [min, max] };
+        Self { d, core: orient(profile.carriageway_bounds()), outer: orient(profile.bounds()), radius: profile.radius }
+    }
+
+    fn half_extent(&self) -> f32 {
+        self.outer[0].abs().max(self.outer[1].abs())
+    }
+}
 struct Junction{p:Vec2,layer:i32,arms:Vec<Arm>}
 fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
     let mut grid:std::collections::HashMap<(i32,i32),Vec<usize>>=std::collections::HashMap::new();let mut seen=std::collections::HashSet::new();let mut nodes:Vec<Junction>=vec![];
@@ -159,7 +244,7 @@ fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
             for &j in cell.iter(){if !seen.insert((j,i)){continue}let t=segments[j];let layer=streets[s.street].layer;if s.street==t.street||layer!=streets[t.street].layer{continue}
                 if let Some((u,v))=junction_contact(s.a,s.b,t.a,t.b){
                     let p=(s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5;let idx=nodes.iter().position(|n|n.layer==layer&&n.p.distance(p)<0.5).unwrap_or_else(||{nodes.push(Junction{p,layer,arms:vec![]});nodes.len()-1});
-                    for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid) in [(seg.a,f>0.001),(seg.b,f<0.999)]{if !valid{continue}let d=(end-p).normalize_or_zero();if end.distance(p)<0.35||d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){nodes[idx].arms.push(Arm{d,core:prof.core()/2.+prof.parking,outer:prof.total()/2.,radius:prof.radius});}}}
+                    for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid,reversed) in [(seg.a,f>0.001,true),(seg.b,f<0.999,false)]{if !valid{continue}let d=(end-p).normalize_or_zero();if end.distance(p)<0.35||d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){nodes[idx].arms.push(Arm::new(d,prof,reversed));}}}
                 }
             }cell.push(i);
         }}
@@ -169,26 +254,26 @@ fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
 fn add_structure_junctions(nodes:&mut Vec<Junction>,segments:&[Segment],streets:&[Street],approaches:&[(Vec2,Vec2,Profile)]){
     for (p,dir,profile) in approaches{
         let mut arms=vec![];
-        let mut add=|d:Vec2,prof:&Profile|{let d=d.normalize_or_zero();if d.length_squared()<0.5{return}if !arms.iter().any(|a:&Arm|a.d.dot(d)>0.995){arms.push(Arm{d,core:prof.core()/2.+prof.parking,outer:prof.total()/2.,radius:prof.radius});}};
+        let mut add=|d:Vec2,prof:&Profile,reversed:bool|{let d=d.normalize_or_zero();if d.length_squared()<0.5{return}if !arms.iter().any(|a:&Arm|a.d.dot(d)>0.995){arms.push(Arm::new(d,prof,reversed));}};
         for seg in segments{let street=&streets[seg.street];if street.layer!=0||closest(*p,seg.a,seg.b).distance(*p)>0.35{continue}
-            for end in [seg.a,seg.b]{if end.distance(*p)>0.35{add(end-*p,&street.profile);}}
+            for (end,reversed) in [(seg.a,true),(seg.b,false)]{if end.distance(*p)>0.35{add(end-*p,&street.profile,reversed);}}
         }
-        add(*dir,profile);drop(add);
+        add(*dir,profile,false);drop(add);
         if arms.len()<2{continue}
         if let Some(node)=nodes.iter_mut().find(|n|n.layer==0&&n.p.distance(*p)<0.5){for arm in arms{if !node.arms.iter().any(|a|a.d.dot(arm.d)>0.995){node.arms.push(arm);}}}
         else if arms.len()>=3||arms.len()==2&&arms[0].d.dot(arms[1].d)>-0.995{nodes.push(Junction{p:*p,layer:0,arms});}
     }
 }
 fn junction_reach(n:&Junction)->f32{
-    let mut reach=n.arms.iter().map(|a|a.outer+a.radius).fold(3.,f32::max);
+    let mut reach=n.arms.iter().map(|a|a.half_extent()+a.radius).fold(3.,f32::max);
     let mut arms=n.arms.clone();arms.sort_by(|a,b|a.d.y.atan2(a.d.x).total_cmp(&b.d.y.atan2(b.d.x)));
     for i in 0..arms.len(){let a=&arms[i];let b=&arms[(i+1)%arms.len()];let angle=a.d.perp_dot(b.d).atan2(a.d.dot(b.d)).rem_euclid(std::f32::consts::TAU);
-        if angle<1.6{let gap=(angle*0.5).tan().max(0.08);reach=reach.max((a.outer.max(b.outer)+a.radius.min(b.radius)*0.45)/gap);}
+        if angle<1.6{let gap=(angle*0.5).tan().max(0.08);reach=reach.max((a.half_extent().max(b.half_extent())+a.radius.min(b.radius)*0.45)/gap);}
     }reach.clamp(3.,65.)
 }
 pub fn road_exclusion_shapes(streets:&[Street])->Vec<Vec<Vec2>>{
     let mut segs=vec![];let mut shapes=vec![];
-    for (i,s) in streets.iter().enumerate(){let mut off=0.;for (j,w) in s.points.windows(2).enumerate(){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});let r=s.profile.total()/2.+1.;let d=(w[1]-w[0])/len;let na=join(&s.points,j);let nb=join(&s.points,j+1);shapes.push(vec![w[0]-d-na*r,w[1]+d-nb*r,w[1]+d+nb*r,w[0]-d+na*r]);}off+=len;}}
+    for (i,s) in streets.iter().enumerate(){let mut off=0.;for (j,w) in s.points.windows(2).enumerate(){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});let [min,max]=s.profile.bounds();let d=(w[1]-w[0])/len;let na=join(&s.points,j);let nb=join(&s.points,j+1);shapes.push(vec![w[0]-d+na*(min-1.),w[1]+d+nb*(min-1.),w[1]+d+nb*(max+1.),w[0]-d+na*(max+1.)]);}off+=len;}}
     for n in intersections(&segs,streets){let p=junction_polygon(&n,true);if p.len()>=3{shapes.push(p);}}shapes
 }
 fn junction_polygon(n:&Junction,outer:bool)->Vec<Vec2>{
@@ -196,8 +281,8 @@ fn junction_polygon(n:&Junction,outer:bool)->Vec<Vec2>{
     let mut arms=n.arms.clone();arms.sort_by(|a,b|a.d.y.atan2(a.d.x).total_cmp(&b.d.y.atan2(b.d.x)));
     let reach=junction_reach(n);let width=|a:&Arm|if outer{a.outer}else{a.core};let normal=|d:Vec2|Vec2::new(-d.y,d.x);
     let mut out=vec![];
-    for i in 0..arms.len(){let a=&arms[i];let b=&arms[(i+1)%arms.len()];let right=n.p+a.d*reach-normal(a.d)*width(a);let left=n.p+a.d*reach+normal(a.d)*width(a);let next=n.p+b.d*reach-normal(b.d)*width(b);
-        out.extend([right,left]);let p=n.p+normal(a.d)*width(a);let q=n.p-normal(b.d)*width(b);let den=a.d.perp_dot(b.d);let mut control=if den.abs()>0.05{p+a.d*((q-p).perp_dot(b.d)/den)}else{(p+q)*0.5};
+    for i in 0..arms.len(){let a=&arms[i];let b=&arms[(i+1)%arms.len()];let right=n.p+a.d*reach+normal(a.d)*width(a)[0];let left=n.p+a.d*reach+normal(a.d)*width(a)[1];let next=n.p+b.d*reach+normal(b.d)*width(b)[0];
+        out.extend([right,left]);let p=n.p+normal(a.d)*width(a)[1];let q=n.p+normal(b.d)*width(b)[0];let den=a.d.perp_dot(b.d);let mut control=if den.abs()>0.05{p+a.d*((q-p).perp_dot(b.d)/den)}else{(p+q)*0.5};
         if a.d.perp_dot(b.d)<0.{control=(p+q)*0.5;}else if control.distance(n.p)>reach*0.94{control=n.p+(control-n.p).normalize_or_zero()*reach*0.94;}
         for k in 1..8{let t=k as f32/8.;out.push(left*(1.-t).powi(2)+control*2.*t*(1.-t)+next*t*t);}
     }
@@ -229,12 +314,12 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
         let reach=junction_reach(node);
         for arm in &node.arms{
             let d=arm.d;let n=normal(d);let center=node.p+d*(reach-1.6);
-            let mut x=-arm.core+0.25;
-            while x+0.4<arm.core-0.25{
+            let mut x=arm.core[0]+0.25;
+            while x+0.4<arm.core[1]-0.25{
                 ribbon(&mut batches[5],center-d*1.1,center+d*1.1,n,n,x,x+0.4,0.154);x+=0.8;
             }
             let stop=node.p+d*(reach+1.5);
-            ribbon(&mut batches[5],stop,stop+d*0.25,n,n,0.1,arm.core-0.15,0.153);
+            ribbon(&mut batches[5],stop,stop+d*0.25,n,n,((arm.core[0]+arm.core[1])*0.5+0.1).max(arm.core[0]),arm.core[1]-0.15,0.153);
         }
     }
     let pole_mat=material(&mut materials,[0.25,0.28,0.29],0.75);
@@ -242,8 +327,8 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let pole=m.add(Cylinder::new(0.085,6.));let head=m.add(Cuboid::new(0.34,0.14,0.82));let arm=m.add(Cylinder::new(0.045,1.35));let base=m.add(Cylinder::new(0.15,0.65));let lens=m.add(Cuboid::new(0.28,0.035,0.62));let signal=m.add(Cuboid::new(0.24,0.78,0.26));let bulb=m.add(Sphere::new(0.075));let red=materials.add(StandardMaterial{base_color:Color::srgb(0.65,0.025,0.015),emissive:LinearRgba::new(2.,0.04,0.02,1.),..default()});let amber=material(&mut materials,[0.38,0.20,0.04],0.5);let green_signal=material(&mut materials,[0.04,0.22,0.08],0.5);
     let trunk=m.add(Cylinder::new(0.14,2.4));let crown=m.add(Sphere::new(1.));let bark=material(&mut materials,[0.32,0.24,0.16],0.98);let leaves=material(&mut materials,foliage(state.season),0.95);
     
-    if state.quality==2{for node in &nodes{if node.arms.len()<3||!node.arms.iter().all(|a|a.core>=2.8){continue}
-        for a in &node.arms{let d=a.d;let n=normal(d);let q=node.p+d*(junction_reach(node)+1.2)+n*(a.core+0.35);let p=Vec3::new(q.x,0.,q.y);let forward=Vec3::new(d.x,0.,d.y);
+    if state.quality==2{for node in &nodes{if node.arms.len()<3||!node.arms.iter().all(|a|a.core[1]-a.core[0]>=5.6){continue}
+        for a in &node.arms{let d=a.d;let n=normal(d);let q=node.p+d*(junction_reach(node)+1.2)+n*(a.core[1]+0.35);let p=Vec3::new(q.x,0.,q.y);let forward=Vec3::new(d.x,0.,d.y);
             c.spawn((StreetMesh,DetailLod::near(p,250.),Mesh3d(pole.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(p+Vec3::Y*1.65).with_scale(Vec3::new(0.8,0.55,0.8))));
             c.spawn((StreetMesh,DetailLod::near(p,250.),Mesh3d(signal.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(p+Vec3::Y*3.25).with_rotation(Quat::from_rotation_y(forward.x.atan2(forward.z)))));
             for (height,mat) in [(3.49,&red),(3.25,&amber),(3.01,&green_signal)]{c.spawn((StreetMesh,DetailLod::near(p,250.),Mesh3d(bulb.clone()),MeshMaterial3d(mat.clone()),Transform::from_translation(p+Vec3::Y*height+forward*0.14).with_scale(Vec3::new(1.,1.,0.5))));}
@@ -251,9 +336,21 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     }}
     for (i,s) in state.streets.iter().enumerate(){
         if s.points.len()<2{continue}let p=&s.profile;let core=p.core()/2.;let mut offset:f32=0.;
+        let spans = p.section.as_ref().map(|section| section.spans().collect::<Vec<_>>());
+        let planting = if let Some(spans) = &spans {
+            spans.iter().filter(|span| span.kind == BandKind::Planting && span.max-span.min >= 1.5)
+                .map(|span| (span.center(), span.max-span.min)).collect::<Vec<_>>()
+        } else if p.green >= 1.5 {
+            let center = core + p.parking + p.bike + p.green / 2.0;
+            vec![(-center, p.green), (center, p.green)]
+        } else { Vec::new() };
+
         for j in 0..s.points.len()-1{let a=s.points[j];let b=s.points[j+1];let len=a.distance(b);if len<0.05{continue}let d=(b-a)/len;let n=normal(d);let seg=Segment{street:i,a,b,offset,len};
             for (lo,hi) in gaps(&seg,&nodes,s.layer){
                 let aa=a+d*lo;let bb=a+d*hi;let na=if lo<0.01{join(&s.points,j)}else{n};let nb=if hi>len-0.01{join(&s.points,j+1)}else{n};
+                if let Some(spans) = &spans {
+                    draw_cross_section(&mut batches, spans, aa, bb, na, nb, offset + lo);
+                } else {
                 ribbon(&mut batches[0],aa,bb,na,nb,-core,core,0.12);
                 for side in [-1.,1.]{
                     let mut edge=core;
@@ -266,18 +363,36 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                 let mut t=((offset+lo)/7.).ceil()*7.-offset;
                 while t+2.<hi{for lane in 1..p.lanes{let left=p.lanes/2;let mut o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0{if lane==left{continue}o=if lane<left{-p.rail_width()/2.-(left-lane) as f32*p.lane_width}else{p.rail_width()/2.+(lane-left) as f32*p.lane_width};}ribbon(&mut batches[5],a+d*t,a+d*(t+2.),n,n,o-0.055,o+0.055,0.145);}t+=7.;}
                 if p.parking>0.5{let mut t=((offset+lo)/6.).ceil()*6.-offset;while t+0.15<hi{for side in [-1.,1.]{let l=(side*core).min(side*(core+p.parking));let r=(side*core).max(side*(core+p.parking));ribbon(&mut batches[5],a+d*t,a+d*(t+0.12),n,n,l,r,0.145);}t+=6.;}}
-                if state.quality>0&&p.green>=1.5{
-                    let mut t=((offset+lo+3.)/12.).ceil()*12.-offset;
-                    while t<hi-3.{
-                        for side in [-1.,1.]{
-                            let q=a+d*t+n*side*(core+p.parking+p.bike+p.green/2.);
-                            let pos=Vec3::new(q.x,0.,q.y);let radius=(p.green*0.62).clamp(0.9,2.5);
-                            spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk.clone(),crown.clone(),bark.clone(),leaves.clone(),Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));
-                        }t+=12.;
+                }
+                if state.quality > 0 && !planting.is_empty() {
+                    let mut t = ((offset + lo + 3.0) / 12.0).ceil() * 12.0 - offset;
+                    while t < hi - 3.0 {
+                        for &(lateral, width) in &planting {
+                            let q = a + d * t + n * lateral;
+                            let pos = Vec3::new(q.x, 0.0, q.y);
+                            let radius = (width * 0.62).clamp(0.9, 2.5);
+                            spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk.clone(),crown.clone(),leaves.clone(),Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));
+                        }
+                        t += 12.0;
+                    }
+                }
+                if p.direction != Direction::Both {
+                    let travel = spans.as_ref().map_or_else(
+                        || (p.lanes > 0).then_some(0.0),
+                        |spans| spans.iter().find(|span| span.kind == BandKind::Travel).map(|span| span.center()),
+                    );
+                    if let Some(lateral) = travel {
+                        let mut t = ((offset + lo + 2.0) / 22.0).ceil() * 22.0 - offset;
+                        let heading = if p.direction == Direction::Forward { d } else { -d };
+                        while t < hi - 2.0 {
+                            let q = a + d * t + n * lateral;
+                            batches[5].polygon(&[q + heading * 0.9, q - heading * 0.5 - n * 0.38, q - heading * 0.5 + n * 0.38], 0.168);
+                            t += 22.0;
+                        }
                     }
                 }
                 if state.quality>0&&p.lamps{let spacing=p.lamp_spacing.clamp(6.,60.);let mut t=((offset+lo+1.)/spacing).ceil()*spacing-offset;while t<hi-1.{
-                    let side=if ((offset+t)/spacing).round() as i32%2==0{1.}else{-1.};let q=a+d*t+n*side*(core+p.parking+p.bike+p.green+0.35);let pos=Vec3::new(q.x,0.,q.y);let toward=Vec3::new(-n.x*side,0.,-n.y*side);let tip=pos+Vec3::Y*6.05+toward*1.35;
+                    let side=if ((offset+t)/spacing).round() as i32%2==0{1.}else{-1.};let lateral = if spans.is_some() { let bounds=p.bounds(); if side>0.0 {bounds[1]-0.25} else {bounds[0]+0.25} } else {side*(core+p.parking+p.bike+p.green+0.35)};let q=a+d*t+n*lateral;let pos=Vec3::new(q.x,0.,q.y);let toward=Vec3::new(-n.x*side,0.,-n.y*side);let tip=pos+Vec3::Y*6.05+toward*1.35;
                     c.spawn((StreetMesh,DetailLod::medium(pos,1000.),Mesh3d(pole.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*3.)));
                     c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(arm.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(pos+Vec3::Y*6.+toward*0.675).with_rotation(Quat::from_rotation_arc(Vec3::Y,toward))));
                     c.spawn((StreetMesh,DetailLod::medium(pos,600.),Mesh3d(head.clone()),MeshMaterial3d(pole_mat.clone()),Transform::from_translation(tip).with_rotation(Quat::from_rotation_y(toward.x.atan2(toward.z)))));
@@ -287,12 +402,64 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
 
             }
             // Keep tracks visually continuous over the trimmed street approaches and surface junctions.
-            if p.rail>0{let rw=p.rail_width()/2.;let na=join(&s.points,j);let nb=join(&s.points,j+1);for side in [-1.,1.]{for rail in [-0.7175,0.7175]{let o=side*rw/2.+rail;ribbon(&mut batches[9],a,b,na,nb,o-0.04,o+0.04,0.17);}}}
+            if let Some(spans) = &spans {
+                let na = join(&s.points,j); let nb = join(&s.points,j+1);
+                for span in spans.iter().filter(|span| span.kind.is_track()) {
+                    let gauge = 0.7175_f32.min((span.max-span.min)*0.35);
+                    for rail in [-gauge,gauge] {
+                        let o=span.center()+rail; ribbon(&mut batches[9],a,b,na,nb,o-0.04,o+0.04,0.17);
+                    }
+                }
+            } else if p.rail>0{let rw=p.rail_width()/2.;let na=join(&s.points,j);let nb=join(&s.points,j+1);for side in [-1.,1.]{for rail in [-0.7175,0.7175]{let o=side*rw/2.+rail;ribbon(&mut batches[9],a,b,na,nb,o-0.04,o+0.04,0.17);}}}
             offset+=len;
         }
     }
     for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mut mat=library.material(&env.visual,role,state.quality,rgb,0.92);if mat.base_color_texture.is_none()&&state.quality==2&&env.visual.enabled{let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();mat.base_color_texture=Some(tex);}materials.add(mat)}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
 }
+fn draw_cross_section(
+    batches: &mut [Batch; 11],
+    spans: &[BandSpan],
+    a: Vec2,
+    b: Vec2,
+    na: Vec2,
+    nb: Vec2,
+    station: f32,
+) {
+    for span in spans {
+        let (material, height) = match span.kind {
+            BandKind::Travel => (0, 0.12),
+            BandKind::Bus => (4, 0.132),
+            BandKind::Brt => (10, 0.132),
+            BandKind::Tram | BandKind::Rail => (8, 0.136),
+            BandKind::Cycle => (7, 0.14),
+            BandKind::Parking => (3, 0.125),
+            BandKind::Median | BandKind::Sidewalk => (1, 0.16),
+            BandKind::Planting => (2, 0.10),
+        };
+        ribbon(&mut batches[material], a, b, na, nb, span.min, span.max, height);
+    }
+    let length = a.distance(b);
+    let direction = (b - a).normalize_or_zero();
+    let n = normal(direction);
+    for pair in spans.windows(2) {
+        if pair.iter().all(|span| span.kind == BandKind::Travel) {
+            let boundary = pair[0].max;
+            let mut t = (station / 7.0).ceil() * 7.0 - station;
+            while t + 2.0 < length {
+                ribbon(&mut batches[5], a + direction * t, a + direction * (t + 2.0), n, n, boundary - 0.05, boundary + 0.05, 0.145);
+                t += 7.0;
+            }
+        }
+    }
+    for span in spans.iter().filter(|span| span.kind == BandKind::Parking) {
+        let mut t = (station / 6.0).ceil() * 6.0 - station;
+        while t + 0.12 < length {
+            ribbon(&mut batches[5], a + direction * t, a + direction * (t + 0.12), n, n, span.min, span.max, 0.145);
+            t += 6.0;
+        }
+    }
+}
+
 fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
     use bevy::image::{ImageAddressMode,ImageSampler,ImageSamplerDescriptor};
     let size=128_u32;let mut img=image::RgbaImage::new(size,size);
@@ -339,5 +506,29 @@ fn surface_texture(images:&mut Assets<Image>,kind:u32)->Handle<Image>{
     let b=Street{id:new_id(),points:vec![Vec2::ZERO,Vec2::new(0.,50.)],profile:Profile::default(),name:"branch".into(),layer:0};
     let streets=vec![a,b];let segs=streets.iter().enumerate().flat_map(|(i,s)|s.points.windows(2).map(move|w|Segment{street:i,a:w[0],b:w[1],offset:0.,len:w[0].distance(w[1])})).collect::<Vec<_>>();
     let n=intersections(&segs,&streets);assert_eq!(n.len(),1);assert_eq!(n[0].arms.len(),3);
+}
+
+#[test]
+fn asymmetric_section_matches_geometry_and_picking() {
+    let profile = Profile {
+        section: Some(CrossSection {
+            left: vec![Band::new(BandKind::Travel, 3.0), Band::new(BandKind::Cycle, 2.0)],
+            right: vec![Band::new(BandKind::Sidewalk, 1.5)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let street = Street {
+        id: new_id(), points: vec![Vec2::ZERO, Vec2::new(30.0, 0.0)],
+        profile, name: "Asymmetric".into(), layer: 0,
+    };
+    let spokes: Vec<_> = street.profile.section.as_ref().unwrap().spans().collect();
+    let mut batches = std::array::from_fn(|_| Batch::default());
+    draw_cross_section(&mut batches, &spokes, street.points[0], street.points[1], Vec2::Y, Vec2::Y, 0.0);
+    assert!(batches[7].p.iter().all(|p| (-5.0..=-3.0).contains(&p[2])));
+    assert!(batches[7].p.iter().any(|p| p[2] == -5.0));
+    assert_eq!(select(Vec2::new(15.0, -4.5), std::slice::from_ref(&street)), Some(0));
+    assert_eq!(select(Vec2::new(15.0, 4.5), std::slice::from_ref(&street)), None);
+    assert_eq!(Arm::new(Vec2::NEG_X, &street.profile, true).outer, [-1.5, 5.0]);
 }
 }

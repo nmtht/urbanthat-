@@ -41,7 +41,7 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||s.profile.rail>2)||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
 pub fn seed_visual_test(plan:&mut Planning){
@@ -204,7 +204,7 @@ fn complete(plan:&mut Planning,streets:&StreetEditor){
     let mut p=std::mem::take(&mut plan.draft);p.dedup_by(|a,b|a.distance(*b)<0.2);
     match plan.tool{
         PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>{if !valid(&p){plan.notice="Invalid polygon: use at least 3 non-crossing points.".into();return}if plan.tool==PlanTool::Boundary{plan.boundary=p;plan.selected=Some(Pick::Boundary);}else if plan.tool==PlanTool::Zone{plan.zones.push(Zone{id:new_id(),poly:p,spec:plan.spec.clone()});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.parking_ids.push(new_id());plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
-        PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}plan.structures.push(Structure{id:new_id(),a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:streets.default_profile.clone(),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
+        PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}plan.structures.push(Structure{id:new_id(),a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:Profile{section:None,..streets.default_profile.clone()},span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
         _=>return
     }plan.dirty=true;plan.notice="Geometry created".into();plan.set_tool(PlanTool::Select);
 }
@@ -246,21 +246,31 @@ fn chain_at(points:&[Vec2],cum:&[f32],t:f32)->Vec2{
 fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
     let mut best=None;let mut distance=f32::INFINITY;
     for s in &streets.streets{
-        let compatible=match mode{0=>s.profile.lanes>0||s.profile.bus||s.profile.brt,1=>s.profile.brt,2=>s.profile.rail==1,_=>s.profile.rail==2};
+        let compatible=match mode{0=>[BandKind::Travel,BandKind::Bus,BandKind::Brt].into_iter().any(|kind|s.profile.band_count(kind)>0),1=>s.profile.band_count(BandKind::Brt)>0,2=>s.profile.band_count(BandKind::Tram)>0,_=>s.profile.band_count(BandKind::Rail)>0};
         if s.layer!=0||s.profile.total()<3.||!compatible||s.points.len()<2{continue}
         let half=match mode{0=>5.,1=>9.,2=>15.,_=>24.};let mut cum=vec![0.];
         let mut nearest=f32::INFINITY;let mut station=0.;
         for w in s.points.windows(2){let len=w[0].distance(w[1]);let start=*cum.last().unwrap();let q=super::streets::closest(p,w[0],w[1]);let d=p.distance(q);if d<nearest{nearest=d;station=start+w[0].distance(q);}cum.push(start+len);}
         let total=*cum.last().unwrap();
-        if total<2.*half||nearest>s.profile.total()/2.+3.{continue}
+        let [min,max]=s.profile.bounds();
+        if total<2.*half||nearest>min.abs().max(max)+3.{continue}
         let station=station.clamp(half,total-half);let center=chain_at(&s.points,&cum,station);let a=chain_at(&s.points,&cum,station-half);let b=chain_at(&s.points,&cum,station+half);
         let d=(b-a).normalize_or_zero();if d.length_squared()<0.5{continue}
         // A rigid platform must not extend across a sharp bend. A finely sampled
         // straight or gently curved street is accepted using arclength, not segment length.
         let deviation=[-0.5,0.,0.5].into_iter().map(|f|{let q=chain_at(&s.points,&cum,station+half*f);q.distance(super::streets::closest(q,a,b))}).fold(0_f32,f32::max);
         if deviation>(if mode>=2{0.45}else{0.9}){continue}
-        let n=Vec2::new(-d.y,d.x);let side=if (p-center).dot(n)<0.{-1.}else{1.};let offset=(s.profile.total()/2.-1.5).max(0.);
-        let q=if mode>=2{center}else{center+n*side*offset};let dist=p.distance(q);if dist<distance{distance=dist;best=Some((q,d));}
+        let n=Vec2::new(-d.y,d.x);
+        let lateral=(p-center).dot(n);
+        let offset = if mode >= 2 {
+            let kind = if mode == 2 { BandKind::Tram } else { BandKind::Rail };
+            s.profile.section.as_ref().and_then(|section| {
+                section.spans().filter(|span| span.kind == kind)
+                    .map(|span| span.center())
+                    .min_by(|a,b| (a-lateral).abs().total_cmp(&(b-lateral).abs()))
+            }).unwrap_or(0.0)
+        } else if lateral < 0.0 { (min + 1.5).min(0.0) } else { (max - 1.5).max(0.0) };
+        let q=center+n*offset;let dist=p.distance(q);if dist<distance{distance=dist;best=Some((q,d));}
     }best
 }
 pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
@@ -580,7 +590,7 @@ fn fire_width(spec:&ZoneSpec)->f32{spec.fire_width.max(fire_min_width(spec.heigh
 fn fire_link(access:&MultiPolygon<f64>,streets:&StreetEditor,blocked:&[Polygon<f64>],width:f32)->Option<(Polygon<f64>,Vec2,Vec2)>{
     let mut best=None;let mut distance=80_f32;
     for patch in &access.0{let ring=ring_points(patch.exterior());
-        for street in &streets.streets{if street.layer!=0||street.profile.lanes==0||street.profile.core()<3.5{continue}
+        for street in &streets.streets{if street.layer!=0||street.profile.band_count(BandKind::Travel)==0||{let [a,b]=street.profile.carriageway_bounds(); b-a<3.5}{continue}
             for w in street.points.windows(2){let dir=(w[1]-w[0]).normalize_or_zero();if dir.length_squared()<0.5{continue}
                 for j in 0..ring.len(){let a=ring[j];let b=ring[(j+1)%ring.len()];for p in [a,(a+b)*0.5,super::streets::closest(w[0],a,b),super::streets::closest(w[1],a,b)]{
                     let q=super::streets::closest(p,w[0],w[1]);let d=p.distance(q);if d>=distance{continue}
@@ -813,15 +823,15 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
         PlanTool::Zone=>{ui.heading("New zone");spec_ui(ui,&mut plan.spec);ui.small("Roads, buildings and access lanes are excluded from footprints.");},
         PlanTool::Parking=>{ui.heading("Surface parking");ui.label("Draw a boundary. Generates stalls and aisle modules.");},
         PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{
-            ui.heading("New structure");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:streets.default_profile.clone(),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
-            if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;streets.default_profile=s.profile;}
+            ui.heading("New structure");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:Profile{section:None,..streets.default_profile.clone()},span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
+            if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;streets.default_profile=Profile{section:streets.default_profile.section.take(),..s.profile};}
         },
         PlanTool::Select|PlanTool::Vertex=>{ui.heading("Object inspector");object_list(ui,plan,streets);plan.selection_ui(ui,streets);if plan.is_locked(streets){ui.label("Locked — unlock to edit properties");return}match plan.selected{
             Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);if building_ui(ui,&mut spec){plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
             Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
             Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
             Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},
-            Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));super::editor::diagram(ui,&p);if super::editor::profile_ui(ui,&mut p){if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));},None=>{ui.label("Select a zone, car park, stop or structure.");}}
+            Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));super::editor::diagram(ui,&p);if super::editor::street_profile_ui(ui,&mut p){if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));},None=>{ui.label("Select a zone, car park, stop or structure.");}}
             if plan.selected.is_some()&&!matches!(plan.selected,Some(Pick::Building(_))){ui.horizontal(|ui|{if ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices").clicked(){plan.set_tool(PlanTool::Vertex);}if ui.selectable_label(plan.tool==PlanTool::Select,"Properties").clicked(){plan.set_tool(PlanTool::Select);}});}
             if ui.add_enabled(plan.selected.is_some(),egui::Button::new("Delete object")).clicked(){plan.delete(streets);}},
         _=>{}
@@ -838,7 +848,7 @@ fn clipped_length(a:Vec2,b:Vec2,region:Option<&Polygon<f64>>)->f32{
 }
 fn mobility_metrics(streets:&StreetEditor,boundary:Option<&Polygon<f64>>)->[f64;12]{
     let(mut len,mut lane,mut bus,mut brt,mut bike,mut lrt,mut rail,mut walk,mut parking,mut green,mut area,mut lights)=(0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64);
-            for s in &streets.streets{let l=s.points.windows(2).map(|w|clipped_length(w[0],w[1],boundary) as f64).sum::<f64>();let p=&s.profile;len+=l;lane+=l*p.lanes as f64;if p.brt{brt+=l*2.}else if p.bus{bus+=l*2.}if p.bike>0.{bike+=l*2.}if p.rail==1{lrt+=l;}if p.rail==2{rail+=l;}walk+=l*p.sidewalk as f64*2.;parking+=l*p.parking as f64*2.;green+=l*p.green as f64*2.;area+=l*p.total() as f64;if p.lamps{lights+=l/p.lamp_spacing as f64;}}
+            for s in &streets.streets{let l=s.points.windows(2).map(|w|clipped_length(w[0],w[1],boundary) as f64).sum::<f64>();let p=&s.profile;len+=l;lane+=l*p.band_count(BandKind::Travel) as f64;bus+=l*p.band_count(BandKind::Bus) as f64;brt+=l*p.band_count(BandKind::Brt) as f64;bike+=l*p.band_count(BandKind::Cycle) as f64;if p.band_count(BandKind::Tram)>0{lrt+=l;}if p.band_count(BandKind::Rail)>0{rail+=l;}walk+=l*p.edge_width(BandKind::Sidewalk) as f64;parking+=l*p.edge_width(BandKind::Parking) as f64;green+=l*p.edge_width(BandKind::Planting) as f64;area+=l*p.total() as f64;if p.lamps{lights+=l/p.lamp_spacing as f64;}}
     [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]
 }
 fn chart(ui:&mut egui::Ui,rows:&[(&str,f64)],unit:&str){

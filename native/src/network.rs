@@ -1,40 +1,278 @@
 use super::*;
-use std::collections::{HashMap,HashSet};
-#[derive(Clone,Copy,Debug,Default)]
-pub struct NetworkStats{pub nodes:usize,pub edges:usize,pub components:usize,pub structures_connected:usize}
-#[derive(Clone,Copy)]
-struct Segment{a:Vec2,b:Vec2,layer:i32,structure:bool}
-#[derive(Default)]
-pub struct NetworkGraph{pub nodes:Vec<(Vec2,i32)>,pub edges:Vec<(usize,usize,f32)>,pub stats:NetworkStats}
-fn cell(p:Vec2,step:f32)->(i32,i32){((p.x/step).floor() as i32,(p.y/step).floor() as i32)}
-fn node(p:Vec2,layer:i32,nodes:&mut Vec<(Vec2,i32)>,grid:&mut HashMap<(i32,i32,i32),Vec<usize>>)->usize{
-    let (x,y)=cell(p,0.35);for dx in -1..=1{for dy in -1..=1{if let Some(ids)=grid.get(&(x+dx,y+dy,layer)){for &i in ids{if nodes[i].0.distance(p)<0.35{return i}}}}}
-    let i=nodes.len();nodes.push((p,layer));grid.entry((x,y,layer)).or_default().push(i);i
+use std::collections::{HashMap, HashSet};
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetworkStats {
+    pub nodes: usize,
+    pub edges: usize,
+    pub components: usize,
+    pub structures_connected: usize,
 }
-fn root(parent:&mut [usize],mut i:usize)->usize{while parent[i]!=i{let next=parent[i];let grand=parent[next];parent[i]=grand;i=grand;}i}
-pub fn build_network(streets:&[Street],structures:&[(Vec2,Vec2)],fire:&[(Vec2,Vec2)])->NetworkGraph{
-    let mut segs=vec![];
-    for s in streets{for w in s.points.windows(2){if w[0].distance(w[1])>0.05{segs.push(Segment{a:w[0],b:w[1],layer:s.layer,structure:false});}}}
-    for &(a,b) in fire{if a.distance(b)>0.05{segs.push(Segment{a,b,layer:0,structure:false});}}
-    let mut splits=vec![vec![0_f32,1_f32];segs.len()];let mut spatial:HashMap<(i32,i32),Vec<usize>>=HashMap::new();let mut seen=HashSet::new();
-    for (i,s) in segs.iter().enumerate(){let (x0,y0)=cell(s.a.min(s.b)-Vec2::splat(0.35),32.);let (x1,y1)=cell(s.a.max(s.b)+Vec2::splat(0.35),32.);
-        for x in x0..=x1{for y in y0..=y1{let bucket=spatial.entry((x,y)).or_default();for &j in bucket.iter(){if !seen.insert((j,i))||segs[j].layer!=s.layer{continue}let t=segs[j];if let Some((u,v))=super::streets::junction_contact(s.a,s.b,t.a,t.b){splits[i].push(u);splits[j].push(v);}}bucket.push(i);}}
+#[derive(Clone, Copy)]
+struct Segment {
+    a: Vec2,
+    b: Vec2,
+    layer: i32,
+    street: Option<StreetRules>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreetRules {
+    pub id: u64,
+    pub class: RoadClass,
+    pub direction: Direction,
+    pub speed_limit_kph: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NetworkEdge {
+    pub start: usize,
+    pub end: usize,
+    pub length: f32,
+    pub street: Option<StreetRules>,
+}
+
+impl NetworkEdge {
+    pub fn allows(&self, from: usize, to: usize) -> bool {
+        let direction = self
+            .street
+            .map_or(Direction::Both, |street| street.direction);
+        (from == self.start && to == self.end && direction != Direction::Reverse)
+            || (from == self.end && to == self.start && direction != Direction::Forward)
+    }
+}
+#[derive(Default)]
+pub struct NetworkGraph {
+    pub nodes: Vec<(Vec2, i32)>,
+    pub edges: Vec<NetworkEdge>,
+    pub stats: NetworkStats,
+}
+fn cell(p: Vec2, step: f32) -> (i32, i32) {
+    ((p.x / step).floor() as i32, (p.y / step).floor() as i32)
+}
+fn node(
+    p: Vec2,
+    layer: i32,
+    nodes: &mut Vec<(Vec2, i32)>,
+    grid: &mut HashMap<(i32, i32, i32), Vec<usize>>,
+) -> usize {
+    let (x, y) = cell(p, 0.35);
+    for dx in -1..=1 {
+        for dy in -1..=1 {
+            if let Some(ids) = grid.get(&(x + dx, y + dy, layer)) {
+                for &i in ids {
+                    if nodes[i].0.distance(p) < 0.35 {
+                        return i;
+                    }
+                }
+            }
+        }
+    }
+    let i = nodes.len();
+    nodes.push((p, layer));
+    grid.entry((x, y, layer)).or_default().push(i);
+    i
+}
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        let next = parent[i];
+        let grand = parent[next];
+        parent[i] = grand;
+        i = grand;
+    }
+    i
+}
+pub fn build_network(
+    streets: &[Street],
+    structures: &[(Vec2, Vec2)],
+    fire: &[(Vec2, Vec2)],
+) -> NetworkGraph {
+    let mut segs = vec![];
+    for s in streets {
+        for w in s.points.windows(2) {
+            if w[0].distance(w[1]) > 0.05 {
+                segs.push(Segment {
+                    a: w[0],
+                    b: w[1],
+                    layer: s.layer,
+                    street: Some(StreetRules {
+                        id: s.id,
+                        class: s.profile.road_class,
+                        direction: s.profile.direction,
+                        speed_limit_kph: s.profile.speed_limit_kph,
+                    }),
+                });
+            }
+        }
+    }
+    for &(a, b) in fire {
+        if a.distance(b) > 0.05 {
+            segs.push(Segment {
+                a,
+                b,
+                layer: 0,
+                street: None,
+            });
+        }
+    }
+    let mut splits = vec![vec![0_f32, 1_f32]; segs.len()];
+    let mut spatial: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    let mut seen = HashSet::new();
+    for (i, s) in segs.iter().enumerate() {
+        let (x0, y0) = cell(s.a.min(s.b) - Vec2::splat(0.35), 32.);
+        let (x1, y1) = cell(s.a.max(s.b) + Vec2::splat(0.35), 32.);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let bucket = spatial.entry((x, y)).or_default();
+                for &j in bucket.iter() {
+                    if !seen.insert((j, i)) || segs[j].layer != s.layer {
+                        continue;
+                    }
+                    let t = segs[j];
+                    if let Some((u, v)) = super::streets::junction_contact(s.a, s.b, t.a, t.b) {
+                        splits[i].push(u);
+                        splits[j].push(v);
+                    }
+                }
+                bucket.push(i);
+            }
+        }
     }
     // A bridge connects only at its endpoints, never to roads below its interior.
-    let mut attached=0;for &(a,b) in structures{for p in [a,b]{let (x,y)=cell(p,32.);let mut found=false;for dx in -1..=1{for dy in -1..=1{if let Some(ids)=spatial.get(&(x+dx,y+dy)){for &i in ids{let s=segs[i];if s.layer!=0{continue}let d=s.b-s.a;let t=((p-s.a).dot(d)/d.length_squared()).clamp(0.,1.);if p.distance(s.a+d*t)<0.35{splits[i].push(t);found=true;}}}}}if found{attached+=1;}}}
-    let mut graph=NetworkGraph::default();let mut index=HashMap::new();
-    for (i,s) in segs.iter().enumerate(){let t=&mut splits[i];t.sort_by(f32::total_cmp);t.dedup_by(|a,b|(*a-*b).abs()<0.00001);
-        for w in t.windows(2){let a=s.a.lerp(s.b,w[0]);let b=s.a.lerp(s.b,w[1]);let u=node(a,s.layer,&mut graph.nodes,&mut index);let v=node(b,s.layer,&mut graph.nodes,&mut index);if u!=v{graph.edges.push((u,v,a.distance(b)));}}
+    let mut attached = 0;
+    for &(a, b) in structures {
+        for p in [a, b] {
+            let (x, y) = cell(p, 32.);
+            let mut found = false;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if let Some(ids) = spatial.get(&(x + dx, y + dy)) {
+                        for &i in ids {
+                            let s = segs[i];
+                            if s.layer != 0 {
+                                continue;
+                            }
+                            let d = s.b - s.a;
+                            let t = ((p - s.a).dot(d) / d.length_squared()).clamp(0., 1.);
+                            if p.distance(s.a + d * t) < 0.35 {
+                                splits[i].push(t);
+                                found = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if found {
+                attached += 1;
+            }
+        }
     }
-    for &(a,b) in structures{let u=node(a,0,&mut graph.nodes,&mut index);let v=node(b,0,&mut graph.nodes,&mut index);if u!=v{graph.edges.push((u,v,a.distance(b)));}}
-    let mut parent=(0..graph.nodes.len()).collect::<Vec<_>>();for &(a,b,_) in &graph.edges{let x=root(&mut parent,a);let y=root(&mut parent,b);parent[x]=y;}
-    let components=(0..parent.len()).map(|i|root(&mut parent,i)).collect::<HashSet<_>>().len();graph.stats=NetworkStats{nodes:graph.nodes.len(),edges:graph.edges.len(),components,structures_connected:attached};graph
+    let mut graph = NetworkGraph::default();
+    let mut index = HashMap::new();
+    for (i, s) in segs.iter().enumerate() {
+        let t = &mut splits[i];
+        t.sort_by(f32::total_cmp);
+        t.dedup_by(|a, b| (*a - *b).abs() < 0.00001);
+        for w in t.windows(2) {
+            let a = s.a.lerp(s.b, w[0]);
+            let b = s.a.lerp(s.b, w[1]);
+            let u = node(a, s.layer, &mut graph.nodes, &mut index);
+            let v = node(b, s.layer, &mut graph.nodes, &mut index);
+            if u != v {
+                graph.edges.push(NetworkEdge {
+                    start: u,
+                    end: v,
+                    length: a.distance(b),
+                    street: s.street,
+                });
+            }
+        }
+    }
+    for &(a, b) in structures {
+        let u = node(a, 0, &mut graph.nodes, &mut index);
+        let v = node(b, 0, &mut graph.nodes, &mut index);
+        if u != v {
+            graph.edges.push(NetworkEdge {
+                start: u,
+                end: v,
+                length: a.distance(b),
+                street: None,
+            });
+        }
+    }
+    let mut parent = (0..graph.nodes.len()).collect::<Vec<_>>();
+    for edge in &graph.edges {
+        let x = root(&mut parent, edge.start);
+        let y = root(&mut parent, edge.end);
+        parent[x] = y;
+    }
+    let components = (0..parent.len())
+        .map(|i| root(&mut parent, i))
+        .collect::<HashSet<_>>()
+        .len();
+    graph.stats = NetworkStats {
+        nodes: graph.nodes.len(),
+        edges: graph.edges.len(),
+        components,
+        structures_connected: attached,
+    };
+    graph
 }
-#[cfg(test)]mod tests{use super::*;
-fn street(a:Vec2,b:Vec2,layer:i32)->Street{Street{id:new_id(),points:vec![a,b],profile:Profile::default(),name:"test".into(),layer}}
-#[test]fn bridge_connects_two_roads_without_joining_crossing(){
-    let roads=[street(Vec2::new(-40.,0.),Vec2::ZERO,0),street(Vec2::new(100.,0.),Vec2::new(140.,0.),0),street(Vec2::new(50.,-40.),Vec2::new(50.,40.),0)];
-    let g=build_network(&roads,&[(Vec2::ZERO,Vec2::new(100.,0.))],&[]);assert_eq!(g.stats.structures_connected,2);assert_eq!(g.stats.components,2);
-}
-#[test]fn t_junction_splits_axis(){let roads=[street(Vec2::ZERO,Vec2::new(100.,0.),0),street(Vec2::new(50.,0.),Vec2::new(50.,50.),0)];let g=build_network(&roads,&[],&[]);assert_eq!(g.stats.components,1);assert_eq!(g.stats.edges,3);}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn street(a: Vec2, b: Vec2, layer: i32) -> Street {
+        Street {
+            id: new_id(),
+            points: vec![a, b],
+            profile: Profile::default(),
+            name: "test".into(),
+            layer,
+        }
+    }
+    #[test]
+    fn bridge_connects_two_roads_without_joining_crossing() {
+        let roads = [
+            street(Vec2::new(-40., 0.), Vec2::ZERO, 0),
+            street(Vec2::new(100., 0.), Vec2::new(140., 0.), 0),
+            street(Vec2::new(50., -40.), Vec2::new(50., 40.), 0),
+        ];
+        let g = build_network(&roads, &[(Vec2::ZERO, Vec2::new(100., 0.))], &[]);
+        assert_eq!(g.stats.structures_connected, 2);
+        assert_eq!(g.stats.components, 2);
+    }
+    #[test]
+    fn t_junction_splits_axis() {
+        let roads = [
+            street(Vec2::ZERO, Vec2::new(100., 0.), 0),
+            street(Vec2::new(50., 0.), Vec2::new(50., 50.), 0),
+        ];
+        let g = build_network(&roads, &[], &[]);
+        assert_eq!(g.stats.components, 1);
+        assert_eq!(g.stats.edges, 3);
+    }
+
+    #[test]
+    fn road_rules_survive_splitting_at_a_junction() {
+        let mut through = street(Vec2::ZERO, Vec2::new(100., 0.), 0);
+        through.profile.road_class = RoadClass::Collector;
+        through.profile.direction = Direction::Reverse;
+        through.profile.speed_limit_kph = Some(30);
+        let id = through.id;
+        let branch = street(Vec2::new(50., 0.), Vec2::new(50., 50.), 0);
+        let graph = build_network(&[through, branch], &[], &[]);
+        let edges: Vec<_> = graph
+            .edges
+            .iter()
+            .filter(|edge| edge.street.is_some_and(|street| street.id == id))
+            .collect();
+        assert_eq!(edges.len(), 2);
+        for edge in edges {
+            assert_eq!(edge.length, 50.0);
+            let rules = edge.street.unwrap();
+            assert_eq!(rules.class, RoadClass::Collector);
+            assert_eq!(rules.speed_limit_kph, Some(30));
+            assert!(edge.allows(edge.end, edge.start));
+            assert!(!edge.allows(edge.start, edge.end));
+        }
+    }
 }

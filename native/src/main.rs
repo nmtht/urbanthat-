@@ -5,6 +5,8 @@ mod appearance;
 use appearance::Appearance;
 mod editor;
 use editor::*;
+mod cross_section;
+use cross_section::*;
 mod streets;
 use streets::*;
 mod planning;
@@ -140,7 +142,12 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
     c.spawn((Camera3d::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
-    if acceptance.preview{streets.quality=2;streets.replace(vec![Street{id:new_id(),points:vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)],profile:Profile{green:2.,sidewalk:3.,parking:2.,..default()},name:"Material test avenue".into(),layer:0}]);seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
+    if acceptance.preview{streets.quality=2;
+        let mut profile = Profile{green:2.,sidewalk:3.,parking:2.,..default()};
+        let mut section = CrossSection::from_legacy(&profile);
+        section.left.insert(2, Band::new(BandKind::Cycle, 1.8));
+        profile.section = Some(section);
+        streets.replace(vec![Street{id:new_id(),points:vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)],profile,name:"Material test avenue".into(),layer:0}]);seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
 }
 
 fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){

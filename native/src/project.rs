@@ -16,7 +16,7 @@ impl ProjectData{
     fn decode(bytes:&[u8])->Result<Self,String>{
         let d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
         if d.version!=VERSION{return Err(format!("Unsupported project version {}",d.version))}
-        if d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||s.profile.rail>2){return Err("Invalid project settings or street geometry".into())}
+        if d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||!d.default_profile.valid()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||!s.profile.valid()){return Err("Invalid project settings or street geometry".into())}
         d.planning.validate()?;let mut ids=d.planning.object_ids();ids.extend(d.streets.iter().map(|s|s.id));let mut seen=std::collections::BTreeSet::new();if ids.iter().any(|&id|id==0||id==u64::MAX||!seen.insert(id)){return Err("Duplicate or invalid object IDs".into())}if let Some(max)=ids.into_iter().max(){NEXT_ID.fetch_max(max,Ordering::Relaxed);}
         Ok(d)
     }
@@ -105,4 +105,30 @@ pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<Street
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
 #[test]fn history_roundtrip(){let mut s=ProjectSession::default();s.reset_history(vec![1],true);s.observe(vec![2]);assert_eq!(s.undo.pop_back(),Some(vec![1]));assert!(s.dirty);}
 #[test]fn project_roundtrip(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let b=serde_json::to_vec(&ProjectData::capture(&s,&p,&e,&i)).unwrap();assert!(ProjectData::decode(&b).is_ok());}
+
+#[test]
+fn legacy_project_and_custom_section_roundtrip() {
+    let mut streets = StreetEditor::default();
+    let planning = Planning::default();
+    let environment = Environment::default();
+    let import = ImportState::default();
+    let mut legacy = serde_json::to_value(ProjectData::capture(&streets,&planning,&environment,&import)).unwrap();
+    let profile = legacy["default_profile"].as_object_mut().unwrap();
+    for field in ["section", "road_class", "direction", "speed_limit_kph"] {
+        profile.remove(field);
+    }
+    let old = ProjectData::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert_eq!(old.default_profile, Profile::default());
+
+    let mut section = CrossSection::from_legacy(&old.default_profile);
+    section.left.push(Band::new(BandKind::Cycle, 2.0));
+    section.left.swap(0, 1);
+    streets.default_profile.section = Some(section);
+    streets.default_profile.direction = Direction::Forward;
+    streets.default_profile.speed_limit_kph = Some(30);
+    let bytes = serde_json::to_vec(&ProjectData::capture(&streets,&planning,&environment,&import)).unwrap();
+    let restored = ProjectData::decode(&bytes).unwrap();
+    assert_eq!(restored.default_profile, streets.default_profile);
+    assert_eq!(restored.default_profile.bounds(), [-7.25, 5.25]);
+}
 }

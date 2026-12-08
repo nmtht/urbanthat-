@@ -46,7 +46,156 @@ pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
         for (name,profile) in [("Local",Profile::default()),("Complete street",Profile{parking:2.25,green:1.5,..default()}),("Transit avenue",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()}),("Cycle street",Profile{bike:2.,green:1.5,..default()}),("BRT",Profile{brt:true,lanes:2,..default()}),("Tram",Profile{rail:1,lanes:2,..default()}),("Railway",Profile{rail:2,lanes:0,sidewalk:0.,lamps:false,..default()}),("Fire access",Profile{lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
     });changed
 }
+pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
+    let mut changed = false;
+    section(ui, "STREET NETWORK");
+    egui::ComboBox::from_id_salt("road_class")
+        .selected_text(profile.road_class.label())
+        .show_ui(ui, |ui| {
+            for class in RoadClass::ALL {
+                changed |= ui.selectable_value(&mut profile.road_class, class, class.label()).changed();
+            }
+        });
+    egui::ComboBox::from_id_salt("direction")
+        .selected_text(profile.direction.label())
+        .show_ui(ui, |ui| {
+            for direction in Direction::ALL {
+                changed |= ui.selectable_value(&mut profile.direction, direction, direction.label()).changed();
+            }
+        });
+    let mut speed = profile.speed_limit_kph.unwrap_or(0);
+    if ui.add(egui::DragValue::new(&mut speed)
+        .range(0..=200).suffix(" km/h").prefix("Speed limit ")).on_hover_text("0 leaves the limit unspecified").changed()
+    {
+        profile.speed_limit_kph = (speed > 0).then_some(speed);
+        changed = true;
+    }
+    section(ui, "CROSS-SECTION");
+    if let Some(cross_section) = &mut profile.section {
+        changed |= edit_cross_section(ui, cross_section);
+        section(ui, "DETAILS");
+        changed |= ui.add(egui::Slider::new(&mut profile.radius, 2.0..=15.0)
+            .suffix(" m").text("Corner radius")).changed();
+        changed |= ui.checkbox(&mut profile.lamps, "Street lighting").changed();
+        if profile.lamps {
+            changed |= ui.add(egui::Slider::new(&mut profile.lamp_spacing, 6.0..=60.0)
+                .suffix(" m").text("Lamp spacing")).changed();
+        }
+        changed |= ui.checkbox(&mut profile.fire_access, "Fire access / service drive").changed();
+        if ui.button("Restore symmetric profile").clicked() {
+            profile.section = None;
+            changed = true;
+        }
+    } else {
+        if ui.button("Customize cross-section…").clicked() {
+            let mut custom = CrossSection::from_legacy(profile);
+            if custom.len() == 0 {
+                custom.center.push(Band::new(BandKind::Travel, BandKind::Travel.default_width()));
+            }
+            if custom.valid() {
+                profile.section = Some(custom);
+                return true;
+            }
+        }
+        let network_settings = (profile.road_class, profile.direction, profile.speed_limit_kph);
+        changed |= profile_ui(ui, profile);
+        (profile.road_class, profile.direction, profile.speed_limit_kph) = network_settings;
+    }
+    changed
+}
+
+fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
+    ui.small("Left and right face from the start of the street toward its end.");
+    let mut count = section.len();
+    let mut changed = false;
+    for (name, bands) in [
+        ("Left · axis to edge", &mut section.left),
+        ("Center · left to right", &mut section.center),
+        ("Right · axis to edge", &mut section.right),
+    ] {
+        egui::CollapsingHeader::new(name).default_open(true).show(ui, |ui| {
+            let mut remove = None;
+            let mut reorder = None;
+            for index in 0..bands.len() {
+                let last = index + 1 == bands.len();
+                let band = &mut bands[index];
+                ui.push_id(band.id, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        egui::ComboBox::from_id_salt("kind").width(94.0).selected_text(band.kind.label())
+                            .show_ui(ui, |ui| {
+                                for kind in BandKind::ALL {
+                                    changed |= ui.selectable_value(&mut band.kind, kind, kind.label()).changed();
+                                }
+                            });
+                        changed |= ui.add(egui::DragValue::new(&mut band.width).range(0.25..=100.0)
+                            .speed(0.05).fixed_decimals(2).suffix(" m")).changed();
+                        if ui.add_enabled(index > 0, egui::Button::new("↑")).on_hover_text("Move up").clicked() {
+                            reorder = Some((index, index - 1));
+                        }
+                        if ui.add_enabled(!last, egui::Button::new("↓")).on_hover_text("Move down").clicked() {
+                            reorder = Some((index, index + 1));
+                        }
+                        if ui.add_enabled(count > 1, egui::Button::new("×")).on_hover_text("Remove band").clicked() {
+                            remove = Some(index);
+                        }
+                    });
+                });
+            }
+            if let Some(index) = remove {
+                bands.remove(index);
+                count -= 1;
+                changed = true;
+            } else if let Some((from, to)) = reorder {
+                bands.swap(from, to);
+                changed = true;
+            }
+            ui.add_enabled_ui(count < CrossSection::MAX_BANDS, |ui| {
+                ui.menu_button("Add band", |ui| {
+                    for kind in BandKind::ALL {
+                        if ui.button(kind.label()).clicked() {
+                            bands.push(Band::new(kind, kind.default_width()));
+                            count += 1;
+                            changed = true;
+                            ui.close_menu();
+                        }
+                    }
+                });
+            });
+        });
+    }
+    changed
+}
+
+fn section_diagram(ui: &mut egui::Ui, section: &CrossSection) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.0), egui::Sense::hover());
+    let [min, max] = section.bounds();
+    let scale = rect.width() / (max - min);
+    let x = |offset: f32| rect.left() + (offset - min) * scale;
+    for span in section.spans() {
+        let color = match span.kind {
+            BandKind::Travel => (63, 69, 77),
+            BandKind::Bus | BandKind::Brt => (158, 75, 58),
+            BandKind::Tram | BandKind::Rail => (139, 127, 110),
+            BandKind::Cycle => (57, 123, 99),
+            BandKind::Parking => (120, 126, 133),
+            BandKind::Median | BandKind::Planting => (108, 146, 95),
+            BandKind::Sidewalk => (184, 178, 166),
+        };
+        let band_rect = egui::Rect::from_min_max(
+            egui::pos2(x(span.max), rect.top() + 4.0),
+            egui::pos2(x(span.min), rect.bottom() - 4.0),
+        );
+        ui.painter().rect_filled(band_rect.shrink(0.5), 1.0, egui::Color32::from_rgb(color.0, color.1, color.2));
+    }
+    ui.painter().vline(x(0.0), rect.y_range(), ui.visuals().widgets.noninteractive.fg_stroke);
+    ui.horizontal(|ui| {
+        ui.small("Left");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Right"); });
+    });
+}
+
 pub fn diagram(ui:&mut egui::Ui,p:&Profile){
+    if let Some(section) = &p.section { section_diagram(ui, section); return; }
     let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let paint=ui.painter();let mut x=rect.left();let total=p.total().max(1.);let scale=rect.width()/total;let mut band=|w:f32,c:egui::Color32|{if w>0.01{let next=x+w*scale;paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,rect.top()+8.),egui::pos2(next,rect.bottom()-8.)),2.,c);x=next;}};
     let walk=egui::Color32::from_rgb(184,179,168);let green=egui::Color32::from_rgb(111,153,95);let park=egui::Color32::from_rgb(119,126,133);let bus=egui::Color32::from_rgb(178,88,68);let road=egui::Color32::from_rgb(56,63,70);
     let cycle=egui::Color32::from_rgb(55,120,100);let rail=egui::Color32::from_rgb(135,130,120);band(p.sidewalk,walk);band(p.green,green);band(p.bike,cycle);band(p.parking,park);band(p.transit_width()/2.,bus);for i in 0..p.lanes{if i==p.lanes/2{band(p.rail_width(),rail);}band(p.lane_width-0.06,road);band(0.06,if i==p.lanes-1{road}else{egui::Color32::WHITE});}if p.lanes==0{band(p.rail_width(),rail);}band(p.transit_width()/2.,bus);band(p.parking,park);band(p.bike,cycle);band(p.green,green);band(p.sidewalk,walk);
@@ -121,7 +270,7 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
         ui.separator();
         egui::CollapsingHeader::new("Mobility").default_open(true).show(ui,|ui|{
             for (tool,name,tip) in [(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.selected=None;streets.draft.clear();streets.set_tool(tool);}}
-            if ui.button("Fire access road").clicked(){plan.set_tool(PlanTool::None);streets.set_tool(Tool::Line);streets.default_profile=Profile{lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};streets.selected=None;streets.draft.clear();}
+            if ui.button("Fire access road").clicked(){plan.set_tool(PlanTool::None);streets.set_tool(Tool::Line);streets.default_profile=Profile{road_class:RoadClass::Access,lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};streets.selected=None;streets.draft.clear();}
             for (t,name) in [(PlanTool::Stop,"Transit stop"),(PlanTool::Parking,"Surface parking")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}
         });
         egui::CollapsingHeader::new("Structures").default_open(true).show(ui,|ui|{for (t,name) in [(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}});
@@ -138,7 +287,7 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
             ui.heading(if selected.is_some(){"Street inspector"}else{"New street"});
             let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("{len:.1} m centerline"));streets.streets[i].profile.clone()}else{ui.small("Default profile for drawing tools");streets.default_profile.clone()};
             ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).size(30.).strong());ui.small("Total right-of-way");diagram(ui,&profile);
-            if profile_ui(ui,&mut profile){if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
+            if street_profile_ui(ui,&mut profile){if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
             if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}
         });
     });
@@ -192,7 +341,10 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         if prism(&poly,h.clamp(2.,300.)).is_some(){imported_buildings.push((poly.clone(),h.clamp(2.,300.)));footprints.push(poly);buildings+=1;}
                     }else if let Some(kind)=tags.get("highway").or_else(||tags.get("railway")){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
-                        if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{id:new_id(),points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
+                        if poly.len()<2{continue} let road_class = RoadClass::from_highway(tags.get("highway").map(String::as_str));
+                        let direction = Direction::from_osm(tags.get("oneway").map(String::as_str), tags.get("junction").is_some_and(|tag| tag == "roundabout") || kind == "motorway");
+                        let speed_limit_kph = tags.get("maxspeed").and_then(|value| parse_speed_limit(value));
+                        let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{id:new_id(),points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{road_class,direction,speed_limit_kph,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
                         roads+=1;
                     }
                 }
