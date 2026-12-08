@@ -4,7 +4,7 @@ use geo::{Area,BooleanOps,BoundingRect,Contains,ConvexHull,Intersects,Coord as G
 use bevy_egui::egui;
 
 #[derive(Clone,Copy,PartialEq,Eq,Default,serde::Serialize,serde::Deserialize)]
-pub enum PlanTool{#[default] None,Zone,Parking,Bridge,Viaduct,Tunnel,Select,Boundary,Stop,Vertex}
+pub enum PlanTool{#[default] None,Zone,Parking,Bridge,Viaduct,Tunnel,Select,Boundary,Stop,Vertex,Junction}
 #[derive(Clone,Copy,PartialEq,Eq,Debug,Default,serde::Serialize,serde::Deserialize)]
 pub enum LandUse{#[default] Residential,Mixed,Commercial,Industrial,Park,Public}
 impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Residential",Self::Mixed=>"Mixed use",Self::Commercial=>"Commercial",Self::Industrial=>"Industrial",Self::Park=>"Park / green",Self::Public=>"Public / civic"}}}
@@ -297,6 +297,10 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if let Some((j,points))=&mut plan.drag{let skip=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};points[*j]=if matches!(plan.selected,Some(Pick::Street(_))){let q=streets.snap_point(p,skip,false);let mut best=q;for s in &plan.structures{for v in [s.a,s.b]{if streets.snap_enabled&&p.distance(v)<streets.snap_radius{best=v;}}}best}else{streets.snap_point(p,skip,!matches!(plan.selected,Some(Pick::Structure(_))))};return}
     }
     if !mouse.just_pressed(MouseButton::Left){return}
+    if plan.tool==PlanTool::Junction {
+        if plan.layer_mask&1!=0 { streets.pick_junction(p); }
+        return;
+    }
     if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){
         if plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){
             let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<8.{plan.drag=Some((j,points));return}}
@@ -318,6 +322,10 @@ pub fn preview_planning(plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
     if plan.boundary.len()>=3{for i in 0..plan.boundary.len(){gizmos.line(v(plan.boundary[i]),v(plan.boundary[(i+1)%plan.boundary.len()]),c);}}
     if plan.tool==PlanTool::None{return}
+    if plan.tool==PlanTool::Junction {
+        if plan.layer_mask&1!=0 { streets.preview_junctions(&mut gizmos); }
+        return;
+    }
     if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){
         let pts=plan.drag.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||plan.vertices(&streets));
         let height=match plan.selected{Some(Pick::Structure(i))=>{let s=&plan.structures[i];if s.kind==PlanTool::Tunnel{0.4}else{s.height+s.deck+0.3}},Some(Pick::Building(key))=>plan.buildings.iter().find(|b|b.key==key).map(|b|b.height+0.2).unwrap_or(0.4),_=>0.4};
@@ -615,7 +623,7 @@ fn turning_pad(part:&Polygon<f64>,access:&MultiPolygon<f64>)->Option<Polygon<f64
 fn subtract(mut region:MultiPolygon<f64>,obstacles:&[Polygon<f64>])->MultiPolygon<f64>{let Some(bounds)=region.bounding_rect()else{return region};for o in obstacles{if let Some(b)=o.bounding_rect(){if b.min().x>bounds.max().x||b.max().x<bounds.min().x||b.min().y>bounds.max().y||b.max().y<bounds.min().y{continue}}if region.intersects(o){region=region.difference(&MultiPolygon(vec![o.clone()]));if region.0.is_empty(){break}}}region}
 fn bounds(p:&Polygon<f64>)->Option<(Vec2,Vec2)>{let r=p.bounding_rect()?;Some((Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)))}
 fn road_obstacles(streets:&StreetEditor)->Vec<Polygon<f64>>{
-    super::streets::road_exclusion_shapes(&streets.streets).iter().map(|v|if valid(v){poly(v)}else{geo::MultiPoint::new(v.iter().map(|p|geo::Point::new(p.x as f64,p.y as f64)).collect()).convex_hull()}).filter(|p|p.unsigned_area()>0.01).collect()
+    super::streets::road_exclusion_shapes(&streets.streets,&streets.approaches,&streets.junction_edits).iter().map(|v|if valid(v){poly(v)}else{geo::MultiPoint::new(v.iter().map(|p|geo::Point::new(p.x as f64,p.y as f64)).collect()).convex_hull()}).filter(|p|p.unsigned_area()>0.01).collect()
 }
 fn grid(p:&Polygon<f64>,step:Vec2,margin:f32,mut f:impl FnMut(Vec2,Vec2)){
     let Some((lo,hi))=bounds(p)else{return};let mut x=lo.x+margin;let mut count=0;while x+step.x<=hi.x-margin&&count<10000{let mut y=lo.y+margin;while y+step.y<=hi.y-margin&&count<10000{f(Vec2::new(x,y),Vec2::new(x+step.x,y+step.y));y+=step.y;count+=1;}x+=step.x;}
@@ -819,6 +827,7 @@ fn object_list(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
 pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEditor){
     match plan.tool{
         PlanTool::Boundary=>{ui.heading("Project boundary");ui.label("Define the analysis and generation extent. Enter to close polygon.");if valid(&plan.boundary){ui.label(format!("{:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));if ui.button("Clear boundary").clicked(){plan.boundary.clear();plan.dirty=true;}}},
+        PlanTool::Junction=>{streets.junction_ui(ui,&plan.locked);},
         PlanTool::Stop=>{ui.heading("Transit stop");stop_controls(ui,&mut plan.stop_mode);ui.small("Only compatible roads or tracks accept a stop; the preview snaps to the platform position.");},
         PlanTool::Zone=>{ui.heading("New zone");spec_ui(ui,&mut plan.spec);ui.small("Roads, buildings and access lanes are excluded from footprints.");},
         PlanTool::Parking=>{ui.heading("Surface parking");ui.label("Draw a boundary. Generates stalls and aisle modules.");},

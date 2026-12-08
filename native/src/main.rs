@@ -5,6 +5,8 @@ mod appearance;
 use appearance::Appearance;
 mod editor;
 use editor::*;
+mod junction;
+use junction::*;
 mod cross_section;
 use cross_section::*;
 mod streets;
@@ -147,7 +149,21 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         let mut section = CrossSection::from_legacy(&profile);
         section.left.insert(2, Band::new(BandKind::Cycle, 1.8));
         profile.section = Some(section);
-        streets.replace(vec![Street{id:new_id(),points:vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)],profile,name:"Material test avenue".into(),layer:0}]);seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
+        let avenue = new_id();
+        let branch = new_id();
+        let junction = Vec2::new(-45.0, 0.0);
+        streets.replace(vec![
+            Street { id: avenue, points: vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)], profile, name:"Material test avenue".into(), layer:0 },
+            Street { id: branch, points: vec![junction,Vec2::new(-45.,-42.)], profile: Profile::default(), name:"Test side street".into(), layer:0 },
+        ]);
+        let a = ApproachKey { street: avenue, reversed: false };
+        let b = ApproachKey { street: branch, reversed: false };
+        let mut approaches = vec![a,b,ApproachKey { street: avenue, reversed: true }];
+        approaches.sort_unstable();
+        let mut edit = JunctionEdit { id:new_id(),anchor:junction,approaches,no_crosswalk:[b].into(),corners:vec![] };
+        edit.set_radius(b,a,Some(8.0));
+        streets.junction_edits.push(edit);
+        seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
 }
 
 fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){

@@ -9,15 +9,19 @@ pub fn new_id()->u64{
 }
 const VERSION:u32=1;
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
-struct ProjectData{version:u32,streets:Vec<Street>,planning:PlanningData,environment:Environment,origin:Option<[f64;2]>,hour:f32,night_gain:f32,quality:u8,default_profile:Profile}
+struct ProjectData{#[serde(default)] junction_edits:Vec<JunctionEdit>,version:u32,streets:Vec<Street>,planning:PlanningData,environment:Environment,origin:Option<[f64;2]>,hour:f32,night_gain:f32,quality:u8,default_profile:Profile}
 impl ProjectData{
-    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{Self{version:VERSION,streets:streets.streets.clone(),planning:plan.snapshot(),environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
-    fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.origin=self.origin;streets.dirty=true;plan.dirty=true;}
+    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{Self{junction_edits:streets.junction_edits.clone(),version:VERSION,streets:streets.streets.clone(),planning:plan.snapshot(),environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
+    fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);streets.junction_edits=self.junction_edits;plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.origin=self.origin;streets.dirty=true;plan.dirty=true;}
     fn decode(bytes:&[u8])->Result<Self,String>{
         let d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
         if d.version!=VERSION{return Err(format!("Unsupported project version {}",d.version))}
         if d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||!d.default_profile.valid()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||!s.profile.valid()){return Err("Invalid project settings or street geometry".into())}
-        d.planning.validate()?;let mut ids=d.planning.object_ids();ids.extend(d.streets.iter().map(|s|s.id));let mut seen=std::collections::BTreeSet::new();if ids.iter().any(|&id|id==0||id==u64::MAX||!seen.insert(id)){return Err("Duplicate or invalid object IDs".into())}if let Some(max)=ids.into_iter().max(){NEXT_ID.fetch_max(max,Ordering::Relaxed);}
+        let mut junction_ids = std::collections::BTreeSet::new();
+        if d.junction_edits.iter().any(|edit| !edit.valid() || !junction_ids.insert(edit.id)) {
+            return Err("Invalid junction settings".into());
+        }
+        d.planning.validate()?;let mut ids=d.planning.object_ids();ids.extend(d.streets.iter().map(|s|s.id));let mut seen=std::collections::BTreeSet::new();if ids.iter().any(|&id|id==0||id==u64::MAX||!seen.insert(id)){return Err("Duplicate or invalid object IDs".into())}if let Some(max)=ids.into_iter().chain(junction_ids).max(){NEXT_ID.fetch_max(max,Ordering::Relaxed);}
         Ok(d)
     }
 }
@@ -113,6 +117,7 @@ fn legacy_project_and_custom_section_roundtrip() {
     let environment = Environment::default();
     let import = ImportState::default();
     let mut legacy = serde_json::to_value(ProjectData::capture(&streets,&planning,&environment,&import)).unwrap();
+    legacy.as_object_mut().unwrap().remove("junction_edits");
     let profile = legacy["default_profile"].as_object_mut().unwrap();
     for field in ["section", "road_class", "direction", "speed_limit_kph"] {
         profile.remove(field);
@@ -130,5 +135,32 @@ fn legacy_project_and_custom_section_roundtrip() {
     let restored = ProjectData::decode(&bytes).unwrap();
     assert_eq!(restored.default_profile, streets.default_profile);
     assert_eq!(restored.default_profile.bounds(), [-7.25, 5.25]);
+}
+
+#[test]
+fn junction_settings_roundtrip_through_project_history() {
+    let mut streets = StreetEditor::default();
+    let mut planning = Planning::default();
+    let mut environment = Environment::default();
+    let mut import = ImportState::default();
+    let a = ApproachKey { street:new_id(),reversed:false };
+    let b = ApproachKey { street:new_id(),reversed:false };
+    let c = ApproachKey { street:a.street,reversed:true };
+    let mut edit = JunctionEdit {
+        id:new_id(),anchor:Vec2::new(25.0,12.0),approaches:vec![a,c,b],
+        no_crosswalk:[b].into(),corners:vec![],
+    };
+    edit.set_radius(a,b,Some(12.0));
+    let before = serde_json::to_vec(&ProjectData::capture(&streets,&planning,&environment,&import)).unwrap();
+    let mut session = ProjectSession::default();
+    session.reset_history(before,true);
+    streets.junction_edits.push(edit.clone());
+    let after=serde_json::to_vec(&ProjectData::capture(&streets,&planning,&environment,&import)).unwrap();
+    session.observe(after);
+    let restored=ProjectData::decode(session.current.as_ref().unwrap()).unwrap();
+    assert_eq!(restored.junction_edits,std::slice::from_ref(&edit));
+    ProjectData::decode(&session.undo.pop_back().unwrap()).unwrap()
+        .apply(&mut streets,&mut planning,&mut environment,&mut import);
+    assert!(streets.junction_edits.is_empty());
 }
 }

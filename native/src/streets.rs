@@ -80,6 +80,11 @@ pub struct Street {pub id:u64,pub points:Vec<Vec2>,pub profile:Profile,pub name:
 pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex}
 #[derive(Resource)]
 pub struct StreetEditor{
+    pub junction_edits: Vec<JunctionEdit>,
+    last_junction_edits: Vec<JunctionEdit>,
+    editable_junctions: Vec<Junction>,
+    pub selected_junction: Option<Vec2>,
+    unresolved_junction_edits: usize,
     pub streets:Vec<Street>,pub selected:Option<usize>,pub tool:Tool,pub draft:Vec<Vec2>,
     pub hover:Option<Vec2>,pub dirty:bool,pub default_profile:Profile,
     pub hour:f32,pub shown_hour:f32,pub ui_blocked:bool,pub keyboard_blocked:bool,
@@ -87,9 +92,9 @@ pub struct StreetEditor{
     drag_vertex:Option<usize>, pub profile_drag:bool,
     pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,surface_textures:std::collections::HashMap<u32,Handle<Image>>,pub approaches:Vec<(Vec2,Vec2,Profile)>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new(),approaches:vec![]}}}
+impl Default for StreetEditor{fn default()->Self{Self{junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new(),approaches:vec![]}}}
 impl StreetEditor{
-    pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
+    pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.junction_edits.clear();self.editable_junctions.clear();self.selected_junction=None;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){}
     pub fn undo(&mut self){if let Some(prev)=self.undo.pop(){self.redo.push(std::mem::replace(&mut self.streets,prev));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     pub fn redo(&mut self){if let Some(next)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.streets,next));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
@@ -222,19 +227,204 @@ impl Batch{
 }
 #[derive(Clone,Copy)]struct Segment{street:usize,a:Vec2,b:Vec2,offset:f32,len:f32}
 #[derive(Clone)]
-struct Arm { d: Vec2, core: [f32; 2], outer: [f32; 2], radius: f32 }
+struct Arm { d: Vec2, core: [f32; 2], outer: [f32; 2], radius: f32, key: Option<ApproachKey> }
 
 impl Arm {
     fn new(d: Vec2, profile: &Profile, reversed: bool) -> Self {
         let orient = |[min, max]: [f32; 2]| if reversed { [-max, -min] } else { [min, max] };
-        Self { d, core: orient(profile.carriageway_bounds()), outer: orient(profile.bounds()), radius: profile.radius }
+        Self { d, core: orient(profile.carriageway_bounds()), outer: orient(profile.bounds()), radius: profile.radius, key: None }
     }
 
     fn half_extent(&self) -> f32 {
         self.outer[0].abs().max(self.outer[1].abs())
     }
 }
-struct Junction{p:Vec2,layer:i32,arms:Vec<Arm>}
+#[derive(Clone)]
+struct Junction { p: Vec2, layer: i32, arms: Vec<Arm>, edit: Option<JunctionEdit> }
+
+impl Junction {
+    fn approaches(&self) -> Option<Vec<ApproachKey>> {
+        if self.layer != 0 || self.arms.len() < 3 {
+            return None;
+        }
+        let mut keys = self.arms.iter().map(|arm| arm.key).collect::<Option<Vec<_>>>()?;
+        keys.sort_unstable();
+        keys.dedup();
+        (keys.len() == self.arms.len()).then_some(keys)
+    }
+
+    fn sorted_arms(&self) -> Vec<Arm> {
+        let mut arms = self.arms.clone();
+        let angle = |arm: &Arm| arm.d.y.atan2(arm.d.x);
+        arms.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+        arms
+    }
+}
+
+fn apply_junction_edits(nodes: &mut [Junction], edits: &[JunctionEdit]) -> usize {
+    if edits.is_empty() { return 0; }
+    let keys: Vec<_> = nodes.iter().map(Junction::approaches).collect();
+    let mut unresolved = 0;
+    for edit in edits {
+        let mut candidates: Vec<_> = nodes.iter().enumerate()
+            .filter(|(index, node)| keys[*index].as_ref() == Some(&edit.approaches)
+                && node.p.distance(edit.anchor) <= 25.0)
+            .map(|(index, node)| (index, node.p.distance(edit.anchor)))
+            .collect();
+        candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some(&(index, distance)) = candidates.first() {
+            if nodes[index].edit.is_none() && candidates.get(1).is_none_or(|other| other.1 > distance + 1.0) {
+                nodes[index].edit = Some(edit.clone());
+                continue;
+            }
+        }
+        unresolved += 1;
+    }
+    unresolved
+}
+impl StreetEditor {
+    fn junction_near(&self, point: Vec2) -> Option<&Junction> {
+        self.editable_junctions.iter().filter(|junction| junction.p.distance(point) <= 8.0)
+            .min_by(|a,b| a.p.distance_squared(point).total_cmp(&b.p.distance_squared(point)))
+    }
+
+    pub fn pick_junction(&mut self, point: Vec2) {
+        self.selected_junction = self.junction_near(point).map(|junction| junction.p);
+    }
+
+    pub fn preview_junctions(&self, gizmos: &mut Gizmos) {
+        let ground = |point: Vec2| Vec3::new(point.x, 0.6, point.y);
+        for node in &self.editable_junctions {
+            let selected = self.selected_junction.is_some_and(|point| point.distance(node.p) < 0.5);
+            let tint = if selected { Color::srgb(1.0, 0.48, 0.12) } else { Color::srgb(0.85, 0.85, 0.85) };
+            for axis in [Vec2::X, Vec2::Y] {
+                gizmos.line(ground(node.p-axis*1.5), ground(node.p+axis*1.5), tint);
+            }
+            if selected {
+                let reach = junction_reach(node);
+                for arm in &node.arms {
+                    gizmos.line(ground(node.p), ground(node.p+arm.d*reach), tint);
+                }
+            }
+        }
+    }
+
+    pub fn junction_ui(&mut self, ui: &mut bevy_egui::egui::Ui, locked: &std::collections::BTreeSet<u64>) {
+        use bevy_egui::egui;
+        ui.heading("Junction inspector");
+        if self.unresolved_junction_edits > 0 {
+            ui.small(format!("{} saved junction edits could not be matched to the current streets.", self.unresolved_junction_edits));
+        }
+        let Some(node) = self.selected_junction.and_then(|point| self.junction_near(point)).cloned() else {
+            ui.label("Click a junction marker to edit its approaches.");
+            return;
+        };
+        let Some(approaches) = node.approaches() else { return };
+        if approaches.iter().any(|key| locked.contains(&key.street)) {
+            ui.label("Unlock the connected streets to edit this junction.");
+            return;
+        }
+        let existing = self.junction_edits.iter().find(|saved| {
+            node.edit.as_ref().is_some_and(|applied| applied.id == saved.id)
+                || (saved.approaches == approaches && saved.anchor.distance(node.p) < 0.5)
+        });
+        let mut edit = existing.cloned().unwrap_or_else(|| JunctionEdit {
+            id: 0, anchor: node.p, approaches, no_crosswalk: Default::default(), corners: Vec::new(),
+        });
+        let name = |key: ApproachKey| self.streets.iter().find(|street| street.id == key.street)
+            .map_or_else(|| "Street".to_owned(), |street| {
+                format!("{} · toward {}", street.name, if key.reversed { "start" } else { "end" })
+            });
+        let mut changed = false;
+        let arms = node.sorted_arms();
+        ui.label("Pedestrian crossings");
+        for arm in &arms {
+            let Some(key) = arm.key else { continue };
+            let mut shown = !edit.no_crosswalk.contains(&key);
+            ui.push_id((key.street,key.reversed), |ui| {
+                if ui.checkbox(&mut shown, name(key)).changed() {
+                    if shown { edit.no_crosswalk.remove(&key); } else { edit.no_crosswalk.insert(key); }
+                    changed = true;
+                }
+            });
+        }
+        ui.separator();
+        ui.label("Corner radii");
+        for (arm, next) in arms.iter().zip(arms.iter().cycle().skip(1)) {
+            let (Some(from),Some(to)) = (arm.key,next.key) else { continue };
+            let Some(turn) = CornerGeometry::new(arm,next,arm.outer,next.outer) else { continue };
+            ui.push_id((from.street,from.reversed,to.street,to.reversed), |ui| {
+                ui.small(format!("{} / {}",name(from),name(to)));
+                let automatic = arm.radius.min(next.radius);
+                let current = edit.radius(from,to);
+                let mut value = current.unwrap_or(automatic);
+                let mut override_radius = current.is_some();
+                let toggle = ui.checkbox(&mut override_radius,"Override radius").changed();
+                let adjusted = ui.add_enabled(override_radius,egui::DragValue::new(&mut value)
+                    .range(1.0..=30.0).speed(0.1).suffix(" m")).changed();
+                if toggle || adjusted {
+                    edit.set_radius(from,to,override_radius.then_some(value));
+                    changed = true;
+                }
+                if override_radius && turn.required_reach(value) > 65.0 {
+                    ui.small("Radius is limited by the angle and available junction depth.");
+                }
+            });
+        }
+        if changed {
+            self.junction_edits.retain(|saved| saved.id != edit.id);
+            if edit.has_overrides() {
+                if edit.id == 0 { edit.id = new_id(); }
+                edit.anchor = node.p;
+                self.junction_edits.push(edit);
+            }
+            self.dirty = true;
+        }
+    }
+}
+
+struct CornerGeometry {
+    origin: Vec2,
+    a: Vec2,
+    b: Vec2,
+    angle: f32,
+}
+
+impl CornerGeometry {
+    fn new(a: &Arm, b: &Arm, bounds_a: [f32;2], bounds_b: [f32;2]) -> Option<Self> {
+        let den = a.d.perp_dot(b.d);
+        if den <= 0.08 { return None; }
+        let p = normal(a.d)*bounds_a[1];
+        let q = normal(b.d)*bounds_b[0];
+        let origin = p + a.d*((q-p).perp_dot(b.d)/den);
+        Some(Self { origin, a:a.d, b:b.d, angle:den.atan2(a.d.dot(b.d)) })
+    }
+
+    fn required_reach(&self, radius: f32) -> f32 {
+        self.origin.dot(self.a).max(self.origin.dot(self.b)) + radius / (self.angle*0.5).tan()
+    }
+
+    fn append(&self, points: &mut Vec<Vec2>, node: Vec2, radius: f32, reach: f32) -> bool {
+        let half_angle = self.angle*0.5;
+        let available = (reach - self.required_reach(0.0))*half_angle.tan();
+        let radius = radius.min(available);
+        if radius <= 0.05 { return false; }
+        let center = self.origin + (self.a+self.b).normalize() * (radius/half_angle.sin());
+        let tangent = self.origin + self.a*(radius/half_angle.tan());
+        let from = (tangent-center).y.atan2((tangent-center).x);
+        let sweep = self.angle - std::f32::consts::PI;
+        for i in 0..=12 {
+            let theta = from + sweep*i as f32/12.0;
+            points.push(node + center + Vec2::new(theta.cos(),theta.sin())*radius);
+        }
+        true
+    }
+}
+
+fn corner_override(node: &Junction, from: &Arm, to: &Arm) -> Option<f32> {
+    node.edit.as_ref()?.radius(from.key?,to.key?)
+}
+
 fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
     let mut grid:std::collections::HashMap<(i32,i32),Vec<usize>>=std::collections::HashMap::new();let mut seen=std::collections::HashSet::new();let mut nodes:Vec<Junction>=vec![];
     for (i,s) in segments.iter().enumerate(){
@@ -243,8 +433,8 @@ fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
             let cell=grid.entry((x,y)).or_default();
             for &j in cell.iter(){if !seen.insert((j,i)){continue}let t=segments[j];let layer=streets[s.street].layer;if s.street==t.street||layer!=streets[t.street].layer{continue}
                 if let Some((u,v))=junction_contact(s.a,s.b,t.a,t.b){
-                    let p=(s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5;let idx=nodes.iter().position(|n|n.layer==layer&&n.p.distance(p)<0.5).unwrap_or_else(||{nodes.push(Junction{p,layer,arms:vec![]});nodes.len()-1});
-                    for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid,reversed) in [(seg.a,f>0.001,true),(seg.b,f<0.999,false)]{if !valid{continue}let d=(end-p).normalize_or_zero();if end.distance(p)<0.35||d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){nodes[idx].arms.push(Arm::new(d,prof,reversed));}}}
+                    let p=(s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5;let idx=nodes.iter().position(|n|n.layer==layer&&n.p.distance(p)<0.5).unwrap_or_else(||{nodes.push(Junction{p,layer,arms:vec![],edit:None});nodes.len()-1});
+                    for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid,reversed) in [(seg.a,f>0.001,true),(seg.b,f<0.999,false)]{if !valid{continue}let d=(end-p).normalize_or_zero();if end.distance(p)<0.35||d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){let mut arm=Arm::new(d,prof,reversed);arm.key=Some(ApproachKey{street:streets[seg.street].id,reversed});nodes[idx].arms.push(arm);}}}
                 }
             }cell.push(i);
         }}
@@ -261,28 +451,42 @@ fn add_structure_junctions(nodes:&mut Vec<Junction>,segments:&[Segment],streets:
         add(*dir,profile,false);drop(add);
         if arms.len()<2{continue}
         if let Some(node)=nodes.iter_mut().find(|n|n.layer==0&&n.p.distance(*p)<0.5){for arm in arms{if !node.arms.iter().any(|a|a.d.dot(arm.d)>0.995){node.arms.push(arm);}}}
-        else if arms.len()>=3||arms.len()==2&&arms[0].d.dot(arms[1].d)>-0.995{nodes.push(Junction{p:*p,layer:0,arms});}
+        else if arms.len()>=3||arms.len()==2&&arms[0].d.dot(arms[1].d)>-0.995{nodes.push(Junction{p:*p,layer:0,arms,edit:None});}
     }
 }
 fn junction_reach(n:&Junction)->f32{
     let mut reach=n.arms.iter().map(|a|a.half_extent()+a.radius).fold(3.,f32::max);
-    let mut arms=n.arms.clone();arms.sort_by(|a,b|a.d.y.atan2(a.d.x).total_cmp(&b.d.y.atan2(b.d.x)));
+    let arms = n.sorted_arms();
     for i in 0..arms.len(){let a=&arms[i];let b=&arms[(i+1)%arms.len()];let angle=a.d.perp_dot(b.d).atan2(a.d.dot(b.d)).rem_euclid(std::f32::consts::TAU);
+        if let Some(radius)=corner_override(n,a,b) {
+            for bounds in [(a.outer,b.outer),(a.core,b.core)] {
+                if let Some(corner)=CornerGeometry::new(a,b,bounds.0,bounds.1) { reach=reach.max(corner.required_reach(radius)+0.05); }
+            }
+        }
         if angle<1.6{let gap=(angle*0.5).tan().max(0.08);reach=reach.max((a.half_extent().max(b.half_extent())+a.radius.min(b.radius)*0.45)/gap);}
     }reach.clamp(3.,65.)
 }
-pub fn road_exclusion_shapes(streets:&[Street])->Vec<Vec<Vec2>>{
+pub fn road_exclusion_shapes(streets:&[Street], approaches:&[(Vec2,Vec2,Profile)], edits:&[JunctionEdit])->Vec<Vec<Vec2>>{
     let mut segs=vec![];let mut shapes=vec![];
     for (i,s) in streets.iter().enumerate(){let mut off=0.;for (j,w) in s.points.windows(2).enumerate(){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});let [min,max]=s.profile.bounds();let d=(w[1]-w[0])/len;let na=join(&s.points,j);let nb=join(&s.points,j+1);shapes.push(vec![w[0]-d+na*(min-1.),w[1]+d+nb*(min-1.),w[1]+d+nb*(max+1.),w[0]-d+na*(max+1.)]);}off+=len;}}
-    for n in intersections(&segs,streets){let p=junction_polygon(&n,true);if p.len()>=3{shapes.push(p);}}shapes
+    let mut nodes=intersections(&segs,streets);
+    add_structure_junctions(&mut nodes,&segs,streets,approaches);
+    apply_junction_edits(&mut nodes,edits);
+    for n in nodes{let p=junction_polygon(&n,true);if p.len()>=3{shapes.push(p);}}shapes
 }
 fn junction_polygon(n:&Junction,outer:bool)->Vec<Vec2>{
     use geo::ConvexHull;
-    let mut arms=n.arms.clone();arms.sort_by(|a,b|a.d.y.atan2(a.d.x).total_cmp(&b.d.y.atan2(b.d.x)));
+    let arms = n.sorted_arms();
     let reach=junction_reach(n);let width=|a:&Arm|if outer{a.outer}else{a.core};let normal=|d:Vec2|Vec2::new(-d.y,d.x);
     let mut out=vec![];
     for i in 0..arms.len(){let a=&arms[i];let b=&arms[(i+1)%arms.len()];let right=n.p+a.d*reach+normal(a.d)*width(a)[0];let left=n.p+a.d*reach+normal(a.d)*width(a)[1];let next=n.p+b.d*reach+normal(b.d)*width(b)[0];
-        out.extend([right,left]);let p=n.p+normal(a.d)*width(a)[1];let q=n.p+normal(b.d)*width(b)[0];let den=a.d.perp_dot(b.d);let mut control=if den.abs()>0.05{p+a.d*((q-p).perp_dot(b.d)/den)}else{(p+q)*0.5};
+        out.extend([right,left]);
+        if let Some(radius)=corner_override(n,a,b) {
+            if let Some(corner)=CornerGeometry::new(a,b,width(a),width(b)) {
+                if corner.append(&mut out,n.p,radius,reach) { continue; }
+            }
+        }
+        let p=n.p+normal(a.d)*width(a)[1];let q=n.p+normal(b.d)*width(b)[0];let den=a.d.perp_dot(b.d);let mut control=if den.abs()>0.05{p+a.d*((q-p).perp_dot(b.d)/den)}else{(p+q)*0.5};
         if a.d.perp_dot(b.d)<0.{control=(p+q)*0.5;}else if control.distance(n.p)>reach*0.94{control=n.p+(control-n.p).normalize_or_zero()*reach*0.94;}
         for k in 1..8{let t=k as f32/8.;out.push(left*(1.-t).powi(2)+control*2.*t*(1.-t)+next*t*t);}
     }
@@ -307,15 +511,20 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let mut batches:[Batch;11]=std::array::from_fn(|_|Batch::default());
     let mut segs=vec![];
     for (i,s) in state.streets.iter().enumerate(){let mut off=0.;for w in s.points.windows(2){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});}off+=len;}}
-    let mut nodes=intersections(&segs,&state.streets);add_structure_junctions(&mut nodes,&segs,&state.streets,&state.approaches);state.junction_count=nodes.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets{state.last_geometry=state.streets.clone();state.revision=state.revision.wrapping_add(1);}
+    let mut nodes=intersections(&segs,&state.streets);
+    add_structure_junctions(&mut nodes,&segs,&state.streets,&state.approaches);
+    state.unresolved_junction_edits=apply_junction_edits(&mut nodes,&state.junction_edits);
+    state.editable_junctions=nodes.iter().filter(|node|node.approaches().is_some()).cloned().collect();
+    state.junction_count=nodes.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets||state.last_junction_edits!=state.junction_edits{state.last_geometry=state.streets.clone();state.last_junction_edits=state.junction_edits.clone();state.revision=state.revision.wrapping_add(1);}
     for n in &nodes{batches[1].polygon(&junction_polygon(n,true),0.075);batches[0].polygon(&junction_polygon(n,false),0.13);}
     // Zebra crossings and stop lines on each junction approach, on the carriageway.
     for node in &nodes{
         let reach=junction_reach(node);
         for arm in &node.arms{
             let d=arm.d;let n=normal(d);let center=node.p+d*(reach-1.6);
+            let visible = !arm.key.is_some_and(|key| node.edit.as_ref().is_some_and(|edit| edit.no_crosswalk.contains(&key)));
             let mut x=arm.core[0]+0.25;
-            while x+0.4<arm.core[1]-0.25{
+            while visible&&x+0.4<arm.core[1]-0.25{
                 ribbon(&mut batches[5],center-d*1.1,center+d*1.1,n,n,x,x+0.4,0.154);x+=0.8;
             }
             let stop=node.p+d*(reach+1.5);
@@ -530,5 +739,47 @@ fn asymmetric_section_matches_geometry_and_picking() {
     assert_eq!(select(Vec2::new(15.0, -4.5), std::slice::from_ref(&street)), Some(0));
     assert_eq!(select(Vec2::new(15.0, 4.5), std::slice::from_ref(&street)), None);
     assert_eq!(Arm::new(Vec2::NEG_X, &street.profile, true).outer, [-1.5, 5.0]);
+}
+
+#[test]
+fn junction_edits_follow_the_same_approaches_and_shape_the_corner() {
+    let a = Street {
+        id: new_id(), points: vec![Vec2::new(-30.0,0.0),Vec2::new(30.0,0.0)],
+        profile: Profile::default(), name: "Main".into(), layer: 0,
+    };
+    let mut b = a.clone();
+    b.id = new_id();
+    b.points = vec![Vec2::ZERO, Vec2::new(0.0,30.0)];
+    let build = |b: &Street| {
+        let streets = [a.clone(), b.clone()];
+        let segments: Vec<_> = streets.iter().enumerate().map(|(street,s)| Segment{
+            street,a:s.points[0],b:s.points[1],offset:0.0,len:s.points[0].distance(s.points[1]),
+        }).collect();
+        intersections(&segments,&streets)
+    };
+    let mut nodes = build(&b);
+    let node = &nodes[0];
+    let [from,to] = [ApproachKey{street:a.id,reversed:false}, ApproachKey{street:b.id,reversed:false}];
+    let mut edit = JunctionEdit {
+        id:new_id(),anchor:node.p,approaches:node.approaches().unwrap(),no_crosswalk:[to].into(),corners:vec![],
+    };
+    edit.set_radius(from,to,Some(12.0));
+    assert!(edit.valid());
+    let original = junction_polygon(node,true);
+    assert_eq!(apply_junction_edits(&mut nodes,std::slice::from_ref(&edit)),0);
+    assert!(nodes[0].edit.as_ref().unwrap().no_crosswalk.contains(&to));
+    assert_ne!(original,junction_polygon(&nodes[0],true));
+    let arms = nodes[0].sorted_arms();
+    let arm = arms.iter().find(|arm|arm.key==Some(from)).unwrap();
+    let next = arms.iter().find(|arm|arm.key==Some(to)).unwrap();
+    let corner = CornerGeometry::new(arm,next,arm.outer,next.outer).unwrap();
+    let mut arc = Vec::new();
+    assert!(corner.append(&mut arc,Vec2::ZERO,12.0,junction_reach(&nodes[0])));
+    let expected = 5.25+12.0;
+    assert!((arc[0].x-expected).abs()<0.001 && (arc[12].y-expected).abs()<0.001);
+    for point in &mut b.points { point.x += 3.0; }
+    assert_eq!(apply_junction_edits(&mut build(&b),std::slice::from_ref(&edit)),0);
+    b.layer = 1;
+    assert_eq!(apply_junction_edits(&mut build(&b),std::slice::from_ref(&edit)),1);
 }
 }
