@@ -24,9 +24,9 @@ impl VisualLibrary{
         let presets=std::array::from_fn(|i|settings.surfaces[i].preset);let key=(quality,settings.enabled,settings.hdri,settings.tree_models,presets);if self.loaded==Some(key){return false}self.loaded=Some(key);self.generation=self.generation.wrapping_add(1);self.maps.clear();self.trees=None;self.fir=None;self.diffuse=None;self.specular=None;
         for (i,(_,slug)) in MATERIALS.iter().enumerate(){if quality==0||!settings.enabled||!presets.contains(&i){continue}let high=quality==2&&(["jpg","png"].into_iter().any(|e|asset_exists(&format!("materials/{slug}/2k/diff.{e}"))));{
             let folder=format!("materials/{slug}/{}",if high{"2k"}else{"1k"});
-            let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let Some(color)=image_path("diff")else{continue};
+            let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let starter=["asphalt","paving","grass","brick","concrete","plaster","concrete","paving","brick","plaster","paving","concrete"][i];let bundled=|kind:&str|{let path=format!("starter/{starter}/{kind}.jpg");asset_exists(&path).then_some(path)};let external=image_path("diff");let is_external=external.is_some();let Some(color)=external.or_else(||bundled("diff"))else{continue};
             let load=|path:String,srgb:bool|server.load_with_settings(path,move|s:&mut ImageLoaderSettings|{s.is_srgb=srgb;s.sampler=ImageSampler::Descriptor(ImageSamplerDescriptor{address_mode_u:ImageAddressMode::Repeat,address_mode_v:ImageAddressMode::Repeat,..ImageSamplerDescriptor::linear()});});
-            let normal=image_path("nor_gl");let arm=image_path("arm");
+            let normal=if is_external{image_path("nor_gl")}else{bundled("nor_gl")};let arm=if is_external{image_path("arm")}else{None};
             self.maps.insert((i,high),MaterialMaps{color:load(color,true),normal:normal.map(|path|load(path,false)),arm:arm.map(|path|load(path,false))});
         }}
         if quality>0&&settings.tree_models{self.trees=tree_path("tree").map(|p|server.load(format!("{p}#Scene0")));self.fir=tree_path("fir").map(|p|server.load(format!("{p}#Scene0")));self.tree_cost=model_cost("tree");self.fir_cost=model_cost("fir");}
@@ -44,25 +44,25 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
     if !env.materials_open{return false}let before=env.visual.clone();let mut open=env.materials_open;
     egui::Window::new("Material library").open(&mut open).default_width(430.).show(ctx,|ui|{
         ui.checkbox(&mut env.visual.enabled,"Use installed photo-scanned PBR materials");
-        ui.checkbox(&mut env.visual.tree_models,"Use installed tree model in High");
+        ui.checkbox(&mut env.visual.tree_models,"Use textured tree models");
         ui.checkbox(&mut env.visual.hdri,"HDR environment lighting");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Environment intensity"));
         ui.separator();ui.strong("Visual asset manager");
         let installed=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"1k")).count();
         let high=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"2k")).count();
-        let ready=library.maps.values().filter(|m|server.is_loaded_with_dependencies(m.color.id())&&m.normal.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&m.arm.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count();
-        ui.label(format!("Complete PBR sets on disk: {installed}/12 (1K), {high}/12 (2K)"));
-        ui.label(format!("Active PBR sets ready in Bevy: {ready}/{}",library.maps.len()));
+        let ready=library.maps.values().filter(|m|server.is_loaded_with_dependencies(m.color.id())&&m.normal.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))&&m.arm.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))).count();
+        ui.label(format!("Optional downloaded color sets: {installed}/12 (1K), {high}/12 (2K)"));
+        ui.label("Bundled starter: 6 photographic materials · offline");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
         ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
         ui.small(format!("Asset folder: {}",asset_root().display()));
         if quality==0{ui.colored_label(egui::Color32::DARK_RED,"Low quality: scanned materials and trees are disabled. Switch to Medium or High.");}
         if pack.running{ui.add(egui::ProgressBar::new(pack.done as f32/pack.total.max(1) as f32).show_percentage());}
         ui.label(&pack.message);
-        ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Install / repair 1K + trees")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Install 2K pack")).clicked(){pack.request=Some(true);}});
+        ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Download optional 1K pack")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Install 2K pack")).clicked(){pack.request=Some(true);}});
         if !pack.errors.is_empty(){ui.collapsing(format!("Download errors ({})",pack.errors.len()),|ui|{egui::ScrollArea::vertical().max_height(130.).show(ui,|ui|{for e in &pack.errors{ui.colored_label(egui::Color32::DARK_RED,e);}});});}
         ui.separator();
         egui::ScrollArea::vertical().max_height(510.).show(ui,|ui|{for (i,role) in ROLES.iter().enumerate(){ui.collapsing(*role,|ui|{
-            let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){let slug=MATERIALS[j].1;let label=if complete_set(slug,"1k"){format!("{name} ✓")}else{format!("{name} · not installed")};ui.selectable_value(&mut p.preset,j,label);}});
-            let slug=MATERIALS[p.preset].1;if let Some(path)=map_path(slug,"1k","diff"){let cache_id=egui::Id::new(("material_preview",p.preset));let texture=ctx.data_mut(|d|d.get_temp::<egui::TextureHandle>(cache_id));let texture=texture.or_else(||{let image=image::open(asset_root().join(path)).ok()?.thumbnail(128,128).to_rgba8();let t=ctx.load_texture(format!("material-preview-{}",p.preset),egui::ColorImage::from_rgba_unmultiplied([image.width() as usize,image.height() as usize],image.as_raw()),egui::TextureOptions::LINEAR);ctx.data_mut(|d|d.insert_temp(cache_id,t.clone()));Some(t)});if let Some(t)=texture{ui.image((t.id(),egui::vec2(96.,96.)));}}
+            let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){let slug=MATERIALS[j].1;let label=if complete_set(slug,"1k"){format!("{name} · downloaded")}else{format!("{name} · starter")};ui.selectable_value(&mut p.preset,j,label);}});
+            let slug=MATERIALS[p.preset].1;if let Some(path)=map_path(slug,"1k","diff").or_else(||{let starter=["asphalt","paving","grass","brick","concrete","plaster","concrete","paving","brick","plaster","paving","concrete"][p.preset];Some(format!("starter/{starter}/diff.jpg"))}){let cache_id=egui::Id::new(("material_preview",p.preset));let texture=ctx.data_mut(|d|d.get_temp::<egui::TextureHandle>(cache_id));let texture=texture.or_else(||{let image=image::open(asset_root().join(path)).ok()?.thumbnail(128,128).to_rgba8();let t=ctx.load_texture(format!("material-preview-{}",p.preset),egui::ColorImage::from_rgba_unmultiplied([image.width() as usize,image.height() as usize],image.as_raw()),egui::TextureOptions::LINEAR);ctx.data_mut(|d|d.insert_temp(cache_id,t.clone()));Some(t)});if let Some(t)=texture{ui.image((t.id(),egui::vec2(96.,96.)));}}
             ui.color_edit_button_rgb(&mut p.tint);ui.add(egui::Slider::new(&mut p.tile_m,0.25..=20.).suffix(" m").text("Texture repeat"));ui.add(egui::Slider::new(&mut p.roughness,0.09..=1.).text("Roughness multiplier"));ui.add(egui::Slider::new(&mut p.metal,0.0..=1.).text("Metallic multiplier"));
         });}});
         if ui.button("Reset material defaults").clicked(){env.visual=VisualSettings::default();}
