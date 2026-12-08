@@ -25,8 +25,8 @@ impl ProjectData{
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo}
 struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 #[derive(Resource)]
-pub struct ProjectSession{pub path:String,pub open:bool,pub dialog_action:ProjectAction,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,undo:VecDeque<Vec<u8>>,redo:Vec<Vec<u8>>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
-impl Default for ProjectSession{fn default()->Self{Self{path:default_path().to_string_lossy().into_owned(),open:false,dialog_action:ProjectAction::Open,autosave:true,message:"New unsaved project".into(),request:None,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
+pub struct ProjectSession{pub path:String,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,undo:VecDeque<Vec<u8>>,redo:Vec<Vec<u8>>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
+impl Default for ProjectSession{fn default()->Self{Self{path:default_path().to_string_lossy().into_owned(),open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"New unsaved project".into(),request:None,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Untitled.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{
@@ -37,6 +37,7 @@ fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{
     if result.is_err(){let _=std::fs::remove_file(&temp);}result.map_err(|e|e.to_string())
 }
 impl ProjectSession{
+    pub fn show_file_dialog(&mut self,action:ProjectAction){self.dialog_action=action;self.dialog_path=self.path.clone();self.open=true;}
     pub fn can_undo(&self)->bool{!self.undo.is_empty()}
     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
     fn observe(&mut self,bytes:Vec<u8>){
@@ -56,15 +57,15 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
             ui.label("The current project has unsaved changes.");
             ui.small("Save it first or explicitly discard the changes.");
             ui.horizontal(|ui|{
-                if ui.button("Save current").clicked(){p.request=Some(ProjectAction::Save);p.confirm=None;close=true;}
+                if ui.button("Save current").clicked(){p.pending_path=None;p.request=Some(ProjectAction::Save);p.confirm=None;close=true;}
                 if ui.button("Discard and continue").clicked(){p.confirm=None;p.dirty=false;p.request=Some(action);p.saved=p.current.clone();close=true;}
-                if ui.button("Cancel").clicked(){p.confirm=None;close=true;}
+                if ui.button("Cancel").clicked(){p.pending_path=None;p.confirm=None;close=true;}
             });
         }else{
             ui.label("Project file (.urbanthat)");
-            ui.add(egui::TextEdit::singleline(&mut p.path).desired_width(470.));
+            ui.add(egui::TextEdit::singleline(&mut p.dialog_path).desired_width(470.));
             ui.small(&p.message);
-            ui.horizontal(|ui|{if ui.button(if p.dialog_action==ProjectAction::Save{"Save"}else{"Open"}).clicked(){p.request=Some(p.dialog_action);close=true;}if ui.button("Cancel").clicked(){close=true;}});
+            ui.horizontal(|ui|{if ui.button(if p.dialog_action==ProjectAction::Save{"Save"}else{"Open"}).clicked(){p.pending_path=Some(p.dialog_path.trim().to_owned());p.request=Some(p.dialog_action);close=true;}if ui.button("Cancel").clicked(){close=true;}});
         }
     });p.open=open&&!close;
 }
@@ -73,9 +74,9 @@ pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<Street
     if !streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
         if cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
-        if cmd&&keys.just_pressed(KeyCode::KeyS){if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){session.dialog_action=ProjectAction::Save;session.open=true;}else{session.request=Some(ProjectAction::Save);}}
+        if cmd&&keys.just_pressed(KeyCode::KeyS){if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){session.show_file_dialog(ProjectAction::Save);}else{session.request=Some(ProjectAction::Save);}}
         if cmd&&keys.just_pressed(KeyCode::KeyN){session.request=Some(ProjectAction::New);}
-        if cmd&&keys.just_pressed(KeyCode::KeyO){session.dialog_action=ProjectAction::Open;session.open=true;}if cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
+        if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
     }
     if streets.ui_dragging&&session.request.is_none(){return}
     if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
@@ -85,13 +86,13 @@ pub fn project_tick(mut session:ResMut<ProjectSession>,mut streets:ResMut<Street
     if let Some(action)=session.request.take(){
         if matches!(action,ProjectAction::New|ProjectAction::Open|ProjectAction::Recover)&&session.dirty{session.confirm=Some(action);session.open=true;return}
         match action{
-            ProjectAction::Save=>{if let Some(bytes)=session.current.clone(){let path=PathBuf::from(session.path.trim());match atomic_save(&path,&bytes){Ok(())=>{session.saved=Some(bytes);session.dirty=false;session.confirm=None;session.message=format!("Saved {}",path.display());},Err(e)=>{session.message=format!("Save failed: {e}");session.dialog_action=ProjectAction::Save;session.open=true;}}}},
+            ProjectAction::Save=>{if let Some(bytes)=session.current.clone(){let requested=session.pending_path.take().unwrap_or_else(||session.path.clone());let path=PathBuf::from(requested.trim());match atomic_save(&path,&bytes){Ok(())=>{session.path=path.to_string_lossy().into_owned();session.saved=Some(bytes);session.dirty=false;session.confirm=None;session.message=format!("Saved {}",path.display());},Err(e)=>{session.message=format!("Save failed: {e}");session.dialog_action=ProjectAction::Save;session.open=true;}}}},
             ProjectAction::Open|ProjectAction::Recover=>{
-                let path=if action==ProjectAction::Recover{recovery_path()}else{PathBuf::from(session.path.trim())};
+                let path=if action==ProjectAction::Recover{recovery_path()}else{let requested=session.pending_path.take().unwrap_or_else(||session.path.clone());PathBuf::from(requested.trim())};
                 let loaded=std::fs::metadata(&path).map_err(|e|e.to_string()).and_then(|m|if m.len()>256*1024*1024{Err("Project exceeds 256 MiB".into())}else{std::fs::read(&path).map_err(|e|e.to_string())}).and_then(|bytes|ProjectData::decode(&bytes).map(|d|(d,bytes)));
-                match loaded{Ok((data,bytes))=>{data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.reset_history(bytes,action==ProjectAction::Open);session.message=format!("Opened {}",path.display());},Err(e)=>{session.message=format!("Open failed: {e}");session.dialog_action=ProjectAction::Open;session.open=true;}}
+                match loaded{Ok((data,bytes))=>{data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.reset_history(bytes,action==ProjectAction::Open);if action==ProjectAction::Open{session.path=path.to_string_lossy().into_owned();}session.message=format!("Opened {}",path.display());},Err(e)=>{session.message=format!("Open failed: {e}");session.dialog_action=ProjectAction::Open;session.open=true;}}
             },
-            ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.origin=None;import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.path=default_path().to_string_lossy().into_owned();session.message="New project".into();},
+            ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.origin=None;import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.pending_path=None;session.path=default_path().to_string_lossy().into_owned();session.message="New project".into();},
             ProjectAction::Undo|ProjectAction::Redo=>{
                 let next=if action==ProjectAction::Undo{session.undo.pop_back()}else{session.redo.pop()};
                 if let Some(bytes)=next{match ProjectData::decode(&bytes){Ok(data)=>{if let Some(old)=session.current.replace(bytes){if action==ProjectAction::Undo{session.redo.push(old);}else{session.undo.push_back(old);}}data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.dirty=session.saved.as_ref()!=session.current.as_ref();session.message=if action==ProjectAction::Undo{"Undo".into()}else{"Redo".into()};},Err(e)=>session.message=format!("History error: {e}")}}
