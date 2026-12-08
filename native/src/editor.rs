@@ -6,10 +6,10 @@ use std::sync::{mpsc,Mutex};
 #[derive(Resource)]
 pub struct ImportState{
     input:String,receiver:Option<Mutex<mpsc::Receiver<Result<(f64,f64,Osm),String>>>>,status:String,
-    pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
+    pub origin:Option<[f64;2]>,pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState{fn default()->Self{Self{input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+impl Default for ImportState{fn default()->Self{Self{input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
 fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
 fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
 fn coords(input:&str)->Option<(f64,f64)>{let mut it=input.split(',');let lat=it.next()?.trim().parse::<f64>().ok()?;let lon=it.next()?.trim().parse::<f64>().ok()?;if it.next().is_some()||!lat.is_finite()||!lon.is_finite()||lat.abs()>85.||lon.abs()>179.99{return None}Some((lat,lon))}
@@ -141,13 +141,13 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         if prism(&poly,h.clamp(2.,300.)).is_some(){imported_buildings.push((poly.clone(),h.clamp(2.,300.)));footprints.push(poly);buildings+=1;}
                     }else if let Some(kind)=tags.get("highway").or_else(||tags.get("railway")){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
-                        if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
+                        if poly.len()<2{continue} let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{id:new_id(),points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
                         roads+=1;
                     }
                 }
                 if buildings+roads>0{
                     for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();plan.existing_footprints=footprints;plan.imported_buildings=imported_buildings;
-                    orbit.target=Vec3::ZERO;orbit.distance=650.;
+                    state.origin=Some([lat,lon]);orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Imported {buildings} buildings / {roads} roads");
                 }else{state.status="No supported OSM geometry; previous scene retained".into();}
             }
