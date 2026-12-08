@@ -27,8 +27,10 @@ pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stall
 #[derive(Clone,Copy)]
 enum Pick{Zone(usize),Parking(usize),Structure(usize),Stop(usize),Street(usize),Boundary,Building(u64)}
 #[derive(Resource)]
-pub struct Planning{pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32}
-impl Default for Planning{fn default()->Self{Self{tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.}}}
+pub struct Planning{pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
+impl Default for Planning{fn default()->Self{Self{tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
+#[derive(Clone)]
+enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 pub struct PlanningData {
     zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,parking_ids:Vec<u64>,structures:Vec<Structure>,stops:Vec<Stop>,boundary:Vec<Vec2>,boundary_id:u64,
@@ -42,7 +44,7 @@ impl PlanningData {
 }
 impl Planning {
     pub fn snapshot(&self)->PlanningData{PlanningData{zones:self.zones.clone(),parking:self.parking.clone(),parking_ids:self.parking_ids.clone(),structures:self.structures.clone(),stops:self.stops.clone(),boundary:self.boundary.clone(),boundary_id:self.boundary_id,existing_footprints:self.existing_footprints.clone(),imported_buildings:self.imported_buildings.clone(),building_overrides:self.building_overrides.clone(),deleted_buildings:self.deleted_buildings.clone(),building_ids:self.building_ids.clone(),pinned:self.pinned.clone(),groups:self.groups.clone(),locked:self.locked.clone(),layer_mask:self.layer_mask}}
-    pub fn restore(&mut self,d:PlanningData){*self=Self{zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};}
+    pub fn restore(&mut self,d:PlanningData){let clipboard=std::mem::take(&mut self.clipboard);*self=Self{clipboard,zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};}
     fn object_id(&self,p:Pick,streets:&StreetEditor)->Option<u64>{match p{Pick::Street(i)=>streets.streets.get(i).map(|s|s.id),Pick::Zone(i)=>self.zones.get(i).map(|z|z.id),Pick::Structure(i)=>self.structures.get(i).map(|s|s.id),Pick::Stop(i)=>self.stops.get(i).map(|s|s.id),Pick::Parking(i)=>self.parking_ids.get(i).copied(),Pick::Boundary=>Some(self.boundary_id),Pick::Building(k)=>self.building_ids.get(&k).copied()}}
     fn pick_id(&self,id:u64,streets:&StreetEditor)->Option<Pick>{
         if let Some(i)=streets.streets.iter().position(|s|s.id==id){return Some(Pick::Street(i))}
@@ -56,6 +58,35 @@ impl Planning {
     fn selected_ids(&self,streets:&StreetEditor)->Vec<u64>{let mut ids=self.multi.clone();if let Some(id)=self.selected.and_then(|p|self.object_id(p,streets)){if !ids.contains(&id){ids.push(id);}}ids.retain(|id|self.pick_id(*id,streets).is_some());ids}
     fn is_locked(&self,streets:&StreetEditor)->bool{self.selected.and_then(|p|self.object_id(p,streets)).is_some_and(|id|self.locked.contains(&id))}
     pub fn duplicate_selected(&mut self,streets:&mut StreetEditor){self.transform_selection(streets,true);}
+    pub fn copy_selection(&mut self,streets:&StreetEditor){
+        let mut copied=vec![];
+        for id in self.selected_ids(streets){let Some(p)=self.pick_id(id,streets)else{continue};match p{
+            Pick::Street(i)=>copied.push(ClipboardObject::Street(streets.streets[i].clone())),
+            Pick::Zone(i)=>copied.push(ClipboardObject::Zone(self.zones[i].clone())),
+            Pick::Parking(i)=>copied.push(ClipboardObject::Parking(self.parking[i].clone())),
+            Pick::Structure(i)=>copied.push(ClipboardObject::Structure(self.structures[i].clone())),
+            Pick::Stop(i)=>copied.push(ClipboardObject::Stop(self.stops[i].clone())),
+            Pick::Building(k)=>if let Some(b)=self.buildings.iter().find(|b|b.key==k){let spec=self.building_overrides.get(&k).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));copied.push(ClipboardObject::Building(b.clone(),spec));},
+            Pick::Boundary=>{},
+        }}
+        self.clipboard=copied;self.notice=format!("Copied {} objects",self.clipboard.len());
+    }
+    pub fn paste_selection(&mut self,streets:&mut StreetEditor){
+        let mut ids=vec![];let offset=self.transform_delta;let mut objects=self.clipboard.clone();
+        // Install transport first so copied stops can snap to their copied corridor.
+        objects.sort_by_key(|o|match o{ClipboardObject::Street(_)=>0,ClipboardObject::Stop(_)=>2,_=>1});
+        for o in objects{let id=new_id();match o{
+            ClipboardObject::Street(mut s)=>{s.id=id;s.points.iter_mut().for_each(|p|*p+=offset);streets.streets.push(s);streets.dirty=true;},
+            ClipboardObject::Zone(mut z)=>{z.id=id;z.poly.iter_mut().for_each(|p|*p+=offset);self.zones.push(z);},
+            ClipboardObject::Parking(mut p)=>{p.iter_mut().for_each(|p|*p+=offset);self.parking.push(p);self.parking_ids.push(id);},
+            ClipboardObject::Structure(mut s)=>{s.id=id;s.a+=offset;s.b+=offset;self.structures.push(s);},
+            ClipboardObject::Stop(mut s)=>{let Some((p,_))=stop_location(s.p+offset,s.mode,streets)else{continue};s.id=id;s.p=p;self.stops.push(s);},
+            ClipboardObject::Building(mut b,spec)=>{b.footprint=map_poly(&b.footprint,|p|p+offset);if self.buildings.iter().any(|o|o.footprint.intersects(&b.footprint))||self.pinned.values().any(|o|o.footprint.intersects(&b.footprint))||road_obstacles(streets).iter().any(|o|o.intersects(&b.footprint)){continue}b.key=new_id();b.owner=None;b.imported=false;self.building_ids.insert(b.key,id);self.building_overrides.insert(b.key,spec);self.pinned.insert(b.key,b);},
+        }ids.push(id);}
+        if ids.len()>1{let group=new_id();for &id in &ids{self.groups.insert(id,group);}}
+        self.notice=format!("Pasted {} objects",ids.len());self.set_tool(PlanTool::Select);self.multi=ids;self.selected=None;self.dirty=true;
+    }
+
     fn transform_selection(&mut self,streets:&mut StreetEditor,copy:bool){
         let ids=self.selected_ids(streets);let delta=self.transform_delta;let angle=self.transform_angle.to_radians();let (sin,cos)=angle.sin_cos();
         // Transform around the combined selection centroid, not the global origin.
@@ -78,12 +109,13 @@ impl Planning {
     }
     pub fn selection_ui(&mut self,ui:&mut egui::Ui,streets:&mut StreetEditor){
         ui.collapsing("Layers / visibility",|ui|{for (bit,label) in [(1,"Streets"),(2,"Planning / infrastructure"),(4,"Buildings"),(8,"Terrain"),(16,"Fine details")]{let mut v=self.layer_mask&bit!=0;if ui.checkbox(&mut v,label).changed(){if v{self.layer_mask|=bit}else{self.layer_mask&=!bit}}}});
-        let ids=self.selected_ids(streets);if ids.is_empty(){return}
+        let ids=self.selected_ids(streets);if ids.is_empty(){if !self.clipboard.is_empty()&&ui.button("Paste ⌘V").clicked(){self.paste_selection(streets);}return}
         ui.separator();ui.label(format!("{} selected",ids.len()));
         if let Some(id)=self.selected.and_then(|p|self.object_id(p,streets)){ui.small(format!("Object ID {id}"));}
         ui.horizontal(|ui|{if ui.button("Lock").clicked(){self.locked.extend(ids.iter().copied());}if ui.button("Unlock").clicked(){for id in &ids{self.locked.remove(id);}}if ui.button("Clear selection").clicked(){self.clear_selection();self.multi.clear();}});
         ui.horizontal(|ui|{if ui.add_enabled(ids.len()>1,egui::Button::new("Group")).clicked(){let group=new_id();for &id in &ids{self.groups.insert(id,group);}}if ui.button("Ungroup").clicked(){for id in &ids{self.groups.remove(id);}}});
         if let Some(id)=ids.first(){if let Some(g)=self.groups.get(id).copied(){if ui.button("Select group").clicked(){self.multi=self.groups.iter().filter_map(|(&id,&group)|(group==g).then_some(id)).collect();}}}
+        ui.horizontal(|ui|{if ui.button("Copy ⌘C").clicked(){self.copy_selection(streets);}if ui.button("Paste ⌘V").clicked(){self.paste_selection(streets);}});
         ui.collapsing("Transform",|ui|{ui.add(egui::DragValue::new(&mut self.transform_delta.x).prefix("X ").suffix(" m"));ui.add(egui::DragValue::new(&mut self.transform_delta.y).prefix("Y ").suffix(" m"));ui.add(egui::DragValue::new(&mut self.transform_angle).prefix("Rotate ").suffix("°"));ui.horizontal(|ui|{if ui.button("Move / rotate").clicked(){self.transform_selection(streets,false);}if ui.button("Duplicate ⌘D").clicked(){self.transform_selection(streets,true);}});});
     }
 }
@@ -102,8 +134,15 @@ impl Planning{
         self.structures[index].a=start;self.structures[index].b=end;self.dirty=true;
     }
     pub fn clear(&mut self){*self=Self::default();}
-    pub fn delete(&mut self,streets:&mut StreetEditor){if self.is_locked(streets){self.notice="Object is locked".into();return}if let Some(p)=self.selected.take(){match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);self.parking_ids.remove(i);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);},Pick::Boundary=>self.boundary.clear(),Pick::Building(key)=>{self.deleted_buildings.insert(key);self.pinned.remove(&key);},Pick::Street(i)=>{if i<streets.streets.len(){streets.selected=Some(i);streets.delete();}}}self.dirty=true;}}
-    pub fn has_selection(&self)->bool{self.selected.is_some()}
+    pub fn delete(&mut self,streets:&mut StreetEditor){
+        let ids=self.selected_ids(streets);let mut removed=0;
+        for id in ids{if self.locked.contains(&id){continue}let Some(p)=self.pick_id(id,streets)else{continue};
+            match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);self.parking_ids.remove(i);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);},Pick::Boundary=>self.boundary.clear(),Pick::Building(key)=>{self.deleted_buildings.insert(key);self.pinned.remove(&key);},Pick::Street(i)=>{streets.selected=Some(i);streets.delete();}}
+            self.groups.remove(&id);removed+=1;
+        }
+        self.clear_selection();self.notice=format!("Deleted {removed} unlocked objects");self.dirty=true;
+    }
+    pub fn has_selection(&self)->bool{self.selected.is_some()||!self.multi.is_empty()}
     pub fn clear_selection(&mut self){self.selected=None;self.drag=None;self.multi.clear();}
     pub fn adopt_street(&mut self,streets:&mut StreetEditor){if let Some(i)=streets.selected{self.selected=Some(Pick::Street(i));self.set_tool(PlanTool::Select);}}
     fn vertices(&self,streets:&StreetEditor)->Vec<Vec2>{match self.selected{
@@ -217,7 +256,7 @@ fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
 pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
     if import.map_open{return}let plan=&mut *plan;let streets=&mut *streets;
     if !streets.keyboard_blocked{
-        if keys.just_pressed(KeyCode::KeyV){plan.set_tool(PlanTool::Select);streets.draft.clear();}
+        if keys.just_pressed(KeyCode::KeyV)&&!keys.pressed(KeyCode::SuperLeft)&&!keys.pressed(KeyCode::SuperRight)&&!keys.pressed(KeyCode::ControlLeft)&&!keys.pressed(KeyCode::ControlRight){plan.set_tool(PlanTool::Select);streets.draft.clear();}
         if keys.just_pressed(KeyCode::KeyM){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}
         if keys.just_pressed(KeyCode::Escape){plan.draft.clear();streets.draft.clear();plan.set_tool(PlanTool::Select);return}
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
@@ -242,7 +281,7 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){
             let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<8.{plan.drag=Some((j,points));return}}
         }
-        let picked=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan).or_else(||pick_building(r.origin,*r.direction,plan))).or_else(||pick_object(p,plan,streets));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);}else{plan.multi.push(id);}}}else{plan.multi.clear();}plan.selected=picked;streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
+        let picked=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan).or_else(||pick_building(r.origin,*r.direction,plan))).or_else(||pick_object(p,plan,streets));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);plan.selected=plan.multi.last().and_then(|&id|plan.pick_id(id,streets));}else{plan.multi.push(id);plan.selected=picked;}}}else{plan.multi.clear();plan.selected=picked;}streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
     }
     if plan.tool==PlanTool::Stop{
         if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{id:new_id(),p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Click a compatible street or rail corridor with enough platform length.".into();}return
@@ -754,7 +793,7 @@ fn object_list(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
         for i in 0..plan.parking.len(){if ui.button(format!("Parking {}",i+1)).clicked(){pick=Some(Pick::Parking(i));}}
         for i in 0..plan.stops.len(){if ui.button(format!("Stop {}",i+1)).clicked(){pick=Some(Pick::Stop(i));}}
         for (i,s) in streets.streets.iter().enumerate(){if ui.button(format!("{} · {}",i+1,s.name)).clicked(){pick=Some(Pick::Street(i));}}
-        if let Some(p)=pick{plan.selected=Some(p);plan.drag=None;}
+        if let Some(p)=pick{if ui.input(|i|i.modifiers.shift){if let Some(id)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&id){plan.multi.push(id);}}if let Some(id)=plan.object_id(p,streets){if !plan.multi.contains(&id){plan.multi.push(id);}}}else{plan.multi.clear();}plan.selected=Some(p);plan.drag=None;}
     });});
 }
 pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEditor){
