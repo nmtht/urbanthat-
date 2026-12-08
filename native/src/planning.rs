@@ -37,6 +37,9 @@ pub struct PlanningData {
     building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,
     groups:std::collections::BTreeMap<u64,u64>,locked:std::collections::BTreeSet<u64>,layer_mask:u8,
 }
+impl PlanningData {
+    pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||s.profile.rail>2)||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+}
 impl Planning {
     pub fn snapshot(&self)->PlanningData{PlanningData{zones:self.zones.clone(),parking:self.parking.clone(),parking_ids:self.parking_ids.clone(),structures:self.structures.clone(),stops:self.stops.clone(),boundary:self.boundary.clone(),boundary_id:self.boundary_id,existing_footprints:self.existing_footprints.clone(),imported_buildings:self.imported_buildings.clone(),building_overrides:self.building_overrides.clone(),deleted_buildings:self.deleted_buildings.clone(),building_ids:self.building_ids.clone(),pinned:self.pinned.clone(),groups:self.groups.clone(),locked:self.locked.clone(),layer_mask:self.layer_mask}}
     pub fn restore(&mut self,d:PlanningData){*self=Self{zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};}
@@ -67,7 +70,7 @@ impl Planning {
                 Pick::Structure(i)=>{let mut o=self.structures[i].clone();o.id=new;o.a=map(o.a);o.b=map(o.b);if copy{self.structures.push(o)}else{self.move_structure(i,o.a,o.b,streets)}},
                 Pick::Stop(i)=>{let mut o=self.stops[i].clone();let Some((q,_))=stop_location(map(o.p),o.mode,streets)else{continue};o.id=new;o.p=q;if copy{self.stops.push(o)}else{self.stops[i]=o}},
                 Pick::Boundary=>{if copy{continue}self.boundary=self.boundary.iter().copied().map(map).collect();},
-                Pick::Building(k)=>{let Some(mut b)=self.buildings.iter().find(|b|b.key==k).cloned()else{continue};let old_fp=b.footprint.clone();b.footprint=map_poly(&b.footprint,map);b.owner=None;b.imported=false;b.key=new_id();let spec=self.building_overrides.get(&k).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));if self.buildings.iter().any(|o|o.key!=k&&o.footprint.intersects(&b.footprint))||road_obstacles(streets).iter().any(|o|o.intersects(&b.footprint))||(copy&&old_fp.intersects(&b.footprint)){continue}if !copy{self.deleted_buildings.insert(k);self.pinned.remove(&k);}self.building_ids.insert(b.key,new);self.building_overrides.insert(b.key,spec);self.pinned.insert(b.key,b);},
+                Pick::Building(k)=>{let Some(mut b)=self.buildings.iter().find(|b|b.key==k).cloned()else{continue};let old_fp=b.footprint.clone();b.footprint=map_poly(&b.footprint,map);b.owner=None;b.imported=false;b.key=new_id();let spec=self.building_overrides.get(&k).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));if self.buildings.iter().any(|o|o.key!=k&&o.footprint.intersects(&b.footprint))||road_obstacles(streets).iter().any(|o|o.intersects(&b.footprint))||(copy&&old_fp.intersects(&b.footprint)){continue}if !copy{self.deleted_buildings.insert(k);self.pinned.remove(&k);}if !copy{self.building_ids.remove(&k);}self.building_ids.insert(b.key,new);self.building_overrides.insert(b.key,spec);self.pinned.insert(b.key,b);},
             }next.push(new);
         }
         self.multi=next;self.selected=None;self.dirty=true;
@@ -100,7 +103,7 @@ impl Planning{
     pub fn clear(&mut self){*self=Self::default();}
     pub fn delete(&mut self,streets:&mut StreetEditor){if self.is_locked(streets){self.notice="Object is locked".into();return}if let Some(p)=self.selected.take(){match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);self.parking_ids.remove(i);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);},Pick::Boundary=>self.boundary.clear(),Pick::Building(key)=>{self.deleted_buildings.insert(key);self.pinned.remove(&key);},Pick::Street(i)=>{if i<streets.streets.len(){streets.selected=Some(i);streets.delete();}}}self.dirty=true;}}
     pub fn has_selection(&self)->bool{self.selected.is_some()}
-    pub fn clear_selection(&mut self){self.selected=None;self.drag=None;}
+    pub fn clear_selection(&mut self){self.selected=None;self.drag=None;self.multi.clear();}
     pub fn adopt_street(&mut self,streets:&mut StreetEditor){if let Some(i)=streets.selected{self.selected=Some(Pick::Street(i));self.set_tool(PlanTool::Select);}}
     fn vertices(&self,streets:&StreetEditor)->Vec<Vec2>{match self.selected{
         Some(Pick::Street(i))=>streets.streets.get(i).map(|s|s.points.clone()).unwrap_or_default(),
@@ -238,7 +241,7 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){
             let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<8.{plan.drag=Some((j,points));return}}
         }
-        let picked=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan).or_else(||pick_building(r.origin,*r.direction,plan))).or_else(||pick_object(p,plan,streets));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);}else{plan.multi.push(id);}}}else{plan.multi.clear();}plan.selected=picked;streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
+        let picked=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan).or_else(||pick_building(r.origin,*r.direction,plan))).or_else(||pick_object(p,plan,streets));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);}else{plan.multi.push(id);}}}else{plan.multi.clear();}plan.selected=picked;streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
     }
     if plan.tool==PlanTool::Stop{
         if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{id:new_id(),p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Click a compatible street or rail corridor with enough platform length.".into();}return
@@ -288,7 +291,7 @@ impl BoxBatch{
     }
     fn append(&mut self,other:BoxBatch){let base=self.positions.len() as u32;self.positions.extend(other.positions);self.normals.extend(other.normals);self.indices.extend(other.indices.into_iter().map(|i|i+base));}
     fn spawn(self,c:&mut Commands,m:&mut Assets<Mesh>,material:Handle<StandardMaterial>){if self.indices.is_empty(){return}
-        let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_indices(Indices::U32(self.indices));c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
+        let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_indices(Indices::U32(self.indices));c.spawn((PlanMesh,BuildingVisual,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
     }
 }
 // Continuous swept rectangular section. Adjacent spans share vertices, with separate normals
@@ -472,7 +475,7 @@ fn extrude_building(p:&Polygon<f64>,height:f32,floor:f32,quality:u8,walls:&mut B
 fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<StandardMaterial>,center:Vec3,range:f32,high:bool){
     if batch.indices.is_empty(){return}
     let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,batch.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,batch.normals).with_inserted_indices(Indices::U32(batch.indices));
-    c.spawn((PlanMesh,if high{DetailLod::near(center,range)}else{DetailLod::medium(center,range)},Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));
+    let mut entity=c.spawn((PlanMesh,if high{DetailLod::near(center,range)}else{DetailLod::medium(center,range)},Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if range<=650.{entity.insert(BuildingVisual);}
 }
 #[derive(Default)]
 struct BuildingRenderCache{
@@ -693,6 +696,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             if streets.quality>0{for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);c.spawn((PlanMesh,Mesh3d(trunk.clone()),MeshMaterial3d(bark.clone()),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale))));c.spawn((PlanMesh,Mesh3d(crown.clone()),MeshMaterial3d(tree.clone()),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale)));}}
         }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}
+        if spec.morphology==Morphology::Point&&zm.buildings>0{footprints.clear();}
         if spec.morphology==Morphology::Point{
             // Exactly one building across all disconnected buildable components.
             footprints.sort_by(|a,b|b.unsigned_area().total_cmp(&a.unsigned_area()));footprints.truncate(1);
