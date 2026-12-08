@@ -54,11 +54,11 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
         ui.label("Bundled starter: 6 photographic materials · offline");ui.small("Unused downloaded presets use the nearest bundled surface until installed.");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
         ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
         ui.small(format!("Asset folder: {}",asset_root().display()));
-        if quality==0{ui.colored_label(egui::Color32::DARK_RED,"Low quality: scanned materials and trees are disabled. Switch to Medium or High.");}
+        if quality==0{ui.colored_label(ui.visuals().error_fg_color,"Low quality: scanned materials and trees are disabled. Switch to Medium or High.");}
         if pack.running{ui.add(egui::ProgressBar::new(pack.done as f32/pack.total.max(1) as f32).show_percentage());}
         ui.label(&pack.message);
         ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Download optional 1K pack")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Install 2K pack")).clicked(){pack.request=Some(true);}});
-        if !pack.errors.is_empty(){ui.collapsing(format!("Download errors ({})",pack.errors.len()),|ui|{egui::ScrollArea::vertical().max_height(130.).show(ui,|ui|{for e in &pack.errors{ui.colored_label(egui::Color32::DARK_RED,e);}});});}
+        if !pack.errors.is_empty(){ui.collapsing(format!("Download errors ({})",pack.errors.len()),|ui|{egui::ScrollArea::vertical().max_height(130.).show(ui,|ui|{for e in &pack.errors{ui.colored_label(ui.visuals().error_fg_color,e);}});});}
         ui.separator();
         egui::ScrollArea::vertical().max_height(510.).show(ui,|ui|{for (i,role) in ROLES.iter().enumerate(){ui.collapsing(*role,|ui|{
             let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){let slug=MATERIALS[j].1;let label=if complete_set(slug,"1k"){format!("{name} · downloaded")}else{format!("{name} · starter")};ui.selectable_value(&mut p.preset,j,label);}});

@@ -24,7 +24,7 @@ fn request_tile(state:&mut ImportState){
     let (x,y,z)=state.tile;let (tx,rx)=mpsc::channel();state.tile_rx=Some(Mutex::new(rx));state.map_status="Loading map…".into();state.texture=None;
     std::thread::spawn(move||{use std::io::Read;let url=format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");let result=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build().get(&url).set("User-Agent","UrbanThatNative/0.2 (https://github.com/nmtht/urbanthat-)").call().map_err(|e|e.to_string()).and_then(|r|{let mut b=vec![];r.into_reader().take(2_000_000).read_to_end(&mut b).map_err(|e|e.to_string())?;Ok(b)});let _=tx.send(result);});
 }
-fn section(ui:&mut egui::Ui,title:&str){ui.add_space(12.);ui.label(egui::RichText::new(title).size(12.).strong().color(egui::Color32::from_rgb(105,112,123)));ui.add_space(5.);}
+fn section(ui:&mut egui::Ui,title:&str){ui.add_space(12.);ui.label(egui::RichText::new(title).size(12.).strong());ui.add_space(5.);}
 pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
     let mut changed=false;
     section(ui,"CARRIAGEWAY");changed|=ui.checkbox(&mut p.fire_access,"Fire access / service drive").changed();if p.fire_access{ui.small("Design width depends on building height (3.5 / 4.2 / 6 m).");}
@@ -64,33 +64,34 @@ pub fn initialize_workspace_style(
 fn configure_workspace(ctx:&egui::Context){
     let mut fonts=egui::FontDefinitions::default();
     fonts.font_data.insert("manrope".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/Manrope.ttf")).into());
-    fonts.font_data.insert("garamond".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/EBGaramond-Italic.ttf")).into());
     fonts.font_data.insert("computer-modern".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/ComputerModern-Italic.ttf")).into());
     fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0,"manrope".into());
     fonts.families.insert(egui::FontFamily::Name("brand".into()),vec!["computer-modern".into(),"manrope".into()]);
-    fonts.families.insert(egui::FontFamily::Name("editorial".into()),vec!["garamond".into(),"manrope".into()]);
     ctx.set_fonts(fonts);
-    let mut style=(*ctx.style()).clone();style.visuals=egui::Visuals::light();
-    let ink=egui::Color32::from_rgb(27,30,32);let paper=egui::Color32::from_rgb(250,250,249);let line=egui::Color32::from_rgb(225,227,227);
-    style.visuals.override_text_color=Some(ink);style.visuals.panel_fill=paper;style.visuals.window_fill=egui::Color32::WHITE;
-    style.visuals.faint_bg_color=egui::Color32::from_rgb(243,244,244);style.visuals.extreme_bg_color=egui::Color32::WHITE;
-    style.visuals.selection.bg_fill=egui::Color32::from_rgb(218,234,252);style.visuals.selection.stroke=egui::Stroke::new(1.,egui::Color32::from_rgb(36,105,182));
-    style.visuals.widgets.inactive.bg_fill=egui::Color32::from_rgb(243,244,244);style.visuals.widgets.inactive.bg_stroke=egui::Stroke::new(1.,line);
-    style.visuals.widgets.hovered.bg_fill=egui::Color32::from_rgb(230,233,235);
-    style.visuals.widgets.active.bg_fill=egui::Color32::from_rgb(218,234,252);
-    style.visuals.widgets.noninteractive.bg_stroke=egui::Stroke::new(1.,line);
+
+    ctx.set_theme(egui::Theme::Dark);
+    let mut style = (*ctx.style()).clone();
+    let mut visuals = egui::Visuals::dark();
+    visuals.override_text_color = Some(egui::Color32::WHITE);
+    visuals.panel_fill = egui::Color32::BLACK;
+    visuals.window_fill = egui::Color32::BLACK;
+    visuals.extreme_bg_color = egui::Color32::BLACK;
+    visuals.faint_bg_color = egui::Color32::from_gray(15);
+    style.visuals = visuals;
     style.spacing.item_spacing=egui::vec2(8.,6.);style.spacing.button_padding=egui::vec2(9.,6.);style.spacing.interact_size.y=26.;
     style.text_styles.insert(egui::TextStyle::Body,egui::FontId::new(13.,egui::FontFamily::Proportional));
     style.text_styles.insert(egui::TextStyle::Button,egui::FontId::new(12.5,egui::FontFamily::Proportional));
     style.text_styles.insert(egui::TextStyle::Small,egui::FontId::new(11.,egui::FontFamily::Proportional));
-    style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::new(23.,egui::FontFamily::Name("editorial".into())));
+    style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::new(23.,egui::FontFamily::Proportional));
     ctx.set_style(style);
 }
 pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>){
     let ctx=contexts.ctx_mut();
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal(|ui|{
-            ui.menu_button(egui::RichText::new("urban that!").font(egui::FontId::new(26.,egui::FontFamily::Name("brand".into()))),|ui|{
+            let logo = egui::RichText::new("urban that!")
+                .font(egui::FontId::new(26., egui::FontFamily::Name("brand".into())));
+            egui::menu::menu_custom_button(ui, egui::Button::new(logo).frame(false), |ui|{
                 ui.set_min_width(245.);
                 ui.small("FILE");
                 if ui.button("New project                  ⌘N").clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}
@@ -109,7 +110,7 @@ pub fn workspace_ui(mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut 
                 ui.checkbox(&mut streets.snap_enabled,"Snap to geometry");ui.separator();ui.small(&project.message);
             });
             if project.dirty{ui.small("●");}
-            let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Untitled");ui.label(egui::RichText::new(name).small().color(egui::Color32::from_gray(110)));
+            let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Untitled");ui.small(name);
             ui.separator();
             if ui.add_enabled(project.can_undo(),egui::Button::new("↶").frame(false)).on_hover_text("Undo · ⌘Z").clicked(){project.request=Some(ProjectAction::Undo);}
             if ui.add_enabled(project.can_redo(),egui::Button::new("↷").frame(false)).on_hover_text("Redo · ⇧⌘Z").clicked(){project.request=Some(ProjectAction::Redo);}
