@@ -188,7 +188,7 @@ fn ramp_has_extra_crossing(points:&[Vec2],streets:&[Street])->bool {
 }
 
 pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,mut plan:ResMut<Planning>){
-    if import.map_open||plan.tool!=PlanTool::None{return}
+    if import.map_open||import.terrain_editor.owns_click()||plan.tool!=PlanTool::None{return}
     if !state.keyboard_blocked{
         for (k,t) in [(KeyCode::KeyV,Tool::Select),(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand),(KeyCode::KeyM,Tool::Vertex)]{if keys.just_pressed(k){state.set_tool(t);}}
         if keys.just_pressed(KeyCode::Delete)||keys.just_pressed(KeyCode::Backspace){state.delete();}

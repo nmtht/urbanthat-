@@ -284,7 +284,7 @@ fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
     }best
 }
 pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
-    if import.map_open{return}let plan=&mut *plan;let streets=&mut *streets;
+    if import.map_open||import.terrain_editor.owns_click(){return}let plan=&mut *plan;let streets=&mut *streets;
     if !streets.keyboard_blocked{
         if keys.just_pressed(KeyCode::KeyV)&&!keys.pressed(KeyCode::SuperLeft)&&!keys.pressed(KeyCode::SuperRight)&&!keys.pressed(KeyCode::ControlLeft)&&!keys.pressed(KeyCode::ControlRight){plan.set_tool(PlanTool::Select);streets.draft.clear();}
         if keys.just_pressed(KeyCode::KeyM){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}

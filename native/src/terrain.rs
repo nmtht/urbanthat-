@@ -120,17 +120,18 @@ struct GradePoint { fraction:f32, height:f32 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct TerrainProject {
+    #[serde(default)] reference:Option<f32>,
     grid: Option<HeightGrid>,
     grades: BTreeMap<u64,Vec<GradePoint>>,
 }
 
 impl TerrainProject {
-    pub fn demo()->Self {Self{grid:Some(HeightGrid::demo()),grades:Default::default()}}
+    pub fn demo()->Self {Self{reference:None,grid:Some(HeightGrid::demo()),grades:Default::default()}}
     fn height(&self,p:Vec2,origin:Option<[f64;2]>)->Option<f32>{
         self.grid.as_ref().map_or(Some(0.),|grid|grid.sample(p,origin))
     }
     pub fn valid(&self)->bool {
-        self.grid.as_ref().is_none_or(HeightGrid::valid)&&self.grades.values().all(|grade|
+        self.reference.is_none_or(f32::is_finite)&&self.grid.as_ref().is_none_or(HeightGrid::valid)&&self.grades.values().all(|grade|
             (2..=24).contains(&grade.len())&&grade.first().is_some_and(|p|p.fraction==0.)
                 &&grade.last().is_some_and(|p|p.fraction==1.)&&grade.iter().all(|p|p.height.is_finite())
                 &&grade.windows(2).all(|p|p[0].fraction<p[1].fraction))
@@ -211,10 +212,84 @@ pub struct TerrainEditor {
     spacing:f64,
     receiver:Option<Mutex<mpsc::Receiver<Result<HeightGrid,String>>>>,
     status:String,
+    picking:bool,
+    consumed:bool,
+    section:Vec<Vec2>,
 }
 
 impl TerrainEditor {
-    pub fn cancel_pending(&mut self){ self.receiver=None; }
+    pub fn cancel_pending(&mut self){
+        self.receiver=None;self.picking=false;self.section.clear();
+    }
+    pub fn owns_click(&self)->bool { self.picking||self.consumed }
+}
+
+fn ground_hit(terrain:&TerrainProject,origin:Option<[f64;2]>,ray:Vec3,direction:Vec3)->Option<Vec2>{
+    let Some(grid)=&terrain.grid else {
+        if direction.y.abs()<0.00001{return None;}
+        let t=-ray.y/direction.y;
+        let p=ray+direction*t;
+        return (t>=0.).then_some(Vec2::new(p.x,p.z));
+    };
+    let p0=grid.world(0,0,origin);
+    let p1=grid.world(grid.size[0]-1,grid.size[1]-1,origin);
+    let (lo_y,hi_y)=grid.samples.iter().flatten().fold((f32::INFINITY,f32::NEG_INFINITY),|(lo,hi),&h|(lo.min(h),hi.max(h)));
+    let mut enter=0_f32; let mut exit=f32::INFINITY;
+    for (p,d,lo,hi) in [(ray.x,direction.x,p0.x,p1.x),(ray.y,direction.y,lo_y-0.1,hi_y+0.1),(ray.z,direction.z,p0.y,p1.y)]{
+        if d.abs()<0.000001{if p<lo||p>hi{return None;}continue;}
+        let (a,b)=((lo-p)/d,(hi-p)/d);
+        enter=enter.max(a.min(b));exit=exit.min(a.max(b));
+    }
+    if enter>exit||!exit.is_finite(){return None;}
+    let difference=|t:f32|{let p=ray+direction*t;grid.sample(Vec2::new(p.x,p.z),origin).map(|height|p.y-height)};
+    let mut previous=None;
+    for i in 0..=512{
+        let t=enter+(exit-enter)*i as f32/512.;
+        let Some(y)=difference(t) else{previous=None;continue;};
+        if let Some((mut a,old))=previous{
+            if old>=0.&&y<=0.{
+                let mut b=t;
+                for _ in 0..16{
+                    let mid=(a+b)*0.5;
+                    if difference(mid)?>0. {a=mid;}else{b=mid;}
+                }
+                let p=ray+direction*((a+b)*0.5);
+                return Some(Vec2::new(p.x,p.z));
+            }
+        }
+        previous=Some((t,y));
+    }
+    None
+}
+
+pub fn terrain_section_input(
+    mut import:ResMut<ImportState>,streets:Res<StreetEditor>,mouse:Res<ButtonInput<MouseButton>>,
+    keys:Res<ButtonInput<KeyCode>>,windows:Query<&Window,With<bevy::window::PrimaryWindow>>,
+    camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,
+){
+    import.terrain_editor.consumed=false;
+    if !import.terrain_editor.open{import.terrain_editor.picking=false;}
+    if !import.terrain_editor.picking{return;}
+    if keys.just_pressed(KeyCode::Escape) {
+        import.terrain_editor.picking=false;
+        import.terrain_editor.consumed=true;
+        return;
+    }
+    if import.map_open||streets.ui_blocked||!mouse.just_pressed(MouseButton::Left)||mouse.pressed(MouseButton::Right){return;}
+    import.terrain_editor.consumed=true;
+    let hit=windows.get_single().ok().and_then(|w|w.cursor_position()).and_then(|cursor|{
+        let (camera,transform)=camera.get_single().ok()?;
+        let ray=camera.viewport_to_world(transform,cursor).ok()?;
+        ground_hit(&import.terrain,import.origin,ray.origin,*ray.direction)
+    });
+    let editor=&mut import.terrain_editor;
+    if let Some(point)=hit{
+        if editor.section.first().is_none_or(|p|point.distance(*p)>0.5){editor.section.push(point);}
+        editor.picking=editor.section.len()<2;
+        editor.status=if editor.picking{"Click the second section point.".into()}else{"Terrain section ready.".into()};
+    }else{
+        editor.status="Click a visible point within the terrain coverage.".into();
+    }
 }
 
 fn station(points:&[Vec2],f:f32)->Vec2{
@@ -274,7 +349,11 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
     if let Some(result)=completed{
         import.terrain_editor.receiver=None;
         match result {
-            Ok(grid)=>{
+            Ok(mut grid)=>{
+                let reference=*import.terrain.reference.get_or_insert(grid.datum);
+                let delta=grid.datum-reference;
+                grid.samples.iter_mut().flatten().for_each(|height|*height+=delta);
+                grid.datum=reference;
                 // Georeferenced data align to the current map. With no map origin yet, use the tile center.
                 if import.origin.is_none(){import.origin=grid.anchor();}
                 let lo=grid.world(0,0,import.origin);
@@ -283,6 +362,8 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
                 orbit.target=Vec3::new(mid.x,0.,mid.y);
                 orbit.distance=(hi-lo).length().clamp(50.,9000.)*0.68;
                 import.terrain.grid=Some(grid);
+                import.terrain_editor.section.clear();
+                import.terrain_editor.picking=false;
                 import.terrain_revision=import.terrain_revision.wrapping_add(1);
                 import.terrain_editor.status="Elevation model loaded".into();
             }
@@ -302,12 +383,14 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
         ui.add_enabled_ui(idle,|ui|{
             ui.horizontal(|ui|{
                 if ui.button("Load starter terrain").clicked(){
-                    terrain.grid=Some(HeightGrid::demo());
+                    let mut demo=HeightGrid::demo();
+                    demo.datum=terrain.reference.unwrap_or(0.);
+                    terrain.grid=Some(demo);editor.section.clear();editor.picking=false;
                     import.terrain_revision=import.terrain_revision.wrapping_add(1);
                     orbit.target=Vec3::ZERO;orbit.distance=740.;
                 }
                 if ui.button("Use flat ground").clicked(){
-                    terrain.grid=None;import.terrain_revision=import.terrain_revision.wrapping_add(1);
+                    terrain.grid=None;editor.section.clear();editor.picking=false;import.terrain_revision=import.terrain_revision.wrapping_add(1);
                 }
             });
             ui.text_edit_singleline(&mut editor.file).on_hover_text("Path to a local DEM GeoTIFF");
@@ -326,6 +409,17 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
         });
         if !editor.status.is_empty(){ui.small(&editor.status);}
         ui.separator();
+        if ui.button("Draw terrain section…").clicked(){
+            editor.section.clear();editor.picking=true;editor.status="Click two points on the terrain. Esc cancels.".into();
+        }
+        if editor.section.len()==2{
+            let (a,b)=(editor.section[0],editor.section[1]);
+            let datum=terrain.reference.unwrap_or(0.);
+            let samples:Vec<_>=(0..=96).map(|i|terrain.height(a.lerp(b,i as f32/96.),origin)).collect();
+            egui::CollapsingHeader::new("Terrain section").default_open(true).show(ui,|ui|profile_plot(ui,&samples,None,datum,a.distance(b)));
+            if ui.small_button("Clear section").clicked(){editor.section.clear();}
+        }
+        ui.separator();
         if streets.streets.is_empty()&&ui.button("Add sample street").clicked(){
             let grid=terrain.grid.as_ref();
             let axis=grid.map_or([Vec2::new(-220.,0.),Vec2::new(220.,0.)],|grid|{
@@ -343,7 +437,7 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
         let id=street.id;
         let length=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();
         let samples:Vec<_>=(0..=96).map(|i|terrain.height(station(&street.points,i as f32/96.),origin)).collect();
-        let datum=terrain.grid.as_ref().map_or(0.,|grid|grid.datum);
+        let datum=terrain.reference.unwrap_or(0.);
         ui.heading(&street.name);
         profile_plot(ui,&samples,terrain.grades.get(&id).map(Vec::as_slice),datum,length);
         if samples.iter().any(Option::is_none){ui.small("Gaps in the green line indicate missing elevation data.");}
@@ -410,6 +504,15 @@ pub fn update_terrain_surface(
 
 pub fn preview_grade(import:Res<ImportState>,streets:Res<StreetEditor>,mut gizmos:Gizmos){
     if !import.terrain_editor.open{return;}
+    if let [a,b]=import.terrain_editor.section.as_slice(){
+        let sample=|i:f32|{
+            let p=a.lerp(*b,i/96.);
+            import.terrain.height(p,import.origin).map(|y|Vec3::new(p.x,y+0.45,p.y))
+        };
+        for i in 0..96 {
+            if let (Some(a),Some(b))=(sample(i as f32),sample((i+1) as f32)){gizmos.line(a,b,Color::srgb(0.12,0.72,0.95));}
+        }
+    }
     let Some(street)=streets.selected.and_then(|i|streets.streets.get(i))else{return;};
     let ground=|f|{let p=station(&street.points,f);import.terrain.height(p,import.origin).map(|y|Vec3::new(p.x,y+0.20,p.y))};
     let grade=import.terrain.grades.get(&street.id);
@@ -457,5 +560,8 @@ mod tests {
         assert!(decoded.valid());
         assert_eq!(design(&decoded.grades[&42],0.5),5.);
         assert_ne!(decoded.height(Vec2::ZERO,None),decoded.height(Vec2::splat(100.),None));
+        let p=ground_hit(&decoded,None,Vec3::new(73.,80.,-32.),Vec3::NEG_Y).unwrap();
+        assert_eq!(p,Vec2::new(73.,-32.));
+        assert!(ground_hit(&decoded,None,Vec3::new(730.,80.,-32.),Vec3::NEG_Y).is_none());
     }
 }
