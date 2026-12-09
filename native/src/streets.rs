@@ -77,7 +77,7 @@ impl Profile {
 #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Street {pub id:u64,pub points:Vec<Vec2>,pub profile:Profile,pub name:String,pub layer:i32}
 #[derive(Clone,Copy,PartialEq,Eq,Default)]
-pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex}
+pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex,Ramp}
 #[derive(Resource)]
 pub struct StreetEditor{
     pub junction_edits: Vec<JunctionEdit>,
@@ -101,7 +101,8 @@ impl StreetEditor{
     pub fn redo(&mut self){if let Some(next)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.streets,next));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     pub fn set_tool(&mut self,tool:Tool){if self.tool!=tool{self.tool=tool;self.draft.clear();self.drag_vertex=None;}}
     pub fn delete(&mut self){if let Some(i)=self.selected.take(){self.checkpoint();self.streets.remove(i);self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
-    fn add(&mut self,mut points:Vec<Vec2>){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{id:new_id(),points,profile:self.default_profile.clone(),name:format!("Street {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
+    fn add(&mut self,points:Vec<Vec2>){self.add_with_profile(points,self.default_profile.clone());}
+    fn add_with_profile(&mut self,mut points:Vec<Vec2>,profile:Profile){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{id:new_id(),points,profile,name:format!("Street {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
 }
 #[derive(Component)]pub struct StreetMesh;
 #[derive(Component)]pub struct StreetLight;
@@ -161,6 +162,31 @@ fn quadratic(a:Vec2,mid:Vec2,b:Vec2)->Vec<Vec2>{
 fn smooth(mut p:Vec<Vec2>)->Vec<Vec2>{
     for _ in 0..2{if p.len()<3{break}let mut q=vec![p[0]];for w in p.windows(2){q.push(w[0].lerp(w[1],0.25));q.push(w[0].lerp(w[1],0.75));}q.push(*p.last().unwrap());p=q;}p
 }
+fn ramp_profile() -> Profile {
+    Profile {road_class:RoadClass::Access,direction:Direction::Forward,lanes:1,lane_width:3.75,sidewalk:0.,lamps:false,..default()}
+}
+
+fn ramp_endpoint(p:Vec2,streets:&[Street],radius:f32)->Option<(u64,Vec2)> {
+    streets.iter().filter(|s|s.layer==0&&s.profile.band_count(BandKind::Travel)>0)
+        .flat_map(|s|s.points.windows(2).map(move |w|(s.id,closest(p,w[0],w[1]))))
+        .filter(|(_,q)|p.distance(*q)<=radius)
+        .min_by(|(_,a),(_,b)|p.distance_squared(*a).total_cmp(&p.distance_squared(*b)))
+}
+
+fn ramp_has_extra_crossing(points:&[Vec2],streets:&[Street])->bool {
+    let (Some(start),Some(end))=(points.first(),points.last()) else {return true};
+    streets.iter().filter(|street|street.layer==0).any(|street|{
+        street.points.windows(2).any(|road|{
+            points.windows(2).any(|ramp|{
+                crossing(ramp[0],ramp[1],road[0],road[1]).is_some_and(|(t,_)|{
+                    let p=ramp[0].lerp(ramp[1],t);
+                    p.distance(*start)>0.5&&p.distance(*end)>0.5
+                })
+            })
+        })
+    })
+}
+
 pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,mut plan:ResMut<Planning>){
     if import.map_open||plan.tool!=PlanTool::None{return}
     if !state.keyboard_blocked{
@@ -174,13 +200,36 @@ pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:
         let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;let d=ray.direction.y;if d.abs()<0.00001{return None}let k=-ray.origin.y/d;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))
     });
     let over_ui=state.ui_blocked;
-    state.hover=if over_ui{None}else{pointer.map(|p|plan.snap_transport(p,&state))};
+    state.hover=if over_ui{None}else{pointer.and_then(|p|{
+        if state.tool!=Tool::Ramp {Some(plan.snap_transport(p,&state))}
+        else if state.draft.len()==1 {Some(p)}
+        else {ramp_endpoint(p,&state.streets,state.snap_radius.max(6.)).map(|(_,q)|q)}
+    })};
     if !over_ui&&!mouse.pressed(MouseButton::Right){
         if let Some(p)=pointer{
             if mouse.just_pressed(MouseButton::Left){
                 match state.tool{
                     Tool::Select=>{state.selected=select(p,&state.streets);},
                     Tool::Line|Tool::Curve=>{let q=state.snap_point(p,None,false);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);plan.adopt_street(&mut state);}},
+                    Tool::Ramp=>{
+                        if state.draft.len()==1 { state.draft.push(p); }
+                        else if let Some((id,end))=ramp_endpoint(p,&state.streets,state.snap_radius.max(6.)) {
+                            if state.draft.is_empty(){state.draft.push(end);}
+                            else {
+                                let (start,via)=(state.draft[0],state.draft[1]);
+                                let source=ramp_endpoint(start,&state.streets,0.2).map(|(id,_)|id);
+                                let points=quadratic(start,via,end);
+                                if source.is_none()||source==Some(id)||start.distance(end)<8.||ramp_has_extra_crossing(&points,&state.streets) {
+                                    plan.notice="Ramp must join two different streets without an intermediate crossing.".into();
+                                } else {
+                                    state.draft.clear();
+                                    state.add_with_profile(points,ramp_profile());
+                                    plan.adopt_street(&mut state);
+                                    plan.notice="One-way ramp connected from start to end.".into();
+                                }
+                            }
+                        } else {plan.notice="Click near an existing motor street to connect the ramp.".into();}
+                    },
                     Tool::Freehand=>{state.draft=vec![state.snap_point(p,None,false)];},
                     Tool::Vertex=>{if let Some(i)=state.selected{let idx=state.streets[i].points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))).map(|(i,_)|i);if let Some(j)=idx{if state.streets[i].points[j].distance(p)<8.{state.checkpoint();state.drag_vertex=Some(j);}}}else{state.selected=select(p,&state.streets);state.dirty=true;}}
                 }
@@ -198,8 +247,9 @@ pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizm
     if plan.tool!=PlanTool::None{return}
     let color=Color::srgb(0.1,0.65,1.);let pos=|p:Vec2|Vec3::new(p.x,0.35,p.y);
     let mut p=state.draft.clone();if let Some(h)=state.hover{if !p.is_empty()&&state.tool!=Tool::Freehand{p.push(h);}}
-    if state.tool==Tool::Curve&&p.len()==3{p=quadratic(p[0],p[1],p[2]);}
-    for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);gizmos.line(pos(w[0]),pos(w[1]),color);for side in state.default_profile.bounds(){gizmos.line(pos(w[0]+n*side),pos(w[1]+n*side),color);}}
+    if matches!(state.tool,Tool::Curve|Tool::Ramp)&&p.len()==3{p=quadratic(p[0],p[1],p[2]);}
+    let widths=if state.tool==Tool::Ramp{ramp_profile().bounds()}else{state.default_profile.bounds()};
+    for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);gizmos.line(pos(w[0]),pos(w[1]),color);for side in widths{gizmos.line(pos(w[0]+n*side),pos(w[1]+n*side),color);}}
     if let Some(h)=state.hover{if state.snap_enabled{let q=pos(h);gizmos.line(q-Vec3::X*0.65,q+Vec3::X*0.65,color);gizmos.line(q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
     if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
     if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);gizmos.line(p-Vec3::X*0.8,p+Vec3::X*0.8,color);gizmos.line(p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
@@ -629,7 +679,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             }
             if let Some((_,target))=node.edit.as_ref().and_then(|edit|edit.turn_lanes.iter().find(|(from,_)|Some(*from)==arm.key)) {
                 if let Some(exit)=node.arms.iter().find(|a|a.key==Some(*target)&&a.outbound) {
-                    let side=-d.perp_dot(exit.d).signum();
+                    let side=d.perp_dot(exit.d).signum();
                     let lane=arm.incoming_lanes.iter().copied().max_by(|a,b|(side*a).total_cmp(&(side*b)));
                     if let Some(lane)=lane.filter(|_|arm.incoming_lanes.len()>=2&&arm.inbound) {
                         let p=node.p+d*(reach+3.8)+n*lane;
@@ -899,5 +949,21 @@ fn junction_edits_follow_the_same_approaches_and_shape_the_corner() {
     assert_eq!(apply_junction_edits(&mut build(&b),std::slice::from_ref(&edit)),0);
     b.layer = 1;
     assert_eq!(apply_junction_edits(&mut build(&b),std::slice::from_ref(&edit)),1);
+}
+
+#[test]
+fn one_way_approaches_and_ramp_connections_respect_direction_and_level() {
+    let profile=Profile{direction:Direction::Forward,lanes:2,..default()};
+    assert!(Arm::new(Vec2::X,&profile,false).outbound);
+    assert!(!Arm::new(Vec2::X,&profile,false).inbound);
+    assert!(Arm::new(Vec2::NEG_X,&profile,true).inbound);
+    assert!(!Arm::new(Vec2::NEG_X,&profile,true).outbound);
+    let at_grade=Street{id:7,name:"Test".into(),points:vec![Vec2::new(0.,-5.),Vec2::new(0.,5.)],profile,layer:0};
+    let mut elevated=at_grade.clone();
+    elevated.layer=1;
+    assert!(ramp_endpoint(Vec2::ZERO,std::slice::from_ref(&elevated),1.).is_none());
+    assert_eq!(ramp_endpoint(Vec2::ZERO,std::slice::from_ref(&at_grade),1.),Some((7,Vec2::ZERO)));
+    assert!(ramp_has_extra_crossing(&[Vec2::new(-8.,0.),Vec2::new(8.,0.)],&[at_grade]));
+    assert!(!ramp_has_extra_crossing(&[Vec2::new(-8.,0.),Vec2::new(8.,0.)],&[elevated]));
 }
 }
