@@ -573,7 +573,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                 while t+2.<hi{for lane in 1..p.lanes{let left=p.lanes/2;let mut o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0{if lane==left{continue}o=if lane<left{-p.rail_width()/2.-(left-lane) as f32*p.lane_width}else{p.rail_width()/2.+(lane-left) as f32*p.lane_width};}ribbon(&mut batches[5],a+d*t,a+d*(t+2.),n,n,o-0.055,o+0.055,0.145);}t+=7.;}
                 if p.parking>0.5{let mut t=((offset+lo)/6.).ceil()*6.-offset;while t+0.15<hi{for side in [-1.,1.]{let l=(side*core).min(side*(core+p.parking));let r=(side*core).max(side*(core+p.parking));ribbon(&mut batches[5],a+d*t,a+d*(t+0.12),n,n,l,r,0.145);}t+=6.;}}
                 }
-                if state.quality > 0 && !planting.is_empty() {
+                if !planting.is_empty() {
                     let mut t = ((offset + lo + 3.0) / 12.0).ceil() * 12.0 - offset;
                     while t < hi - 3.0 {
                         for &(lateral, width) in &planting {
@@ -623,7 +623,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             offset+=len;
         }
     }
-    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mut mat=library.material(&env.visual,role,state.quality,rgb,0.92);if mat.base_color_texture.is_none()&&state.quality==2&&env.visual.enabled{let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();mat.base_color_texture=Some(tex);}materials.add(mat)}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
+    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if state.quality==0&&matches!(idx,5|9){continue}if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mut mat=library.material(&env.visual,role,state.quality,rgb,0.92);if mat.base_color_texture.is_none()&&state.quality==2&&env.visual.enabled{let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();mat.base_color_texture=Some(tex);}materials.add(mat)}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
 }
 fn draw_cross_section(
     batches: &mut [Batch; 11],

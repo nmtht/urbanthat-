@@ -22,7 +22,7 @@ impl VisualLibrary{
     pub fn invalidate(&mut self){self.loaded=None;}
     pub fn load(&mut self,server:&AssetServer,settings:&VisualSettings,quality:u8)->bool{
         let presets=std::array::from_fn(|i|settings.surfaces[i].preset);let key=(quality,settings.enabled,settings.hdri,settings.tree_models,presets);if self.loaded==Some(key){return false}self.loaded=Some(key);self.generation=self.generation.wrapping_add(1);self.maps.clear();self.trees=None;self.fir=None;self.diffuse=None;self.specular=None;
-        for (i,(_,slug)) in MATERIALS.iter().enumerate(){if quality==0||!settings.enabled||!presets.contains(&i){continue}let high=quality==2&&(["jpg","png"].into_iter().any(|e|asset_exists(&format!("materials/{slug}/2k/diff.{e}"))));{
+        for (i,(_,slug)) in MATERIALS.iter().enumerate(){if quality<2||!settings.enabled||!presets.contains(&i){continue}let high=quality==2&&(["jpg","png"].into_iter().any(|e|asset_exists(&format!("materials/{slug}/2k/diff.{e}"))));{
             let folder=format!("materials/{slug}/{}",if high{"2k"}else{"1k"});
             let image_path=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("{folder}/{kind}.{ext}")).find(|path|asset_exists(path));let starter=["asphalt","paving","grass","brick","concrete","plaster","concrete","paving","brick","plaster","paving","concrete"][i];let bundled=|kind:&str|["jpg","png"].into_iter().map(|ext|format!("starter/{starter}/{kind}.{ext}")).find(|path|asset_exists(path));let external=image_path("diff");let is_external=external.is_some();let Some(color)=external.or_else(||bundled("diff"))else{continue};
             let load=|path:String,srgb:bool|server.load_with_settings(path,move|s:&mut ImageLoaderSettings|{s.is_srgb=srgb;s.sampler=ImageSampler::Descriptor(ImageSamplerDescriptor{address_mode_u:ImageAddressMode::Repeat,address_mode_v:ImageAddressMode::Repeat,..ImageSamplerDescriptor::linear()});});
@@ -34,7 +34,7 @@ impl VisualLibrary{
         true
     }
     pub fn material(&self,settings:&VisualSettings,role:usize,quality:u8,rgb:[f32;3],rough:f32)->StandardMaterial{
-        let p=&settings.surfaces[role.min(7)];let maps=if settings.enabled&&quality>0{self.maps.get(&(p.preset,quality==2)).or_else(||self.maps.get(&(p.preset,false)))}else{None};
+        let p=&settings.surfaces[role.min(7)];let maps=if settings.enabled&&quality==2{self.maps.get(&(p.preset,quality==2)).or_else(||self.maps.get(&(p.preset,false)))}else{None};
         let Some(m)=maps else{return StandardMaterial{base_color:Color::srgb(rgb[0]*p.tint[0],rgb[1]*p.tint[1],rgb[2]*p.tint[2]),perceptual_roughness:(rough*p.roughness).clamp(0.09,1.),..default()}};
         StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:m.normal.clone(),metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:if m.arm.is_some(){p.roughness.clamp(0.09,1.)}else{(rough*p.roughness).clamp(0.09,1.)},uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
     }
@@ -54,7 +54,7 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
         ui.label("Bundled starter: 6 photographic materials · offline");ui.small("Unused downloaded presets use the nearest bundled surface until installed.");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
         ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
         ui.small(format!("Asset folder: {}",asset_root().display()));
-        if quality==0{ui.colored_label(ui.visuals().error_fg_color,"Low quality: scanned materials and trees are disabled. Switch to Medium or High.");}
+        if quality==0{ui.colored_label(ui.visuals().error_fg_color,"Low quality displays building and tree masses. Switch to High for scanned materials.");}
         if pack.running{ui.add(egui::ProgressBar::new(pack.done as f32/pack.total.max(1) as f32).show_percentage());}
         ui.label(&pack.message);
         ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Download optional 1K pack")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Install 2K pack")).clicked(){pack.request=Some(true);}});
@@ -99,6 +99,11 @@ pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSetting
     let deciduous=library.trees.clone().map(|h|(h,library.tree_cost));let conifer=library.fir.clone().map(|h|(h,library.fir_cost));
     let model=if quality>0&&settings.tree_models{if hash>0.65{conifer.or(deciduous)}else{deciduous.or(conifer)}}else{None};
     let mut parent=c.spawn((Transform::default(),Visibility::Inherited));if street{parent.insert(StreetMesh);}else{parent.insert(PlanMesh);}let root=parent.id();
+    if quality==0 {
+        let proxy=c.spawn((Mesh3d(crown),MeshMaterial3d(leaves),crown_transform)).id();
+        c.entity(root).add_children(&[proxy]);
+        return;
+    }
     let a=c.spawn((Mesh3d(trunk),MeshMaterial3d(bark),trunk_transform)).id();
     let b=c.spawn((Mesh3d(crown),MeshMaterial3d(leaves),crown_transform)).id();
     c.entity(root).add_children(&[a,b]);

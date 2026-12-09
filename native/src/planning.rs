@@ -41,14 +41,14 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
 pub fn seed_visual_test(plan:&mut Planning){
     let quad=|x:f32,z:f32,w:f32,d:f32|vec![Vec2::new(x,z),Vec2::new(x+w,z),Vec2::new(x+w,z+d),Vec2::new(x,z+d)];
     plan.imported_buildings=vec![(quad(-35.,14.,21.,15.),15.),(quad(-9.,14.,20.,16.),19.),(quad(16.,14.,20.,18.),12.)];
     plan.existing_footprints=plan.imported_buildings.iter().map(|(p,_)|p.clone()).collect();
-    for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){let key=building_key(&poly(p),true);let mut spec=BuildingSpec::new(5,0);spec.style=[1,2,4][i];plan.building_overrides.insert(key,spec);}
+    for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){let key=building_key(&poly(p),true);let mut spec=BuildingSpec::new(5,0);spec.style=[1,2,4][i];spec.floors[0]=1;spec.facade_floors.insert(2,((i+2)%5*3+2) as u8);plan.building_overrides.insert(key,spec);}
     plan.zones.push(Zone{id:new_id(),poly:quad(-37.,-43.,74.,29.),spec:ZoneSpec{tree_spacing:8.,..ZoneSpec::preset(LandUse::Park)}});
     plan.parking.push(quad(-39.,32.,62.,28.));
     plan.parking_ids.push(new_id());
@@ -531,7 +531,7 @@ fn add_quad(batch:&mut BoxBatch,mut p:[Vec3;4],normal:Vec3){
     if (p[1]-p[0]).cross(p[2]-p[0]).dot(normal)<0.{p.swap(1,3);}
     let k=batch.positions.len() as u32;batch.positions.extend(p.map(|p|p.to_array()));batch.normals.extend([normal.to_array();4]);batch.indices.extend([k,k+1,k+2,k,k+2,k+3]);
 }
-fn extrude_building(p:&Polygon<f64>,height:f32,floor:f32,quality:u8,walls:&mut BoxBatch,roof:&mut BoxBatch,glass:&mut BoxBatch){
+fn extrude_building(p:&Polygon<f64>,height:f32,walls:&mut BoxBatch,roof:&mut BoxBatch){
     let mut pts=ring_points(p.exterior());let mut holes=vec![];for ring in p.interiors(){holes.push(pts.len());pts.extend(ring_points(ring));}
     let xy=pts.iter().flat_map(|p|[p.x as f64,p.y as f64]).collect::<Vec<_>>();
     if let Ok(ix)=earcutr::earcut(&xy,&holes,2){for t in ix.chunks_exact(3){let q=|i:usize|Vec3::new(pts[i].x,height,pts[i].y);let a=q(t[0]);let mut b=q(t[1]);let mut c=q(t[2]);if (b-a).cross(c-a).y<0.{std::mem::swap(&mut b,&mut c);}let k=roof.positions.len() as u32;roof.positions.extend([a.to_array(),b.to_array(),c.to_array()]);roof.normals.extend([[0.,1.,0.];3]);roof.indices.extend([k,k+1,k+2]);}}
@@ -539,7 +539,7 @@ fn extrude_building(p:&Polygon<f64>,height:f32,floor:f32,quality:u8,walls:&mut B
         let area:f32=(0..v.len()).map(|j|v[j].perp_dot(v[(j+1)%v.len()])).sum();let sign=if (area>0.)==(i==0){1.}else{-1.};
         for j in 0..v.len(){let a=v[j];let b=v[(j+1)%v.len()];let d=b-a;if d.length()<0.05{continue}let n=Vec3::new(d.y,0.,-d.x).normalize_or_zero()*sign;
             let at=|q:Vec2,y:f32|Vec3::new(q.x,y,q.y);add_quad(walls,[at(a,0.),at(b,0.),at(b,height),at(a,height)],n);
-            if quality==2&&d.length()>2.{for level in 0..((height/floor).floor() as u32).min(30){let y=(level as f32+0.4)*floor;let q=a.lerp(b,0.10);let r=a.lerp(b,0.90);let offset=n*0.018;add_quad(glass,[at(q,y)+offset,at(r,y)+offset,at(r,y+floor*0.43)+offset,at(q,y+floor*0.43)+offset],n);}}
+
         }
     }
 }
@@ -550,6 +550,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 }
 #[derive(Default)]
 struct BuildingRenderCache{
+    facades:std::collections::HashMap<(i32,i32,u8,u8,[u8;3]),FacadeBatch>,
     base:std::collections::HashMap<(i32,i32,[u8;3],u8,usize,bool),BoxBatch>,
     materials:std::collections::HashMap<([u8;3],u8),Handle<StandardMaterial>>
 }
@@ -559,38 +560,97 @@ impl BuildingRenderCache{
     fn add(&mut self,center:Vec2,rgb:[f32;3],rough:f32,role:usize,custom:bool,batch:BoxBatch){let (color,r)=Self::key(rgb,rough);let x=(center.x/120.).floor() as i32;let y=(center.y/120.).floor() as i32;self.base.entry((x,y,color,r,role,custom)).or_default().append(batch);}
     fn flush(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,library:&VisualLibrary,settings:&VisualSettings,quality:u8){let mut mats=std::collections::HashMap::new();for ((_,_,rgb,r,role,custom),batch) in std::mem::take(&mut self.base){let color=rgb.map(|v|v as f32/255.);let mat=mats.entry((rgb,r,role,custom)).or_insert_with(||{if role<8{let mut mat=library.material(settings,role,quality,color,r as f32/255.);if custom&&mat.base_color_texture.is_some(){mat.base_color=Color::srgb(color[0],color[1],color[2]);}a.add(mat)}else{material(a,color,r as f32/255.)}}).clone();batch.spawn(c,m,mat);}}
 }
-fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache){
-    let mut wall=BoxBatch::default();let mut roof=BoxBatch::default();let mut unused=BoxBatch::default();
-    extrude_building(&b.footprint,b.height,b.floor,0,&mut wall,&mut roof,&mut unused);
-    let Some((lo,hi))=bounds(&b.footprint)else{return};let mid=(lo+hi)/2.;let center=Vec3::new(mid.x,b.height*0.5,mid.y);
-    let roof_color=if spec.green_roof{[0.29,0.44,0.21]}else if season==3{[0.81,0.84,0.86]}else{[0.34,0.35,0.37]};
-    let role=match spec.style{0=>3,1=>4,2=>5,3=>8,_=>6};cache.add(mid,spec.palette(),if spec.style==3{0.35}else{0.82},role,spec.custom_color,wall);cache.add(mid,roof_color,0.91,if spec.green_roof{2}else if season==3{8}else{7},false,roof);
-    if quality==0{return}
-    let mut windows=BoxBatch::default();let mut trim=BoxBatch::default();let mut balconies=BoxBatch::default();let mut ground=BoxBatch::default();let mut roof_detail=BoxBatch::default();
-    for (idx,ring) in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors().iter()).enumerate(){
-        let pts=ring_points(ring);if pts.len()<3{continue}let area:f32=(0..pts.len()).map(|i|pts[i].perp_dot(pts[(i+1)%pts.len()])).sum();let sign=if (area>0.)==(idx==0){1.}else{-1.};
-        for w in 0..pts.len(){let p=pts[w];let q=pts[(w+1)%pts.len()];let d=q-p;let len=d.length();if len<1.4{continue}
-            let tangent=Vec3::new(d.x,0.,d.y)/len;let normal=Vec3::new(d.y,0.,-d.x).normalize_or_zero()*sign;let start=Vec3::new(p.x,0.,p.y);
-            let at=|x:f32,y:f32,z:f32|start+tangent*x+Vec3::Y*y+normal*z;
-            let panel=|batch:&mut BoxBatch,x0:f32,x1:f32,y0:f32,y1:f32,z:f32|{add_quad(batch,[at(x0,y0,z),at(x1,y0,z),at(x1,y1,z),at(x0,y1,z)],normal);};
-            let bay=match spec.style{0=>2.8,1=>2.5,2=>3.6,3=>2.1,_=>4.5};let count=(len/bay).floor().clamp(1.,120.) as usize;let spacing=len/count as f32;
-            for k in 0..b.count.min(95){let bottom=k as f32*b.floor;let usage=spec.floors.get(k).copied().unwrap_or(b.kind);let commercial=matches!(usage,1|2|3|4);
-                let top=(bottom+b.floor).min(b.height);if top-bottom<0.7{continue}
-                let yf=if commercial{0.10}else{0.27};let yt=if commercial{0.88}else{0.74};
-                let ratio=if spec.style==3{spec.glazing.max(0.72)}else if commercial{spec.glazing.max(0.65)}else{spec.glazing};
-                for j in 0..count{let x=(j as f32+0.5)*spacing;let width=spacing*ratio;let y0=bottom+(top-bottom)*yf;let y1=bottom+(top-bottom)*yt;
-                    panel(&mut windows,x-width/2.,x+width/2.,y0,y1,0.018);
-                    if quality==2{let t=0.055;panel(&mut trim,x-width/2.-t,x-width/2.,y0-t,y1+t,0.035);panel(&mut trim,x+width/2.,x+width/2.+t,y0-t,y1+t,0.035);panel(&mut trim,x-width/2.-t,x+width/2.+t,y0-t,y0,0.035);panel(&mut trim,x-t/2.,x+t/2.,y0,y1,0.039);
-                        if spec.balconies&&usage==0&&k>0&&matches!(spec.style,0|1|2)&&j%2==0{let a0=x-width*0.65;let a1=x+width*0.65;let y=bottom+0.25;add_quad(&mut balconies,[at(a0,y,0.02),at(a1,y,0.02),at(a1,y,0.85),at(a0,y,0.85)],Vec3::Y);panel(&mut balconies,a0,a1,y,y+0.85,0.85);}}
+#[derive(Component)]
+pub struct FacadeSurface;
+
+#[derive(Default)]
+struct FacadeBatch {
+    mesh: BoxBatch,
+    uv: Vec<[f32;2]>,
+}
+
+impl FacadeBatch {
+    fn add(&mut self, points: [Vec3;4], normal: Vec3, repeats: f32, top_fraction:f32) {
+        let [a,b,c,_] = points;
+        let mut uv = [[0.,1.],[repeats,1.],[repeats,1.-top_fraction],[0.,1.-top_fraction]];
+        if (b-a).cross(c-a).dot(normal)<0. { uv.swap(1,3); }
+        add_quad(&mut self.mesh,points,normal);
+        self.uv.extend(uv);
+    }
+}
+
+fn flush_facades(cache:&mut BuildingRenderCache,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,
+                 images:&mut Assets<Image>,textures:&mut crate::facade::FacadeTextures) {
+    let mut materials = std::collections::HashMap::new();
+    for ((_,_,id,glazing,tint),batch) in std::mem::take(&mut cache.facades) {
+        let handle = materials.entry((id,glazing,tint))
+            .or_insert_with(|| a.add(textures.material(images,id,glazing,tint))).clone();
+        let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,batch.mesh.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,batch.mesh.normals)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,batch.uv)
+            .with_inserted_indices(Indices::U32(batch.mesh.indices));
+        let _=mesh.generate_tangents();
+        c.spawn((PlanMesh,BuildingVisual,FacadeSurface,Mesh3d(m.add(mesh)),MeshMaterial3d(handle)));
+    }
+}
+
+fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache) {
+    let (mut wall,mut roof) = (BoxBatch::default(),BoxBatch::default());
+    extrude_building(&b.footprint,b.height,&mut wall,&mut roof);
+    let Some((lo,hi))=bounds(&b.footprint) else {return};
+    let mid=(lo+hi)*0.5;
+    let center=Vec3::new(mid.x,b.height*0.5,mid.y);
+    let color=spec.palette();
+    let roof_color=if quality==0 {color} else if spec.green_roof {[0.29,0.44,0.21]} else if season==3 {[0.81,0.84,0.86]} else {[0.34,0.35,0.37]};
+    if quality<2 {cache.add(mid,color,0.88,8,false,wall);}
+    cache.add(mid,roof_color,0.91,if quality<2||season==3{8}else if spec.green_roof{2}else{7},false,roof);
+    if quality==0 {return;}
+    let mut lines=BoxBatch::default();
+    let mut balconies=BoxBatch::default();
+    let glazing=((spec.glazing.clamp(0.2,0.85)-0.2)*10.).round() as u8;
+    let tint=if spec.custom_color{color.map(|c|(c.clamp(0.,1.)*255.).round() as u8)}else{[255;3]};
+    let tiles=((mid.x/120.).floor() as i32,(mid.y/120.).floor() as i32);
+    for (index,ring) in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors()).enumerate() {
+        let points=ring_points(ring);
+        let area:f32=(0..points.len()).map(|i|points[i].perp_dot(points[(i+1)%points.len()])).sum();
+        let sign=if (area>0.)==(index==0){1.}else{-1.};
+        for i in 0..points.len() {
+            let start=points[i]; let d=points[(i+1)%points.len()]-start; let len=d.length();
+            if len<0.001 {continue;}
+            let tangent=Vec3::new(d.x,0.,d.y)/len;
+            let normal=Vec3::new(d.y,0.,-d.x).normalize_or_zero()*sign;
+            let at=|x,y,z| Vec3::new(start.x,0.,start.y)+tangent*x+Vec3::Y*y+normal*z;
+            for k in 0..b.count {
+                let bottom=k as f32*b.floor;
+                let top=if k+1==b.count{b.height}else{(bottom+b.floor).min(b.height)};
+                if top<=bottom {break;}
+                if quality==1 {
+                    if k>0 {let end=(bottom+0.07).min(top);add_quad(&mut lines,[at(0.,bottom,0.012),at(len,bottom,0.012),at(len,end,0.012),at(0.,end,0.012)],normal);}
+                    continue;
                 }
-                if quality==2&&spec.style!=3{panel(&mut trim,0.,len,top-0.12,top-0.025,0.045);}
-                if k==0&&commercial{panel(&mut ground,0.,len,top-0.45,top-0.20,0.055);}
+                let usage=spec.floors.get(k).copied().unwrap_or(b.kind);
+                let id=spec.facade_floors.get(&k).copied().unwrap_or_else(||crate::facade::automatic(spec.style,usage));
+                let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
+                let repeats=(len/bay).round().max(1.);
+                cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default()
+                    .add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.));
+                if spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
+                    let spacing=len/repeats;
+                    for j in (0..repeats.min(120.) as usize).step_by(2) {
+                        let x=(j as f32+0.5)*spacing; let half=spacing*0.31; let y=bottom+0.22;
+                        add_quad(&mut balconies,[at(x-half,y,0.),at(x+half,y,0.),at(x+half,y,0.82),at(x-half,y,0.82)],Vec3::Y);
+                        add_quad(&mut balconies,[at(x-half,y,0.82),at(x+half,y,0.82),at(x+half,y+0.62,0.82),at(x-half,y+0.62,0.82)],normal);
+                    }
+                }
             }
-            if quality==2{panel(&mut trim,0.,len,(b.height-0.26).max(0.),b.height,0.075);if matches!(spec.style,0|1){for x in [0.08,(len-0.28).max(0.08)]{panel(&mut trim,x,(x+0.20).min(len),0.,b.height,0.045);}}if spec.green_roof{add_quad(&mut roof_detail,[at(0.,b.height,0.),at(len,b.height,0.),at(len,b.height+0.45,0.),at(0.,b.height+0.45,0.)],normal);add_quad(&mut roof_detail,[at(0.,b.height+0.45,-0.16),at(len,b.height+0.45,-0.16),at(len,b.height+0.45,0.),at(0.,b.height+0.45,0.)],Vec3::Y);}}
         }
     }
-    let glass=cache.mat(a,if spec.style==3{[0.16,0.28,0.37]}else{[0.22,0.32,0.39]},0.22);let trim_mat=cache.mat(a,if spec.style==1{[0.80,0.70,0.58]}else{[0.65,0.66,0.65]},0.65);let balcony_mat=cache.mat(a,[0.58,0.60,0.60],0.65);
-    spawn_detail(windows,c,m,glass,center,650.,false);spawn_detail(trim,c,m,trim_mat,center,220.,true);spawn_detail(balconies,c,m,balcony_mat,center,175.,true);let accent=cache.mat(a,[0.21,0.22,0.22],0.75);spawn_detail(ground,c,m,accent,center,240.,true);let parapet=cache.mat(a,spec.palette(),0.82);spawn_detail(roof_detail,c,m,parapet,center,260.,true);
+    if quality==1 {cache.add(mid,color.map(|channel|channel*0.72),0.9,8,false,lines);}
+    if !balconies.indices.is_empty() {
+        let balcony=cache.mat(a,[0.58,0.60,0.60],0.65);
+        spawn_detail(balconies,c,m,balcony,center,175.,true);
+    }
 }
 fn fire_min_width(height:f32)->f32{if height>46.{6.}else if height>13.{4.2}else{3.5}}
 fn fire_clearance(height:f32)->f32{if height>28.{8.}else{5.}}
@@ -705,7 +765,7 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
     c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
 }
 
-pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>){
+pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
     let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache::default();let mut fire_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
@@ -739,7 +799,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let layout = crate::parking::generate(part, access);
             counts[0] += layout.stalls.len();
             counts[1] += layout.stalls.iter().filter(|stall| stall.accessible).count();
-            parking_markings(&layout,&mut parking_paint,&mut parking_blue);
+            if streets.quality>0 { parking_markings(&layout,&mut parking_paint,&mut parking_blue); }
         }
         metrics.stalls += counts[0];
         metrics.accessible_stalls += counts[1];
@@ -815,11 +875,11 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let n=Vec2::new(-dir.y,dir.x);let half_width=match stop.mode{2=>0.75,3=>1.0,_=>1.5};let platform=poly(&[q-dir*half-n*half_width,q+dir*half-n*half_width,q+dir*half+n*half_width,q-dir*half+n*half_width]);flat(&mut c,&mut m,&platform,0.18,&paint);
         if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{let p=q+dir*x+n*(half_width*0.6);box_at(&mut c,&mut m,&roof,Vec3::new(p.x,1.45,p.y),Vec3::new(0.12,2.9,0.12));}c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new((2.*half_width-0.1).max(0.5),0.16,8.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.9,q.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}
         if streets.quality==2&&stop.shelter{let center=Vec3::new(q.x,0.,q.y);let bench=q-n*half_width*0.45;let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));c.spawn((PlanMesh,DetailLod::near(center,180.),Mesh3d(m.add(Cuboid::new(0.45,0.12,3.2))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bench.x,0.65,bench.y).with_rotation(rot)));let bin=q+dir*3.;c.spawn((PlanMesh,DetailLod::near(center,160.),Mesh3d(m.add(Cylinder::new(0.24,0.8))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bin.x,0.58,bin.y)));}
-        let pole=q-dir*(half-1.);box_at(&mut c,&mut m,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));
+        if streets.quality>0 {let pole=q-dir*(half-1.);box_at(&mut c,&mut m,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));}
         obstacles.push(platform);
     }
-    for b in plan.pinned.values(){if !b.imported&&!plan.deleted_buildings.contains(&b.key){obstacles.push(b.footprint.clone());fire_blockers.push(b.footprint.clone());let mut appearance=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));appearance.floors.resize(b.count,b.kind);render_building(b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);plan.buildings.push(b.clone());}}
-    for (raw,height) in &plan.imported_buildings{if !valid(raw){continue}let fp=poly(raw);let key=building_key(&fp,true);if plan.deleted_buildings.contains(&key){continue}let count=(*height/3.2).round().max(1.) as usize;let b=BuildingRecord{key,owner:None,footprint:fp,height:*height,floor:*height/count as f32,count,kind:0,imported:true};let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,0));spec.floors.resize(count,0);render_building(&b,&spec,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);plan.buildings.push(b);}
+    for b in plan.pinned.values(){if !b.imported&&!plan.deleted_buildings.contains(&b.key){obstacles.push(b.footprint.clone());fire_blockers.push(b.footprint.clone());let mut appearance=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));appearance.floors.resize(b.count,b.kind);render_building(b,&appearance,&mut c,&mut m,&mut a,if env.visual.enabled{streets.quality}else{streets.quality.min(1)},streets.season,&mut building_cache);plan.buildings.push(b.clone());}}
+    for (raw,height) in &plan.imported_buildings{if !valid(raw){continue}let fp=poly(raw);let key=building_key(&fp,true);if plan.deleted_buildings.contains(&key){continue}let count=(*height/3.2).round().max(1.) as usize;let b=BuildingRecord{key,owner:None,footprint:fp,height:*height,floor:*height/count as f32,count,kind:0,imported:true};let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,0));spec.floors.resize(count,0);render_building(&b,&spec,&mut c,&mut m,&mut a,if env.visual.enabled{streets.quality}else{streets.quality.min(1)},streets.season,&mut building_cache);plan.buildings.push(b);}
     for z in &plan.zones{
         let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let net=subtract(clip(&p),&obstacles);zm.net=net.unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
@@ -862,7 +922,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         // Perimeter courtyards are the central green space; park targets may exceed the minimum.
         green_areas=MultiPolygon(green_areas).difference(&reserved_access).0;
         for patch in &green_areas{zm.green+=patch.unsigned_area();flat(&mut c,&mut m,patch,0.055,&grass_surface);
-            if streets.quality>0{for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));}}
+            {for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));}}
         }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}
         if spec.morphology==Morphology::Point&&zm.buildings>0{footprints.clear();}
@@ -874,13 +934,14 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         for fp in footprints{let area=fp.unsigned_area();if area>0.01&&used+area<=max_foot+0.01&&used+area<=target+0.01{used+=area;chosen.push((fp,area));}}
         let initial_floor=zm.floor;let desired=(target/used.max(1.)).floor().max(1.).min(max_floors);
         for (fp,area) in chosen{let floors=((target-(zm.floor-initial_floor))/area).floor().min(desired);if floors<1.{continue}
-            let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,kind));appearance.floors.resize(count,kind);for &use_type in &appearance.floors{metrics.floor_uses[use_type as usize]+=area;}render_building(&b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);fire_blockers.push(b.footprint.clone());plan.buildings.push(b);
+            let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,kind));appearance.floors.resize(count,kind);for &use_type in &appearance.floors{metrics.floor_uses[use_type as usize]+=area;}render_building(&b,&appearance,&mut c,&mut m,&mut a,if env.visual.enabled{streets.quality}else{streets.quality.min(1)},streets.season,&mut building_cache);fire_blockers.push(b.footprint.clone());plan.buildings.push(b);
             zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
         }
         
         obstacles.push(p);metrics.zones.push(zm);
     }
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
+    flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
     let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&fire_axes);metrics.network=network.stats;plan.network=network;
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}

@@ -26,6 +26,7 @@ use visual::*;
 mod project;
 use project::*;
 mod detail;
+mod facade;
 use detail::*;
 
 #[derive(Resource)]
@@ -55,13 +56,13 @@ fn main() {
 
 #[derive(Resource)]
 struct VisualAcceptance{preview:bool,output:Option<String>,submitted:Option<f32>}
-fn visual_acceptance(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAcceptance>,meshes:Res<Assets<Mesh>>,materials:Res<Assets<StandardMaterial>>,server:Res<AssetServer>,surfaces:Query<(&Mesh3d,&MeshMaterial3d<StandardMaterial>,&ViewVisibility,Option<&GroundSurface>,Option<&StreetMesh>,Option<&BuildingVisual>)>,scenes:Query<&Children,With<SceneRoot>>,mut exit:EventWriter<AppExit>){
+fn visual_acceptance(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAcceptance>,meshes:Res<Assets<Mesh>>,materials:Res<Assets<StandardMaterial>>,images:Res<Assets<Image>>,surfaces:Query<(&Mesh3d,&MeshMaterial3d<StandardMaterial>,&ViewVisibility,Option<&GroundSurface>,Option<&StreetMesh>,Option<&FacadeSurface>)>,scenes:Query<&Children,With<SceneRoot>>,mut exit:EventWriter<AppExit>){
     let Some(path)=state.output.clone()else{return};let now=time.elapsed_secs();
     if let Some(sent)=state.submitted{if std::fs::metadata(&path).is_ok_and(|m|m.len()>10_000){println!("Visual acceptance screenshot: {path}");exit.send(AppExit::Success);}else if now-sent>30.{eprintln!("Screenshot capture timed out");exit.send(AppExit::error());}return}
     let mut counts=[0usize;3];
     for (mesh,mat,visibility,ground,road,building) in &surfaces{
         if !visibility.get(){continue}let Some(mat)=materials.get(&mat.0)else{continue};let Some(tex)=&mat.base_color_texture else{continue};
-        if !server.is_loaded_with_dependencies(tex.id())||!meshes.get(&mesh.0).is_some_and(|m|m.attribute(Mesh::ATTRIBUTE_UV_0).is_some()){continue}
+        if images.get(tex).is_none()||!meshes.get(&mesh.0).is_some_and(|m|m.attribute(Mesh::ATTRIBUTE_UV_0).is_some()){continue}
         if ground.is_some(){counts[0]+=1;}if road.is_some(){counts[1]+=1;}if building.is_some(){counts[2]+=1;}
     }
     let trees=scenes.iter().filter(|children|!children.is_empty()).count();
