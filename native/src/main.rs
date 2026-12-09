@@ -27,6 +27,8 @@ mod project;
 use project::*;
 mod detail;
 mod facade;
+mod terrain;
+use terrain::*;
 use detail::*;
 
 #[derive(Resource)]
@@ -51,7 +53,7 @@ fn main() {
     .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))
     .insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,project_tick,solar,update_environment,preview_street,preview_planning,camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
+    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,planning_input,street_input,sync_transport,rebuild_streets,rebuild_planning,project_tick,(update_terrain_surface,solar,update_environment,preview_street,preview_planning,preview_grade).chain(),camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
 }
 
 #[derive(Resource)]
@@ -133,7 +135,7 @@ fn ground_mesh()->Mesh{
         .with_inserted_indices(Indices::U32(vec![0,1,2,0,2,3]));
     let _=mesh.generate_tangents();mesh
 }
-fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>){
+fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
     
     
@@ -146,6 +148,11 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
     c.spawn((Camera3d::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
+    if !acceptance.preview {
+        import.terrain=TerrainProject::demo();
+        import.terrain_revision=import.terrain_revision.wrapping_add(1);
+        orbit.distance=740.;
+    }
     if acceptance.preview{streets.quality=2;
         let mut profile = Profile{green:2.,sidewalk:3.,parking:2.,..default()};
         let mut section = CrossSection::from_legacy(&profile);

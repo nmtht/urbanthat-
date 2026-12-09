@@ -18,3 +18,5 @@ bevy_egui = "0.31.1"
 geo = { version = "0.29", features = ["use-serde"] }
 
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+tiff = "0.10.3"
