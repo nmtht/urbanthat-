@@ -907,7 +907,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let layout = crate::parking::generate(part, access);
             counts[0] += layout.stalls.len();
             counts[1] += layout.stalls.iter().filter(|stall| stall.accessible).count();
-            let (drive,paths) = parking_connections(&layout, streets, &blockers, plan.road_cache.len(), entry, boundary.as_ref());
+            let (drive,paths) = parking_connections(&layout, &streets, &blockers, plan.road_cache.len(), entry, boundary.as_ref());
             if let Some((strip,street,edges)) = drive {
                 flat(&mut c,&mut m,&strip,0.073,&asphalt_surface);
                 access_axes.extend(edges);
