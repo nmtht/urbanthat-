@@ -609,6 +609,25 @@ fn junction_reach(n:&Junction)->f32{
         if angle<1.6{let gap=(angle*0.5).tan().max(0.08);reach=reach.max((a.half_extent().max(b.half_extent())+a.radius.min(b.radius)*0.45)/gap);}
     }reach.clamp(3.,65.)
 }
+pub fn sidewalk_frontages(streets:&[Street])->Vec<(Vec2,Vec2,Vec2)> {
+    let mut edges=Vec::new();
+    for street in streets.iter().filter(|s|s.layer==0) {
+        let [lo,hi]=street.profile.bounds();
+        let sides=street.profile.section.as_ref().map_or_else(
+            || [street.profile.sidewalk>0.1;2],
+            |section|[section.spans().next(),section.spans().last()].map(|band|band.is_some_and(|b|b.kind==BandKind::Sidewalk)),
+        );
+        for (i,w) in street.points.windows(2).enumerate() {
+            if w[0].distance(w[1])<0.05{continue;}
+            let (na,nb)=(join(&street.points,i),join(&street.points,i+1));
+            for (offset,walk,sign) in [(lo,sides[0],-1.),(hi,sides[1],1.)] {
+                if walk {edges.push((w[0]+na*offset,w[1]+nb*offset,normal((w[1]-w[0]).normalize())*sign));}
+            }
+        }
+    }
+    edges
+}
+
 pub fn road_exclusion_shapes(streets:&[Street], approaches:&[(Vec2,Vec2,Profile)], edits:&[JunctionEdit])->Vec<Vec<Vec2>>{
     let mut segs=vec![];let mut shapes=vec![];
     for (i,s) in streets.iter().enumerate(){let mut off=0.;for (j,w) in s.points.windows(2).enumerate(){let len=w[0].distance(w[1]);if len>0.05{segs.push(Segment{street:i,a:w[0],b:w[1],offset:off,len});let [min,max]=s.profile.bounds();let d=(w[1]-w[0])/len;let na=join(&s.points,j);let nb=join(&s.points,j+1);shapes.push(vec![w[0]-d+na*(min-1.),w[1]+d+nb*(min-1.),w[1]+d+nb*(max+1.),w[0]-d+na*(max+1.)]);}off+=len;}}
@@ -649,6 +668,138 @@ fn gaps(s:&Segment,nodes:&[Junction],layer:i32)->Vec<(f32,f32)>{
     for n in nodes{if n.layer!=layer{continue}let t=(n.p-s.a).dot(d);let lateral=(n.p-s.a).perp_dot(d).abs();if lateral>0.6{continue}let r=junction_reach(n);if t+r<0.||t-r>s.len{continue}blocked.push(((t-r).max(0.),(t+r).min(s.len)));}
     blocked.sort_by(|a,b|a.0.total_cmp(&b.0));let mut cursor:f32=0.;let mut out=vec![];for (a,b) in blocked{if a>cursor+0.02{out.push((cursor,a));}cursor=cursor.max(b);}if cursor<s.len-0.02{out.push((cursor,s.len));}out
 }
+#[derive(Clone,Copy)]
+enum TrafficSign { Speed(u16), OneWay, NoEntry, NoTurn(bool) }
+
+fn sign_board(batches:&mut [Batch;4],pos:Vec2,travel:Vec2,height:f32,sign:TrafficSign) {
+    let n=normal(travel);
+    let at=|x:f32,y:f32,depth:f32| {
+        let q=pos+n*x-travel*depth;
+        Vec3::new(q.x,height+y,q.y)
+    };
+    let disk=|batch:&mut Batch,r:f32,depth:f32| {
+        for i in 0..24 {
+            let a=std::f32::consts::TAU*i as f32/24.;
+            let b=std::f32::consts::TAU*(i+1) as f32/24.;
+            batch.tri(at(0.,0.,depth),at(a.cos()*r,a.sin()*r,depth),at(b.cos()*r,b.sin()*r,depth));
+        }
+    };
+    let segment=|batch:&mut Batch,a:Vec2,b:Vec2,w:f32,z:f32| {
+        let s=normal((b-a).normalize_or_zero())*w*0.5;
+        let points=[a-s,b-s,b+s,a+s].map(|p|at(p.x,p.y,z));
+        batch.tri(points[0],points[1],points[2]);
+        batch.tri(points[0],points[2],points[3]);
+    };
+    if matches!(sign,TrafficSign::OneWay) {
+        segment(&mut batches[3],Vec2::new(-0.3,0.),Vec2::new(0.3,0.),0.60,0.);
+        segment(&mut batches[1],Vec2::new(0.,-0.18),Vec2::new(0.,0.17),0.065,0.015);
+        batches[1].tri(at(-0.12,0.06,0.016),at(0.12,0.06,0.016),at(0.,0.20,0.016));
+        return;
+    }
+    disk(&mut batches[0],0.33,0.);
+    match sign {
+        TrafficSign::NoEntry => segment(&mut batches[1],Vec2::new(-0.22,0.),Vec2::new(0.22,0.),0.11,0.015),
+        TrafficSign::Speed(limit) => {
+            disk(&mut batches[1],0.268,0.012);
+            let digits=limit.to_string();
+            let start=-(digits.len() as f32-1.)*0.074;
+            const BITS:[u8;10]=[63,6,91,79,102,109,125,7,127,111];
+            for (i,digit) in digits.bytes().enumerate() {
+                let x=start+0.148*i as f32;
+                let glyph=[((-0.046,0.104),(0.046,0.104)),((0.046,0.104),(0.046,0.)),
+                    ((0.046,0.),(0.046,-0.104)),((-0.046,-0.104),(0.046,-0.104)),
+                    ((-0.046,-0.104),(-0.046,0.)),((-0.046,0.),(-0.046,0.104)),((-0.046,0.),(0.046,0.))];
+                for (j,(a,b)) in glyph.iter().enumerate() {
+                    if BITS[usize::from(digit-b'0')]&(1<<j)!=0 {
+                        segment(&mut batches[2],Vec2::new(x+a.0,a.1),Vec2::new(x+b.0,b.1),0.025,0.02);
+                    }
+                }
+            }
+        },
+        TrafficSign::NoTurn(right) => {
+            disk(&mut batches[1],0.268,0.012);
+            let side=if right{1.}else{-1.};
+            segment(&mut batches[2],Vec2::new(-side*0.10,-0.15),Vec2::new(-side*0.10,0.06),0.06,0.020);
+            segment(&mut batches[2],Vec2::new(-side*0.10,0.06),Vec2::new(side*0.15,0.06),0.06,0.020);
+            let points=[at(side*0.11,0.13,0.020),at(side*0.11,-0.01,0.020),at(side*0.20,0.06,0.020)];
+            if right {batches[2].tri(points[0],points[1],points[2]);}
+            else {batches[2].tri(points[1],points[0],points[2]);}
+            segment(&mut batches[0],Vec2::new(-0.21,0.21),Vec2::new(0.21,-0.21),0.045,0.025);
+        },
+        TrafficSign::OneWay=>{},
+    }
+}
+
+fn draw_traffic_signs(streets:&[Street],nodes:&[Junction],batches:&mut [Batch;4])->Vec<(Vec2,f32)> {
+    let mut poles=Vec::new();
+    for road in streets.iter().filter(|s|s.layer==0&&s.profile.band_count(BandKind::Travel)>0) {
+        let [lo,hi]=road.profile.bounds();
+        for (reverse,pair) in [(false,road.points.get(..2)),(true,road.points.get(road.points.len().saturating_sub(2)..))] {
+            let Some([a,b])=pair else {continue;};
+            let (start,end,edge)=if reverse {(*b,*a,-lo)}else{(*a,*b,hi)};
+            let travel=(end-start).normalize_or_zero();
+            if travel==Vec2::ZERO {continue;}
+            if nodes.iter().any(|node|node.layer==0&&node.p.distance(start)<2.){continue;}
+            let enters=match road.profile.direction{Direction::Both=>true,Direction::Forward=>!reverse,Direction::Reverse=>reverse};
+            let mut signs=Vec::new();
+            if !enters {signs.push(TrafficSign::NoEntry);}
+            else {
+                if road.profile.direction!=Direction::Both{signs.push(TrafficSign::OneWay);}
+                if let Some(value)=road.profile.speed_limit_kph{signs.push(TrafficSign::Speed(value));}
+            }
+            if signs.is_empty(){continue;}
+            let position=start+travel*start.distance(end).min(2.)*0.5+normal(travel)*(edge+0.55);
+            let height=2.2+0.72*(signs.len()-1) as f32;
+            poles.push((position,height));
+            for (i,sign) in signs.into_iter().enumerate(){sign_board(batches,position,travel,height-i as f32*0.72,sign);}
+        }
+    }
+    for node in nodes.iter().filter(|node|node.layer==0){
+        let reach=junction_reach(node);
+        for arm in &node.arms {
+            let Some(key)=arm.key else{continue;};
+            let Some(road)=streets.iter().find(|s|s.id==key.street) else{continue;};
+            let endpoint=if key.reversed{road.points.last()}else{road.points.first()};
+            if endpoint.is_none_or(|point|point.distance(node.p)>0.6){continue;}
+            let mut signs=Vec::new();
+            if arm.outbound{
+                if road.profile.direction!=Direction::Both{signs.push(TrafficSign::OneWay);}
+                if let Some(value)=road.profile.speed_limit_kph{signs.push(TrafficSign::Speed(value));}
+            }else if arm.inbound && road.profile.direction!=Direction::Both{signs.push(TrafficSign::NoEntry);}
+            if signs.is_empty(){continue;}
+            let position=node.p+arm.d*(reach+1.)+normal(arm.d)*(arm.outer[1]+0.55);
+            let height=2.2+0.72*(signs.len()-1) as f32;
+            poles.push((position,height));
+            for (i,sign) in signs.into_iter().enumerate(){sign_board(batches,position,arm.d,height-i as f32*0.72,sign);}
+        }
+        let Some(edit)=&node.edit else{continue;};
+        for from in node.arms.iter().filter(|arm|arm.inbound){
+            let mut found=[false;2];
+            let mut allowed=[false;2];
+            for to in node.arms.iter().filter(|arm|arm.outbound&&arm.key!=from.key){
+                let cross=(-from.d).perp_dot(to.d);
+                if cross.abs()>0.35 {
+                    let i=usize::from(cross>0.);
+                    found[i]=true;
+                    if from.key.zip(to.key).is_none_or(|pair|!edit.prohibited.contains(&pair)){
+                        allowed[i]=true;
+                    }
+                }
+            }
+            let turns=[found[0]&&!allowed[0],found[1]&&!allowed[1]];
+            let count=turns.iter().filter(|&&turn|turn).count();
+            if count==0{continue;}
+            let position=node.p+from.d*(reach+1.)+normal(from.d)*(from.outer[0]-0.45);
+            let height=2.2+0.72*(count-1) as f32;
+            poles.push((position,height));
+            for (i,right) in [false,true].into_iter().filter(|&right|turns[usize::from(right)]).enumerate(){
+                sign_board(batches,position,-from.d,height-i as f32*0.72,TrafficSign::NoTurn(right));
+            }
+        }
+    }
+    poles
+}
+
 pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<StreetMesh>>,mut images:ResMut<Assets<Image>>,env:Res<Environment>,library:Res<VisualLibrary>){
     if !state.dirty||state.ui_dragging{return}state.dirty=false;for e in &old{c.entity(e).despawn_recursive();}
     let mut batches:[Batch;11]=std::array::from_fn(|_|Batch::default());
@@ -789,6 +940,20 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                 }
             } else if p.rail>0{let rw=p.rail_width()/2.;let na=join(&s.points,j);let nb=join(&s.points,j+1);for side in [-1.,1.]{for rail in [-0.7175,0.7175]{let o=side*rw/2.+rail;ribbon(&mut batches[9],a,b,na,nb,o-0.04,o+0.04,0.17);}}}
             offset+=len;
+        }
+    }
+    if env.visual.traffic_signs&&state.quality>0 {
+        let mut signs=std::array::from_fn(|_|Batch::default());
+        let posts=draw_traffic_signs(&state.streets,&nodes,&mut signs);
+        if !posts.is_empty(){
+            let mesh=m.add(Cylinder::new(0.044,1.));
+            for (pos,height) in posts{
+                c.spawn((StreetMesh,Mesh3d(mesh.clone()),MeshMaterial3d(pole_mat.clone()),
+                    Transform::from_xyz(pos.x,height*0.5,pos.y).with_scale(Vec3::new(1.,height,1.))));
+            }
+            for (batch,rgb) in signs.into_iter().zip([[0.75,0.035,0.025],[0.93,0.93,0.91],[0.07,0.07,0.07],[0.025,0.22,0.60]]){
+                if let Some(mesh)=batch.mesh(){c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material(&mut materials,rgb,0.75))));}
+            }
         }
     }
     for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if state.quality==0&&matches!(idx,5|9){continue}if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mut mat=library.material(&env.visual,role,state.quality,rgb,0.92);if mat.base_color_texture.is_none()&&state.quality==2&&env.visual.enabled{let tex=state.surface_textures.entry(idx as u32).or_insert_with(||surface_texture(&mut images,idx as u32)).clone();mat.base_color_texture=Some(tex);}materials.add(mat)}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));}}
@@ -965,5 +1130,15 @@ fn one_way_approaches_and_ramp_connections_respect_direction_and_level() {
     assert_eq!(ramp_endpoint(Vec2::ZERO,std::slice::from_ref(&at_grade),1.),Some((7,Vec2::ZERO)));
     assert!(ramp_has_extra_crossing(&[Vec2::new(-8.,0.),Vec2::new(8.,0.)],&[at_grade]));
     assert!(!ramp_has_extra_crossing(&[Vec2::new(-8.,0.),Vec2::new(8.,0.)],&[elevated]));
+}
+
+#[test]
+fn traffic_signs_follow_street_rules() {
+    let road=Street{id:7,name:"Example".into(),points:vec![Vec2::ZERO,Vec2::X*40.],layer:0,
+        profile:Profile{direction:Direction::Forward,speed_limit_kph:Some(30),..default()}};
+    let mut plates=std::array::from_fn(|_|Batch::default());
+    let posts=draw_traffic_signs(&[road],&[],&mut plates);
+    assert_eq!(posts.len(),2);
+    assert!(plates.iter().all(|plate|!plate.idx.is_empty()));
 }
 }

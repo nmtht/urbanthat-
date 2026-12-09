@@ -12,8 +12,9 @@ impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Resident
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster}
 impl Morphology{fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
-pub struct ZoneSpec{pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
-impl Default for ZoneSpec{fn default()->Self{Self{use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
+pub struct ZoneSpec{#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
+fn courtyard_default()->bool{true}
+impl Default for ZoneSpec{fn default()->Self{Self{courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
 impl ZoneSpec{fn preset(kind:LandUse)->Self{let mut p=Self{use_type:kind,..default()};match kind{LandUse::Mixed=>{p.far=3.;p.height=30.;p.green=0.2;},LandUse::Commercial=>{p.far=4.;p.height=42.;p.green=0.15;},LandUse::Industrial=>{p.far=0.8;p.height=12.;p.lot=30.;},LandUse::Park=>{p.far=0.;p.green=1.;p.coverage=0.;},LandUse::Public=>{p.far=1.2;p.height=18.;p.green=0.4;},_=>{}}p}}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
@@ -33,8 +34,8 @@ struct ParkingCheck {
 }
 
 #[derive(Resource)]
-pub struct Planning{parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
-impl Default for Planning{fn default()->Self{Self{parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
+pub struct Planning{tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
+impl Default for Planning{fn default()->Self{Self{tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
 #[derive(Clone)]
 enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>,Option<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
@@ -422,6 +423,90 @@ fn map_poly(p:&Polygon<f64>,map:impl Fn(Vec2)->Vec2)->Polygon<f64>{
     let ring=|r:&LineString<f64>|LineString::new(r.0.iter().map(|q|{let v=map(Vec2::new(q.x as f32,q.y as f32));GCoord{x:v.x as f64,y:v.y as f64}}).collect());
     Polygon::new(ring(p.exterior()),p.interiors().iter().map(ring).collect())
 }
+const TREE_FACADE_DISTANCE:f32=5.0;
+fn tree_cell(q:Vec2)->(i32,i32){((q.x/24.).floor() as i32,(q.y/24.).floor() as i32)}
+fn tree_clear_of_building(q:Vec2,p:&Polygon<f64>)->bool {
+    if p.contains(&geo::Point::new(q.x as f64,q.y as f64)){return false;}
+    std::iter::once(p.exterior()).chain(p.interiors()).all(|ring|ring.lines().all(|edge|{
+        let v=|p:GCoord<f64>|Vec2::new(p.x as f32,p.y as f32);
+        closest(q,v(edge.start),v(edge.end)).distance_squared(q)>=TREE_FACADE_DISTANCE.powi(2)
+    }))
+}
+impl Planning {
+    pub fn can_place_tree(&self,q:Vec2)->bool{
+        self.tree_clearance.get(&tree_cell(q)).is_none_or(|ids|{
+            ids.iter().all(|&id|tree_clear_of_building(q,&self.buildings[id].footprint))
+        })
+    }
+
+    fn index_tree_clearance(&mut self){
+        self.tree_clearance.clear();
+        for (i,b) in self.buildings.iter().enumerate(){
+            let Some((lo,hi))=bounds(&b.footprint)else{continue;};
+            let (x0,y0)=tree_cell(lo-Vec2::splat(TREE_FACADE_DISTANCE));
+            let (x1,y1)=tree_cell(hi+Vec2::splat(TREE_FACADE_DISTANCE));
+            for x in x0..=x1 {for y in y0..=y1 {self.tree_clearance.entry((x,y)).or_default().push(i);}}
+        }
+    }
+}
+
+fn frontage_strips(building:&Polygon<f64>,street_edges:&[(Vec2,Vec2,Vec2)],reach:f32)->MultiPolygon<f64>{
+    let mut strips=Vec::new();
+    for wall in building.exterior().lines() {
+        let v=|p:GCoord<f64>|Vec2::new(p.x as f32,p.y as f32);
+        let (a,b)=(v(wall.start),v(wall.end));
+        let axis=(b-a).normalize_or_zero();
+        let normal=Vec2::new(-axis.y,axis.x);
+        let length=a.distance(b);
+        if length<0.7 {continue;}
+        for &(c,d,outward) in street_edges {
+            if ((a+b)*0.5-c).dot(outward)< -0.01 {continue;}
+            if axis.dot((d-c).normalize_or_zero()).abs()<0.94 {continue;}
+            let (u,w)=((c-a).dot(axis),(d-a).dot(axis));
+            let lo=u.min(w).max(0.);
+            let hi=u.max(w).min(length);
+            if hi-lo<0.65{continue;}
+            let at=|x:f32|c.lerp(d,((x-u)/(w-u)).clamp(0.,1.));
+            let (p,q)=(at(lo),at(hi));
+            let (gap1,gap2)=((p-a).dot(normal),(q-a).dot(normal));
+            if gap1*gap2<=0.||gap1.abs().max(gap2.abs())>reach {continue;}
+            let outward=normal*gap1.signum()*0.03;
+            let probe=a+axis*((lo+hi)*0.5)+outward*3.;
+            if building.contains(&geo::Point::new(probe.x as f64,probe.y as f64)){continue;}
+            strips.push(poly(&[a+axis*lo,a+axis*hi,q+outward,p+outward]));
+        }
+    }
+    area_union(strips)
+}
+
+fn courtyard_pad(garden:&Polygon<f64>,axis:Vec2)->Option<Polygon<f64>>{
+    let normal=Vec2::new(-axis.y,axis.x);
+    let local=map_poly(garden,|p|Vec2::new(p.dot(axis),p.dot(normal)));
+    let (lo,hi)=bounds(&local)?;
+    let mut best=None;
+    let mid=(lo+hi)*0.5;
+    let step=((hi-lo).max_element()/60.).max(2.);
+    for size in [Vec2::new(9.,7.),Vec2::new(6.,5.)] {
+        let mut y=lo.y+size.y*0.5+1.;
+        while y+size.y*0.5+1.<=hi.y {
+            let mut x=lo.x+size.x*0.5+1.;
+            while x+size.x*0.5+1.<=hi.x {
+                let position=Vec2::new(x,y);
+                let half=size*0.5;
+                let score=position.distance_squared(mid);
+                if best.as_ref().is_none_or(|(prev,_)| score<*prev)
+                    && local.contains(&rect(position-half-Vec2::ONE,position+half+Vec2::ONE)) {
+                    best=Some((score,rect(position-half,position+half)));
+                }
+                x+=step;
+            }
+            y+=step;
+        }
+        if let Some((_,pad))=best {return Some(map_poly(&pad,|p|axis*p.x+normal*p.y));}
+    }
+    None
+}
+
 fn area_union(polys:impl IntoIterator<Item=Polygon<f64>>)->MultiPolygon<f64>{
     let mut out=MultiPolygon(vec![]);for p in polys{if p.unsigned_area()>0.001{out=out.union(&MultiPolygon(vec![p]));}}out
 }
@@ -1003,7 +1088,13 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
     }
     for b in plan.pinned.values(){if !b.imported&&!plan.deleted_buildings.contains(&b.key){obstacles.push(b.footprint.clone());fire_blockers.push(b.footprint.clone());let mut appearance=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));appearance.floors.resize(b.count,b.kind);render_building(b,&appearance,&mut c,&mut m,&mut a,if env.visual.enabled{streets.quality}else{streets.quality.min(1)},streets.season,&mut building_cache);plan.buildings.push(b.clone());}}
     for (raw,height) in &plan.imported_buildings{if !valid(raw){continue}let fp=poly(raw);let key=building_key(&fp,true);if plan.deleted_buildings.contains(&key){continue}let count=(*height/3.2).round().max(1.) as usize;let b=BuildingRecord{key,owner:None,footprint:fp,height:*height,floor:*height/count as f32,count,kind:0,imported:true};let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,0));spec.floors.resize(count,0);render_building(&b,&spec,&mut c,&mut m,&mut a,if env.visual.enabled{streets.quality}else{streets.quality.min(1)},streets.season,&mut building_cache);plan.buildings.push(b);}
+    let sidewalk_edges=crate::streets::sidewalk_frontages(&streets.streets);
+    let paving=a.add(library.material(&env.visual,1,streets.quality,[0.58,0.56,0.52],0.88));
+    let court_surface=material(&mut a,[0.68,0.43,0.29],0.9);
+    let mut plantings=Vec::new();
     for z in &plan.zones{
+        let first_building=plan.buildings.len();
+        let mut yards=Vec::new();
         let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let net=subtract(clip(&p),&obstacles);zm.net=net.unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
         let zone_mat=material(&mut a,color,0.97);
@@ -1026,6 +1117,9 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
                 footprints.extend(ring);
                 reserved_access=reserved_access.union(&access);
                 for area in access.0{zm.fire_area+=clip(&area).intersection(&MultiPolygon(vec![p.clone()])).unsigned_area();flat(&mut c,&mut m,&area,0.135,&asphalt_surface);}
+                if spec.courtyard&&matches!(spec.use_type,LandUse::Residential|LandUse::Mixed) {
+                    yards.extend(garden.0.iter().filter_map(|court|courtyard_pad(court,axis)));
+                }
                 green_areas.extend(garden.0);green_areas.extend(extra.0);continue
             }
             let available=MultiPolygon(vec![part.clone()]);
@@ -1042,11 +1136,6 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
                 for block in &buildable.0{footprints.extend(candidates(block,spec,axis,max_foot.min(target),&mut seed));}
             }
         }
-        // Perimeter courtyards are the central green space; park targets may exceed the minimum.
-        green_areas=MultiPolygon(green_areas).difference(&reserved_access).0;
-        for patch in &green_areas{zm.green+=patch.unsigned_area();flat(&mut c,&mut m,patch,0.055,&grass_surface);
-            {for (q,scale) in tree_points(patch,spec){let pos=Vec3::new(q.x,0.,q.y);spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));}}
-        }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}
         if spec.morphology==Morphology::Point&&zm.buildings>0{footprints.clear();}
         if spec.morphology==Morphology::Point{
@@ -1061,7 +1150,37 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
         }
         
+        let frontage=if spec.morphology==Morphology::Perimeter{
+            let strips=area_union(plan.buildings[first_building..].iter().flat_map(|b|
+                frontage_strips(&b.footprint,&sidewalk_edges,(spec.setback+1.5).clamp(2.,10.)).0));
+            let walls=area_union(plan.buildings[first_building..].iter().map(|b|b.footprint.clone()));
+            subtract(strips.difference(&reserved_access).difference(&walls),&obstacles[plan.road_cache.len()..])
+        }else{MultiPolygon(vec![])};
+        for apron in &frontage.0 {flat(&mut c,&mut m,apron,0.159,&paving);}
+        let courts=area_union(yards).difference(&reserved_access).difference(&frontage);
+        for patch in &courts.0 {
+            flat(&mut c,&mut m,patch,0.071,&court_surface);
+            if streets.quality>0 {
+                if let Some((lo,hi))=bounds(patch){
+                    let q=(lo+hi)*0.5;
+                    if patch.contains(&rect(q-Vec2::splat(1.),q+Vec2::splat(1.))){
+                        box_at(&mut c,&mut m,&steel,Vec3::new(q.x,0.25,q.y),Vec3::new(1.8,0.32,0.5));
+                    }
+                }
+            }
+        }
+        let greens=MultiPolygon(green_areas).difference(&reserved_access).difference(&frontage).difference(&courts);
+        for patch in &greens.0{
+            zm.green+=patch.unsigned_area();
+            flat(&mut c,&mut m,patch,0.055,&grass_surface);
+            plantings.extend(tree_points(patch,spec));
+        }
         obstacles.push(p);metrics.zones.push(zm);
+    }
+    plan.index_tree_clearance();
+    for (q,scale) in plantings.into_iter().filter(|(q,_)|plan.can_place_tree(*q)){
+        let pos=Vec3::new(q.x,0.,q.y);
+        spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));
     }
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
     flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
@@ -1089,6 +1208,7 @@ fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
     let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{*p=ZoneSpec::preset(kind);change=true;}
     let before=p.morphology;egui::ComboBox::from_id_salt("morphology").selected_text(p.morphology.name()).show_ui(ui,|ui|{for m in [Morphology::Perimeter,Morphology::Random,Morphology::Point,Morphology::Corridor,Morphology::Cluster]{ui.selectable_value(&mut p.morphology,m,m.name());}});change|=before!=p.morphology;
     change|=ui.checkbox(&mut p.auto_fire,"Auto-connect fire access to streets").changed();
+    change|=ui.checkbox(&mut p.courtyard,"Concept courtyard pads").changed();
     change|=ui.add(egui::Slider::new(&mut p.fire_width,3.5..=8.).suffix(" m").text("Fire access width")).changed();ui.small(format!("SP 4.13130 design minimum {:.1} m; facade distance reference {:.0}–{:.0} m",fire_min_width(p.height),fire_clearance(p.height),if p.height>28.{10.}else{8.}));
     if p.morphology==Morphology::Perimeter{change|=ui.add(egui::Slider::new(&mut p.perimeter_depth,4.0..=24.).suffix(" m").text("Building depth")).changed();}
     change|=ui.checkbox(&mut p.random_trees,"Natural tree distribution").changed();
@@ -1280,5 +1400,30 @@ mod parking_access_tests {
         let (drive,paths)=parking_connections(&layout,&streets,&[block],0,Some(entry),None);
         assert!(drive.is_none());
         assert!(paths.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod frontage_tests {
+    use super::*;
+    #[test]
+    fn frontage_paves_to_the_near_sidewalk_and_respects_tree_clearance() {
+        let building=rect(Vec2::new(0.,4.),Vec2::new(20.,14.));
+        let edges=[(Vec2::new(0.,0.),Vec2::new(20.,0.),Vec2::Y),
+            (Vec2::new(0.,-2.),Vec2::new(20.,-2.),Vec2::NEG_Y)];
+        let strip=frontage_strips(&building,&edges,7.0);
+        assert!(strip.contains(&geo::Point::new(10.,0.)));
+        assert!(!strip.contains(&geo::Point::new(10.,-1.)));
+        assert!(!tree_clear_of_building(Vec2::new(10.,18.9),&building));
+        assert!(tree_clear_of_building(Vec2::new(10.,19.0),&building));
+        assert!(!tree_clear_of_building(Vec2::new(10.,9.),&building));
+    }
+
+    #[test]
+    fn courtyard_pad_fits_only_when_the_clearance_envelope_fits() {
+        let garden=rect(Vec2::ZERO,Vec2::new(13.,12.));
+        let pad=courtyard_pad(&garden,Vec2::X).unwrap();
+        assert!(garden.contains(&pad));
+        assert!(courtyard_pad(&rect(Vec2::ZERO,Vec2::splat(5.)),Vec2::X).is_none());
     }
 }

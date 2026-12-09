@@ -11,8 +11,8 @@ pub const ROLES:[&str;8]=["Road asphalt","Sidewalk paving","Landscape","Masonry 
 pub struct SurfaceSettings{pub preset:usize,pub tint:[f32;3],pub roughness:f32,pub tile_m:f32,pub metal:f32}
 #[derive(Clone,serde::Serialize,serde::Deserialize,PartialEq)]
 #[serde(default)]
-pub struct VisualSettings{pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub hdri:bool,pub hdri_intensity:f32,pub tree_models:bool}
-impl Default for VisualSettings{fn default()->Self{Self{enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
+pub struct VisualSettings{pub traffic_signs:bool,pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub hdri:bool,pub hdri_intensity:f32,pub tree_models:bool}
+impl Default for VisualSettings{fn default()->Self{Self{traffic_signs:true,enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
 pub fn asset_exists(path:&str)->bool{asset_root().join(path).is_file()}
 #[derive(Resource,Default)]
 pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>,pub generation:u64,tree_cost:u64,fir_cost:u64}
@@ -45,6 +45,7 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
     egui::Window::new("Material library").open(&mut open).default_width(430.).show(ctx,|ui|{
         ui.checkbox(&mut env.visual.enabled,"Use installed photo-scanned PBR materials");
         ui.checkbox(&mut env.visual.tree_models,"Use textured tree models");
+        ui.checkbox(&mut env.visual.traffic_signs,"Automatic traffic signs");
         ui.checkbox(&mut env.visual.hdri,"HDR environment lighting");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Environment intensity"));
         ui.separator();ui.strong("Visual asset manager");
         let installed=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"1k")).count();
@@ -80,11 +81,12 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
     }
 }
 #[derive(Component)]pub struct BuildingVisual;
-pub fn apply_layers(plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
+#[derive(Component)]pub struct TreeSite(Vec2);
+pub fn apply_layers(plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
     let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
-    for (mut v,lod,street,planning,building,ground) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
+    for (mut v,lod,street,planning,building,ground,tree) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
         let allowed=plan.layer_mask&bit!=0&&(lod.is_none()||plan.layer_mask&16!=0);
-        let visible=allowed&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v));
+        let visible=allowed&&tree.is_none_or(|t|plan.can_place_tree(t.0))&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v));
         let next=if visible{Visibility::Inherited}else{Visibility::Hidden};if *v!=next{*v=next;}
     }
 }
@@ -98,7 +100,7 @@ pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSetting
     let hash=(pos.x*17.17+pos.z*9.39).sin();
     let deciduous=library.trees.clone().map(|h|(h,library.tree_cost));let conifer=library.fir.clone().map(|h|(h,library.fir_cost));
     let model=if quality>0&&settings.tree_models{if hash>0.65{conifer.or(deciduous)}else{deciduous.or(conifer)}}else{None};
-    let mut parent=c.spawn((Transform::default(),Visibility::Inherited));if street{parent.insert(StreetMesh);}else{parent.insert(PlanMesh);}let root=parent.id();
+    let mut parent=c.spawn((Transform::default(),Visibility::Inherited,TreeSite(Vec2::new(pos.x,pos.z))));if street{parent.insert(StreetMesh);}else{parent.insert(PlanMesh);}let root=parent.id();
     if quality==0 {
         let proxy=c.spawn((Mesh3d(crown),MeshMaterial3d(leaves),crown_transform)).id();
         c.entity(root).add_children(&[proxy]);
