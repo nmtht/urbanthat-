@@ -148,7 +148,7 @@ fn junction_settings_roundtrip_through_project_history() {
     let c = ApproachKey { street:a.street,reversed:true };
     let mut edit = JunctionEdit {
         id:new_id(),anchor:Vec2::new(25.0,12.0),approaches:vec![a,c,b],
-        no_crosswalk:[b].into(),corners:vec![],
+        no_crosswalk:[b].into(),corners:vec![],prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(),
     };
     edit.set_radius(a,b,Some(12.0));
     let before = serde_json::to_vec(&ProjectData::capture(&streets,&planning,&environment,&import)).unwrap();

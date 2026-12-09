@@ -22,18 +22,29 @@ pub struct JunctionEdit {
     pub approaches: Vec<ApproachKey>,
     pub no_crosswalk: BTreeSet<ApproachKey>,
     pub corners: Vec<CornerEdit>,
+    #[serde(default)]
+    pub prohibited: BTreeSet<(ApproachKey,ApproachKey)>,
+    #[serde(default)]
+    pub refuges: BTreeSet<ApproachKey>,
+    #[serde(default)]
+    pub turn_lanes: BTreeSet<(ApproachKey,ApproachKey)>,
 }
 
 impl JunctionEdit {
     pub fn valid(&self) -> bool {
         let keys: BTreeSet<_> = self.approaches.iter().copied().collect();
         let mut corners = BTreeSet::new();
+        let mut sources = BTreeSet::new();
         self.id != 0
             && self.id != u64::MAX
             && self.anchor.is_finite()
             && keys.len() >= 3
             && keys.len() == self.approaches.len()
             && self.no_crosswalk.is_subset(&keys)
+            && self.refuges.is_subset(&keys)
+            && self.prohibited.iter().all(|(from,to)| from!=to&&keys.contains(from)&&keys.contains(to))
+            && self.turn_lanes.iter().all(|(from,to)| from!=to&&keys.contains(from)&&keys.contains(to)
+                && sources.insert(*from))
             && self.corners.iter().all(|corner| {
                 corner.from != corner.to
                     && keys.contains(&corner.from)
@@ -59,6 +70,6 @@ impl JunctionEdit {
     }
 
     pub fn has_overrides(&self) -> bool {
-        !self.corners.is_empty() || !self.no_crosswalk.is_empty()
+        !self.corners.is_empty() || !self.no_crosswalk.is_empty() || !self.prohibited.is_empty() || !self.refuges.is_empty() || !self.turn_lanes.is_empty()
     }
 }

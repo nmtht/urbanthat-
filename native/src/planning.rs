@@ -23,16 +23,23 @@ pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:P
 #[derive(Default,Clone)]
 pub struct ZoneMetrics{pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
-pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
+pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
 #[derive(Clone,Copy)]
 enum Pick{Zone(usize),Parking(usize),Structure(usize),Stop(usize),Street(usize),Boundary,Building(u64)}
+#[derive(Clone,Default)]
+struct ParkingCheck {
+    street: Option<String>,
+    routes: Vec<Vec<Vec2>>,
+}
+
 #[derive(Resource)]
-pub struct Planning{pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
-impl Default for Planning{fn default()->Self{Self{tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
+pub struct Planning{parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
+impl Default for Planning{fn default()->Self{Self{parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
 #[derive(Clone)]
-enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
+enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>,Option<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 pub struct PlanningData {
+    #[serde(default)] parking_entrances:std::collections::BTreeMap<u64,Vec2>,
     zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,parking_ids:Vec<u64>,structures:Vec<Structure>,stops:Vec<Stop>,boundary:Vec<Vec2>,boundary_id:u64,
     existing_footprints:Vec<Vec<Vec2>>,imported_buildings:Vec<(Vec<Vec2>,f32)>,
     building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,
@@ -41,7 +48,7 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
 pub fn seed_visual_test(plan:&mut Planning){
@@ -55,8 +62,8 @@ pub fn seed_visual_test(plan:&mut Planning){
     plan.show_zones=false;plan.dirty=true;
 }
 impl Planning {
-    pub fn snapshot(&self)->PlanningData{PlanningData{zones:self.zones.clone(),parking:self.parking.clone(),parking_ids:self.parking_ids.clone(),structures:self.structures.clone(),stops:self.stops.clone(),boundary:self.boundary.clone(),boundary_id:self.boundary_id,existing_footprints:self.existing_footprints.clone(),imported_buildings:self.imported_buildings.clone(),building_overrides:self.building_overrides.clone(),deleted_buildings:self.deleted_buildings.clone(),building_ids:self.building_ids.clone(),pinned:self.pinned.clone(),groups:self.groups.clone(),locked:self.locked.clone(),layer_mask:self.layer_mask}}
-    pub fn restore(&mut self,d:PlanningData){let clipboard=std::mem::take(&mut self.clipboard);*self=Self{clipboard,zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};}
+    pub fn snapshot(&self)->PlanningData{PlanningData{parking_entrances:self.parking_entrances.clone(),zones:self.zones.clone(),parking:self.parking.clone(),parking_ids:self.parking_ids.clone(),structures:self.structures.clone(),stops:self.stops.clone(),boundary:self.boundary.clone(),boundary_id:self.boundary_id,existing_footprints:self.existing_footprints.clone(),imported_buildings:self.imported_buildings.clone(),building_overrides:self.building_overrides.clone(),deleted_buildings:self.deleted_buildings.clone(),building_ids:self.building_ids.clone(),pinned:self.pinned.clone(),groups:self.groups.clone(),locked:self.locked.clone(),layer_mask:self.layer_mask}}
+    pub fn restore(&mut self,d:PlanningData){let clipboard=std::mem::take(&mut self.clipboard);*self=Self{clipboard,parking_entrances:d.parking_entrances,zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};}
     fn object_id(&self,p:Pick,streets:&StreetEditor)->Option<u64>{match p{Pick::Street(i)=>streets.streets.get(i).map(|s|s.id),Pick::Zone(i)=>self.zones.get(i).map(|z|z.id),Pick::Structure(i)=>self.structures.get(i).map(|s|s.id),Pick::Stop(i)=>self.stops.get(i).map(|s|s.id),Pick::Parking(i)=>self.parking_ids.get(i).copied(),Pick::Boundary=>Some(self.boundary_id),Pick::Building(k)=>self.building_ids.get(&k).copied()}}
     fn pick_id(&self,id:u64,streets:&StreetEditor)->Option<Pick>{
         if let Some(i)=streets.streets.iter().position(|s|s.id==id){return Some(Pick::Street(i))}
@@ -75,7 +82,7 @@ impl Planning {
         for id in self.selected_ids(streets){let Some(p)=self.pick_id(id,streets)else{continue};match p{
             Pick::Street(i)=>copied.push(ClipboardObject::Street(streets.streets[i].clone())),
             Pick::Zone(i)=>copied.push(ClipboardObject::Zone(self.zones[i].clone())),
-            Pick::Parking(i)=>copied.push(ClipboardObject::Parking(self.parking[i].clone())),
+            Pick::Parking(i)=>copied.push(ClipboardObject::Parking(self.parking[i].clone(),self.parking_entrances.get(&self.parking_ids[i]).copied())),
             Pick::Structure(i)=>copied.push(ClipboardObject::Structure(self.structures[i].clone())),
             Pick::Stop(i)=>copied.push(ClipboardObject::Stop(self.stops[i].clone())),
             Pick::Building(k)=>if let Some(b)=self.buildings.iter().find(|b|b.key==k){let spec=self.building_overrides.get(&k).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));copied.push(ClipboardObject::Building(b.clone(),spec));},
@@ -90,7 +97,7 @@ impl Planning {
         for o in objects{let id=new_id();match o{
             ClipboardObject::Street(mut s)=>{s.id=id;s.points.iter_mut().for_each(|p|*p+=offset);streets.streets.push(s);streets.dirty=true;},
             ClipboardObject::Zone(mut z)=>{z.id=id;z.poly.iter_mut().for_each(|p|*p+=offset);self.zones.push(z);},
-            ClipboardObject::Parking(mut p)=>{p.iter_mut().for_each(|p|*p+=offset);self.parking.push(p);self.parking_ids.push(id);},
+            ClipboardObject::Parking(mut p,entrance)=>{p.iter_mut().for_each(|p|*p+=offset);self.parking.push(p);self.parking_ids.push(id);if let Some(entrance)=entrance{self.parking_entrances.insert(id,entrance+offset);}},
             ClipboardObject::Structure(mut s)=>{s.id=id;s.a+=offset;s.b+=offset;self.structures.push(s);},
             ClipboardObject::Stop(mut s)=>{let Some((p,_))=stop_location(s.p+offset,s.mode,streets)else{continue};s.id=id;s.p=p;self.stops.push(s);},
             ClipboardObject::Building(mut b,spec)=>{b.footprint=map_poly(&b.footprint,|p|p+offset);if self.buildings.iter().any(|o|o.footprint.intersects(&b.footprint))||self.pinned.values().any(|o|o.footprint.intersects(&b.footprint))||road_obstacles(streets).iter().any(|o|o.intersects(&b.footprint)){continue}b.key=new_id();b.owner=None;b.imported=false;self.building_ids.insert(b.key,id);self.building_overrides.insert(b.key,spec);self.pinned.insert(b.key,b);},
@@ -110,7 +117,7 @@ impl Planning {
             match p{
                 Pick::Street(i)=>{let mut o=streets.streets[i].clone();o.id=new;o.points=o.points.into_iter().map(map).collect();if copy{streets.streets.push(o)}else{streets.streets[i]=o}streets.dirty=true;},
                 Pick::Zone(i)=>{let mut o=self.zones[i].clone();o.id=new;o.poly=o.poly.into_iter().map(map).collect();if copy{self.zones.push(o)}else{self.zones[i]=o}},
-                Pick::Parking(i)=>{let o=self.parking[i].iter().copied().map(map).collect();if copy{self.parking.push(o);self.parking_ids.push(new)}else{self.parking[i]=o}},
+                Pick::Parking(i)=>{let o=self.parking[i].iter().copied().map(map).collect();let old=self.parking_ids[i];if copy{self.parking.push(o);self.parking_ids.push(new)}else{self.parking[i]=o}if let Some(point)=self.parking_entrances.get(&old).copied(){self.parking_entrances.insert(if copy{new}else{old},map(point));}},
                 Pick::Structure(i)=>{let mut o=self.structures[i].clone();o.id=new;o.a=map(o.a);o.b=map(o.b);if copy{self.structures.push(o)}else{self.move_structure(i,o.a,o.b,streets)}},
                 Pick::Stop(i)=>{let mut o=self.stops[i].clone();let Some((q,_))=stop_location(map(o.p),o.mode,streets)else{continue};o.id=new;o.p=q;if copy{self.stops.push(o)}else{self.stops[i]=o}},
                 Pick::Boundary=>{if copy{continue}self.boundary=self.boundary.iter().copied().map(map).collect();},
@@ -132,7 +139,7 @@ impl Planning {
     }
 }
 impl Planning{
-    pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.tool=t;self.draft.clear();self.drag=None;if !matches!(t,PlanTool::Select|PlanTool::Vertex){self.selected=None;self.multi.clear();}}}
+    pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.pick_parking_entrance=None;self.tool=t;self.draft.clear();self.drag=None;if !matches!(t,PlanTool::Select|PlanTool::Vertex){self.selected=None;self.multi.clear();}}}
     pub fn snap_transport(&self,p:Vec2,streets:&StreetEditor)->Vec2{let q=streets.snap_point(p,None,false);if !streets.snap_enabled{return q}let mut best=q;let mut dist=streets.snap_radius;for s in &self.structures{for v in [s.a,s.b]{let d=p.distance(v);if d<dist{best=v;dist=d;}}}best}
     fn move_structure(&mut self,index:usize,start:Vec2,end:Vec2,streets:&mut StreetEditor){
         if start.distance(end)<10.{self.notice="Structure must be at least 10 m long.".into();return}
@@ -149,7 +156,7 @@ impl Planning{
     pub fn delete(&mut self,streets:&mut StreetEditor){
         let ids=self.selected_ids(streets);let mut removed=0;
         for id in ids{if self.locked.contains(&id){continue}let Some(p)=self.pick_id(id,streets)else{continue};
-            match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);self.parking_ids.remove(i);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);},Pick::Boundary=>self.boundary.clear(),Pick::Building(key)=>{self.deleted_buildings.insert(key);self.pinned.remove(&key);},Pick::Street(i)=>{streets.selected=Some(i);streets.delete();}}
+            match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);let id=self.parking_ids.remove(i);self.parking_entrances.remove(&id);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);},Pick::Boundary=>self.boundary.clear(),Pick::Building(key)=>{self.deleted_buildings.insert(key);self.pinned.remove(&key);},Pick::Street(i)=>{streets.selected=Some(i);streets.delete();}}
             self.groups.remove(&id);removed+=1;
         }
         self.clear_selection();self.notice=format!("Deleted {removed} unlocked objects");self.dirty=true;
@@ -280,7 +287,7 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
     if !streets.keyboard_blocked{
         if keys.just_pressed(KeyCode::KeyV)&&!keys.pressed(KeyCode::SuperLeft)&&!keys.pressed(KeyCode::SuperRight)&&!keys.pressed(KeyCode::ControlLeft)&&!keys.pressed(KeyCode::ControlRight){plan.set_tool(PlanTool::Select);streets.draft.clear();}
         if keys.just_pressed(KeyCode::KeyM){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}
-        if keys.just_pressed(KeyCode::Escape){plan.draft.clear();streets.draft.clear();plan.set_tool(PlanTool::Select);return}
+        if keys.just_pressed(KeyCode::Escape){plan.pick_parking_entrance=None;plan.draft.clear();streets.draft.clear();plan.set_tool(PlanTool::Select);return}
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
 
         if !cmd{for (k,t) in [(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand)]{if keys.just_pressed(k){plan.set_tool(PlanTool::None);streets.set_tool(t);}}}
@@ -299,6 +306,13 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if let Some((j,points))=&mut plan.drag{let skip=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};points[*j]=if matches!(plan.selected,Some(Pick::Street(_))){let q=streets.snap_point(p,skip,false);let mut best=q;for s in &plan.structures{for v in [s.a,s.b]{if streets.snap_enabled&&p.distance(v)<streets.snap_radius{best=v;}}}best}else{streets.snap_point(p,skip,!matches!(plan.selected,Some(Pick::Structure(_))))};return}
     }
     if !mouse.just_pressed(MouseButton::Left){return}
+    if let Some(id)=plan.pick_parking_entrance.take() {
+        if matches!(plan.selected,Some(Pick::Parking(i)) if plan.parking_ids.get(i)==Some(&id)) && !plan.locked.contains(&id) {
+            plan.parking_entrances.insert(id,p);
+            plan.dirty=true;
+            return;
+        }
+    }
     if plan.tool==PlanTool::Junction {
         if plan.layer_mask&1!=0 { streets.pick_junction(p); }
         return;
@@ -324,6 +338,16 @@ pub fn preview_planning(plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
     if plan.boundary.len()>=3{for i in 0..plan.boundary.len(){gizmos.line(v(plan.boundary[i]),v(plan.boundary[(i+1)%plan.boundary.len()]),c);}}
     if plan.tool==PlanTool::None{return}
+    if let Some(Pick::Parking(index))=plan.selected {
+        if let Some(check)=plan.metrics.parking_access.get(index) {
+            for route in &check.routes {
+                for pair in route.windows(2) { gizmos.line(v(pair[0]),v(pair[1]),Color::srgb(0.13,0.82,0.68)); }
+            }
+        }
+        if let Some(&entry)=plan.parking_ids.get(index).and_then(|id|plan.parking_entrances.get(id)) {
+            for axis in [Vec2::X,Vec2::Y] { gizmos.line(v(entry-axis),v(entry+axis),Color::srgb(0.13,0.82,0.68)); }
+        }
+    }
     if plan.tool==PlanTool::Junction {
         if plan.layer_mask&1!=0 { streets.preview_junctions(&mut gizmos); }
         return;
@@ -696,6 +720,84 @@ pub fn sync_transport(plan:Res<Planning>,mut streets:ResMut<StreetEditor>){
         approaches.push((s.a,dir,s.profile.clone()));approaches.push((s.b,-dir,s.profile.clone()));}
     if approaches!=streets.approaches{streets.approaches=approaches;streets.dirty=true;}
 }
+fn access_strip(a:Vec2,b:Vec2,half:f32)->Polygon<f64> {
+    let n=Vec2::new(a.y-b.y,b.x-a.x).normalize_or_zero()*half;
+    poly(&[a-n,b-n,b+n,a+n])
+}
+
+type Driveway = (Polygon<f64>,String,Vec<(Vec2,Vec2)>);
+
+fn parking_connections(
+    layout:&crate::parking::Layout,streets:&StreetEditor,obstacles:&[Polygon<f64>],
+    road_count:usize,entry:Option<Vec2>,boundary:Option<&Polygon<f64>>,
+) -> (Option<Driveway>,Vec<Vec<Vec2>>) {
+    let Some(spine)=layout.aisles.last() else { return (None,Vec::new()); };
+    let world=|x,y| {let p=layout.world(x,y);Vec2::new(p.x as f32,p.y as f32)};
+    let bays:Vec<_>=layout.stalls.iter().map(|bay|{
+        let (a,b)=(bay.rect.min(),bay.rect.max());
+        poly(&[world(a.x,a.y),world(b.x,a.y),world(b.x,b.y),world(a.x,b.y)])
+    }).collect();
+    let clear=|strip:&Polygon<f64>,road:bool|{
+        boundary.is_none_or(|region|region.contains(strip))
+            && bays.iter().chain(obstacles.iter().skip(if road{road_count}else{0}))
+                .all(|obstacle|!strip.intersects(obstacle)||strip.intersection(obstacle).unsigned_area()<0.01)
+    };
+    let start=world(spine.center().x,spine.min().y+1.);
+    let end=world(spine.center().x,spine.max().y-1.);
+    let axis=(end-start).normalize_or_zero();
+    let mut best=None;
+    let mut best_length=45.0;
+    for (from,out) in [(start,-axis),(end,axis)] {
+        for road in streets.streets.iter().filter(|s|s.layer==0&&s.profile.band_count(BandKind::Travel)>0) {
+            for pair in road.points.windows(2) {
+                let to=closest(from,pair[0],pair[1]);
+                let distance=from.distance(to);
+                if distance<1.||distance>=best_length||(to-from).normalize_or_zero().dot(out)<0.6 {continue;}
+                let strip=access_strip(from,to,2.7);
+                if !clear(&strip,true) {continue;}
+                let crosses_other_road=streets.streets.iter().filter(|s|s.id!=road.id&&s.layer==0)
+                    .any(|s|s.points.windows(2).any(|w| {
+                        if closest(from,w[0],w[1]).distance(from)>distance+s.profile.total() {return false;}
+                        let obstruction=corridor(w[0],w[1],s.profile.total()*0.5);
+                        strip.intersects(&obstruction) && strip.intersection(&obstruction).unsigned_area()>0.05
+                    }));
+                if crosses_other_road {continue;}
+                best_length=distance;
+                let mut edges=vec![(from,to),(start,end)];
+                for row in &layout.aisles[..layout.aisles.len()-1] {
+                    let y=row.center().y;
+                    edges.push((world(spine.center().x,y),world(row.max().x,y)));
+                }
+                best=Some((strip,road.name.clone(),edges));
+            }
+        }
+    }
+    let Some(entry)=entry else {return (best,Vec::new());};
+    let mut routes=Vec::new();
+    for stall in layout.stalls.iter().filter(|stall|stall.accessible) {
+        let x=stall.rect.max().x-crate::parking::Layout::access_width()*0.5;
+        let mut shortest=None;
+        for row in &layout.aisles[..layout.aisles.len()-1] {
+            let at=[stall.rect.min().y,stall.rect.max().y].into_iter()
+                .find(|side|(row.min().y-side).abs()<0.001||(row.max().y-side).abs()<0.001);
+            let Some(at)=at.filter(|_|x>row.min().x+0.75&&x<row.max().x-0.75) else {continue;};
+            let y=row.center().y;
+            let transfer=world(x,at);
+            let mid=world(x,y);
+            let join=world(spine.center().x,y);
+            let far=world(row.max().x-0.85,y);
+            for (bend,exit) in [(join,start),(join,end),(mid,far),(mid,mid)] {
+                let len=transfer.distance(mid)+mid.distance(bend)+bend.distance(exit)+exit.distance(entry);
+                if exit.distance(entry)>75.||shortest.as_ref().is_some_and(|(best,_)|len>=*best){continue;}
+                if exit.distance(entry)>0.1&&!clear(&access_strip(exit,entry,0.75),false){continue;}
+                shortest=Some((len,vec![transfer,mid,bend,exit,entry]));
+            }
+        }
+        if let Some((_,route))=shortest {routes.push(route);}
+    }
+    (best,routes)
+}
+
 fn parking_markings(layout: &crate::parking::Layout, paint: &mut BoxBatch, blue: &mut BoxBatch) {
     let point = |x, y, h| {
         let p = layout.world(x, y);
@@ -768,7 +870,7 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
 pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
     let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
-    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache::default();let mut fire_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
+    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache::default();let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
     if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
     let mut obstacles=plan.road_cache.clone();
@@ -781,10 +883,16 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
     let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.36,0.40,0.43],0.4);let tree=material(&mut a,foliage(streets.season),0.95);let bark=material(&mut a,[0.30,0.23,0.16],0.95);let trunk=m.add(Cylinder::new(0.13,2.4));let crown=m.add(Sphere::new(1.));
     let mut parking_paint = BoxBatch::default();
     let mut parking_blue = BoxBatch::default();
-    for raw in &plan.parking {
+    let pinned_obstacles: Vec<_> = plan.pinned.values().filter(|b|!plan.deleted_buildings.contains(&b.key)).map(|b|b.footprint.clone()).collect();
+    for (lot,raw) in plan.parking.iter().enumerate() {
         let p = poly(raw);
-        let net = subtract(clip(&p), &obstacles);
+        let mut blockers=obstacles.clone();
+        blockers.extend(pinned_obstacles.iter().cloned());
+        let net = subtract(clip(&p), &blockers);
         let mut counts = [0;2];
+        let mut check = ParkingCheck::default();
+        let entry = plan.parking_entrances.get(&plan.parking_ids[lot]).copied();
+        let mut connections = Vec::new();
         for part in &net.0 {
             flat(&mut c,&mut m,part,0.07,&asphalt_surface);
             metrics.parking_area += part.unsigned_area();
@@ -799,11 +907,26 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             let layout = crate::parking::generate(part, access);
             counts[0] += layout.stalls.len();
             counts[1] += layout.stalls.iter().filter(|stall| stall.accessible).count();
+            let (drive,paths) = parking_connections(&layout, streets, &blockers, plan.road_cache.len(), entry, boundary.as_ref());
+            if let Some((strip,street,edges)) = drive {
+                flat(&mut c,&mut m,&strip,0.073,&asphalt_surface);
+                access_axes.extend(edges);
+                connections.push(strip);
+                check.street.get_or_insert(street);
+            }
+            for path in &paths {
+                if let [..,from,to]=path.as_slice() {
+                    if from.distance(*to)>0.1 {connections.push(access_strip(*from,*to,0.75));}
+                }
+            }
+            check.routes.extend(paths);
             if streets.quality>0 { parking_markings(&layout,&mut parking_paint,&mut parking_blue); }
         }
         metrics.stalls += counts[0];
         metrics.accessible_stalls += counts[1];
         metrics.parking_lots.push(counts);
+        metrics.parking_access.push(check);
+        obstacles.extend(connections);
         obstacles.push(p);
     }
     spawn_parking_markings(parking_paint,&mut c,&mut m,paint.clone());
@@ -895,7 +1018,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
                 let cap=(max_foot-reserved_foot).max(0.).min(target);
                 let (mut ring,mut access,mut garden)=perimeter_layout(part,spec,cap);
                 let connection=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None};
-                if let Some((link,a0,b0))=connection{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);ring=MultiPolygon(ring).difference(&links).0;garden=garden.difference(&links);access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
+                if let Some((link,a0,b0))=connection{access_axes.push((a0,b0));let links=MultiPolygon(vec![link]);ring=MultiPolygon(ring).difference(&links).0;garden=garden.difference(&links);access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
                 reserved_foot+=ring.iter().map(|p|p.unsigned_area()).sum::<f64>();
                 let remaining=MultiPolygon(vec![part.clone()]).difference(&MultiPolygon(ring.clone())).difference(&access).difference(&garden);
                 let existing_green:f64=green_areas.iter().map(|p:&Polygon<f64>|p.unsigned_area()).sum();
@@ -912,7 +1035,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
             for component in &available.0{
                 let (mut access,mut buildable)=local_access(component,spec,axis);
                 let connection=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None};
-                if let Some((link,a0,b0))=connection{fire_axes.push((a0,b0));let links=MultiPolygon(vec![link]);buildable=buildable.difference(&links);green_areas=MultiPolygon(green_areas).difference(&links).0;access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
+                if let Some((link,a0,b0))=connection{access_axes.push((a0,b0));let links=MultiPolygon(vec![link]);buildable=buildable.difference(&links);green_areas=MultiPolygon(green_areas).difference(&links).0;access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
                 if let Some(pad)=turning_pad(component,&access){let pad=MultiPolygon(vec![pad]);buildable=buildable.difference(&pad);access=access.union(&pad);zm.fire_turning+=1;}
                 reserved_access=reserved_access.union(&access);
                 for area in access.0{zm.fire_area+=clip(&area).intersection(&MultiPolygon(vec![p.clone()])).unsigned_area();flat(&mut c,&mut m,&area,0.135,&asphalt_surface);}
@@ -943,7 +1066,7 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
     flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
-    let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&fire_axes);metrics.network=network.stats;plan.network=network;
+    let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&access_axes);metrics.network=network.stats;plan.network=network;
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
 }
 fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
@@ -1006,6 +1129,20 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
                     ui.label(format!("{total} spaces · {accessible} accessible"));
                     if total==0 {ui.small("No parking row with a connected drive aisle fits this site.");}
                     else if accessible==0 {ui.small("A widened accessible bay and transfer aisle do not fit this layout.");}
+                    if let Some(check)=plan.metrics.parking_access.get(i) {
+                        if let Some(street)=&check.street {ui.label(format!("Driveway → {street}"));}
+                        else if total>0 {ui.small("No clear driveway to a nearby street.");}
+                        if plan.parking_entrances.contains_key(&plan.parking_ids[i]) {
+                            ui.label(format!("{} / {accessible} transfer areas connected to the entry point",check.routes.len()));
+                            ui.small("Plan clearance only. Marked routes can share vehicle aisles.");
+                        }
+                    }
+                }
+                let id=plan.parking_ids[i];
+                if ui.button("Set pedestrian entry on plan…").clicked() {plan.pick_parking_entrance=Some(id);}
+                if plan.pick_parking_entrance==Some(id) {ui.small("Click the approach to a building entrance. Esc cancels.");}
+                if plan.parking_entrances.contains_key(&id)&&ui.button("Clear pedestrian entry").clicked(){
+                    plan.parking_entrances.remove(&id);plan.dirty=true;
                 }},None=>{ui.label("Select a zone, car park, stop or structure.");}}
             if plan.selected.is_some()&&!matches!(plan.selected,Some(Pick::Building(_))){ui.horizontal(|ui|{if ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices").clicked(){plan.set_tool(PlanTool::Vertex);}if ui.selectable_label(plan.tool==PlanTool::Select,"Properties").clicked(){plan.set_tool(PlanTool::Select);}});}
             if ui.add_enabled(plan.selected.is_some(),egui::Button::new("Delete object")).clicked(){plan.delete(streets);}},
@@ -1116,4 +1253,32 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
     let mut plan=Planning::default();let mut streets=StreetEditor::default();let id=new_id();streets.streets.push(Street{id,points:vec![Vec2::ZERO,Vec2::new(50.,0.)],profile:Profile::default(),name:"Original".into(),layer:0});
     plan.selected=Some(Pick::Street(0));plan.copy_selection(&streets);plan.paste_selection(&mut streets);assert_eq!(streets.streets.len(),2);assert_eq!(streets.streets[0].id,id);assert_ne!(streets.streets[1].id,id);assert_eq!(streets.streets[1].points[0],Vec2::new(20.,0.));
 }
+}
+
+
+#[cfg(test)]
+mod parking_access_tests {
+    use super::*;
+    #[test]
+    fn connects_a_parking_spine_and_checks_a_walk_to_the_entrance() {
+        let lot=rect(Vec2::ZERO,Vec2::new(42.,30.));
+        let layout=crate::parking::generate(&lot,None);
+        let spine=layout.aisles.last().unwrap();
+        let world=|x,y|{let p=layout.world(x,y);Vec2::new(p.x as f32,p.y as f32)};
+        let end=world(spine.center().x,spine.max().y-1.);
+        let toward=(end-world(spine.center().x,spine.min().y)).normalize();
+        let side=Vec2::new(-toward.y,toward.x);
+        let street=end+toward*16.;
+        let mut streets=StreetEditor::default();
+        streets.streets.push(Street{id:77,name:"Access street".into(),layer:0,profile:Profile::default(),
+            points:vec![street-side*20.,street+side*20.]});
+        let entry=end+toward*6.;
+        let (drive,paths)=parking_connections(&layout,&streets,&[],0,Some(entry),None);
+        assert!(drive.is_some());
+        assert_eq!(paths.len(),layout.stalls.iter().filter(|stall|stall.accessible).count());
+        let block=rect(entry-Vec2::splat(1.),entry+Vec2::splat(1.));
+        let (drive,paths)=parking_connections(&layout,&streets,&[block],0,Some(entry),None);
+        assert!(drive.is_none());
+        assert!(paths.is_empty());
+    }
 }

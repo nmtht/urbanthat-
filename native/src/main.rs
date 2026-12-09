@@ -162,7 +162,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         let b = ApproachKey { street: branch, reversed: false };
         let mut approaches = vec![a,b,ApproachKey { street: avenue, reversed: true }];
         approaches.sort_unstable();
-        let mut edit = JunctionEdit { id:new_id(),anchor:junction,approaches,no_crosswalk:[b].into(),corners:vec![] };
+        let mut edit = JunctionEdit { id:new_id(),anchor:junction,approaches,no_crosswalk:[b].into(),corners:vec![],prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(), };
         edit.set_radius(b,a,Some(8.0));
         streets.junction_edits.push(edit);
         seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}

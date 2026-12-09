@@ -84,6 +84,7 @@ pub struct StreetEditor{
     last_junction_edits: Vec<JunctionEdit>,
     editable_junctions: Vec<Junction>,
     pub selected_junction: Option<Vec2>,
+    junction_from:Option<ApproachKey>,
     unresolved_junction_edits: usize,
     pub streets:Vec<Street>,pub selected:Option<usize>,pub tool:Tool,pub draft:Vec<Vec2>,
     pub hover:Option<Vec2>,pub dirty:bool,pub default_profile:Profile,
@@ -92,7 +93,7 @@ pub struct StreetEditor{
     drag_vertex:Option<usize>, pub profile_drag:bool,
     pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,surface_textures:std::collections::HashMap<u32,Handle<Image>>,pub approaches:Vec<(Vec2,Vec2,Profile)>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new(),approaches:vec![]}}}
+impl Default for StreetEditor{fn default()->Self{Self{junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,junction_from:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:1,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],surface_textures:std::collections::HashMap::new(),approaches:vec![]}}}
 impl StreetEditor{
     pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.junction_edits.clear();self.editable_junctions.clear();self.selected_junction=None;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){}
@@ -227,12 +228,27 @@ impl Batch{
 }
 #[derive(Clone,Copy)]struct Segment{street:usize,a:Vec2,b:Vec2,offset:f32,len:f32}
 #[derive(Clone)]
-struct Arm { d: Vec2, core: [f32; 2], outer: [f32; 2], radius: f32, key: Option<ApproachKey> }
+struct Arm { d: Vec2, core: [f32; 2], outer: [f32; 2], radius: f32, key: Option<ApproachKey>, inbound:bool,outbound:bool, refuge:[f32;2], incoming_lanes:Vec<f32> }
 
 impl Arm {
     fn new(d: Vec2, profile: &Profile, reversed: bool) -> Self {
         let orient = |[min, max]: [f32; 2]| if reversed { [-max, -min] } else { [min, max] };
-        Self { d, core: orient(profile.carriageway_bounds()), outer: orient(profile.bounds()), radius: profile.radius, key: None }
+        let refuge=profile.section.as_ref().and_then(|section|section.spans()
+            .find(|span|span.kind==BandKind::Median&&span.min<=0.&&span.max>=0.&&span.max-span.min>=1.5))
+            .map_or([0.,0.],|span|orient([span.min,span.max]));
+        let motor=profile.band_count(BandKind::Travel)>0;
+        let incoming=|center:f32| if reversed{-center}else{center};
+        let incoming_lanes=if let Some(section)=&profile.section {
+            section.spans().filter(|span|span.kind==BandKind::Travel).map(|span|incoming(span.center()))
+                .filter(|offset|profile.direction!=Direction::Both||*offset < -0.01).collect()
+        } else {
+            (0..profile.lanes).map(|lane|incoming((lane as f32+0.5-profile.lanes as f32*0.5)*profile.lane_width))
+                .filter(|offset|profile.direction!=Direction::Both||*offset < -0.01).collect()
+        };
+        Self { d, core: orient(profile.carriageway_bounds()), outer: orient(profile.bounds()), radius: profile.radius, key: None,
+            inbound:motor&&(profile.direction==Direction::Both||(profile.direction==Direction::Forward)==reversed),
+            outbound:motor&&(profile.direction==Direction::Both||(profile.direction==Direction::Reverse)==reversed),
+            refuge, incoming_lanes }
     }
 
     fn half_extent(&self) -> f32 {
@@ -290,6 +306,7 @@ impl StreetEditor {
 
     pub fn pick_junction(&mut self, point: Vec2) {
         self.selected_junction = self.junction_near(point).map(|junction| junction.p);
+        self.junction_from=None;
     }
 
     pub fn preview_junctions(&self, gizmos: &mut Gizmos) {
@@ -304,6 +321,30 @@ impl StreetEditor {
                 let reach = junction_reach(node);
                 for arm in &node.arms {
                     gizmos.line(ground(node.p), ground(node.p+arm.d*reach), tint);
+                }
+                if let Some(from)=node.arms.iter().find(|arm|arm.inbound&&arm.key==self.junction_from) {
+                    for to in node.arms.iter().filter(|arm|arm.outbound&&arm.key!=from.key) {
+                        let pair=from.key.zip(to.key);
+                        let denied=pair.is_some_and(|pair|node.edit.as_ref().is_some_and(|edit|edit.prohibited.contains(&pair)));
+                        let tint=if denied{Color::srgb(0.90,0.22,0.17)}else{Color::srgb(0.17,0.84,0.65)};
+                        let lane=|arm:&Arm,incoming:bool|{
+                            let center=(arm.core[0]+arm.core[1])*0.5;
+                            let edge=if incoming{arm.core[0]}else{arm.core[1]};
+                            node.p+arm.d*(reach+1.)+normal(arm.d)*(center+0.55*(edge-center))
+                        };
+                        let (start,end)=(lane(from,true),lane(to,false));
+                        let mut previous=start;
+                        for step in 1..=16 {
+                            let t=step as f32/16.;
+                            let next=start*(1.-t).powi(2)+node.p*2.*t*(1.-t)+end*t*t;
+                            if !denied||step%2==0{gizmos.line(ground(previous),ground(next),tint);}
+                            if step==16 {
+                                let d=(next-previous).normalize_or_zero();
+                                for side in [-1.,1.] {gizmos.line(ground(next),ground(next-d*1.6+normal(d)*side*0.8),tint);}
+                            }
+                            previous=next;
+                        }
+                    }
                 }
             }
         }
@@ -329,7 +370,7 @@ impl StreetEditor {
                 || (saved.approaches == approaches && saved.anchor.distance(node.p) < 0.5)
         });
         let mut edit = existing.cloned().unwrap_or_else(|| JunctionEdit {
-            id: 0, anchor: node.p, approaches, no_crosswalk: Default::default(), corners: Vec::new(),
+            id: 0, anchor: node.p, approaches, no_crosswalk: Default::default(), corners:Vec::new(),prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(),
         });
         let name = |key: ApproachKey| self.streets.iter().find(|street| street.id == key.street)
             .map_or_else(|| "Street".to_owned(), |street| {
@@ -347,6 +388,58 @@ impl StreetEditor {
                     changed = true;
                 }
             });
+        }
+        ui.separator();
+        ui.label("Vehicle manoeuvres");
+        let mut source=self.junction_from.filter(|key|arms.iter().any(|arm|arm.inbound&&arm.key==Some(*key)))
+            .or_else(||arms.iter().find(|arm|arm.inbound).and_then(|arm|arm.key));
+        egui::ComboBox::from_id_salt("junction_incoming")
+            .selected_text(source.map_or_else(||"No motor approach".into(),name))
+            .show_ui(ui,|ui|{
+                for key in arms.iter().filter(|arm|arm.inbound).filter_map(|arm|arm.key) {
+                    ui.selectable_value(&mut source,Some(key),name(key));
+                }
+            });
+        self.junction_from=source;
+        if let Some(from)=source {
+            for to in arms.iter().filter(|arm|arm.outbound).filter_map(|arm|arm.key).filter(|to|*to!=from) {
+                let mut allowed=!edit.prohibited.contains(&(from,to));
+                if ui.checkbox(&mut allowed,name(to)).changed() {
+                    if allowed {edit.prohibited.remove(&(from,to));}
+                    else {edit.prohibited.insert((from,to));edit.turn_lanes.remove(&(from,to));}
+                    changed=true;
+                }
+            }
+            if let Some(incoming)=arms.iter().find(|arm|arm.key==Some(from)&&arm.incoming_lanes.len()>=2) {
+                let saved=edit.turn_lanes.iter().find(|(source,_)|*source==from).map(|(_,to)|*to);
+                let mut lane=saved;
+                egui::ComboBox::from_id_salt("junction_turn_lane")
+                    .selected_text(lane.map_or_else(||"No dedicated turn lane".into(),name))
+                    .show_ui(ui,|ui|{
+                        ui.selectable_value(&mut lane,None,"No dedicated turn lane");
+                        for target in arms.iter().filter(|arm|arm.outbound&&arm.key!=Some(from)
+                            && incoming.d.perp_dot(arm.d).abs()>0.35) {
+                            let Some(to)=target.key else {continue;};
+                            if !edit.prohibited.contains(&(from,to)) {
+                                ui.selectable_value(&mut lane,Some(to),format!("Turn lane → {}",name(to)));
+                            }
+                        }
+                    });
+                if lane!=saved {
+                    edit.turn_lanes.retain(|(source,_)|*source!=from);
+                    if let Some(to)=lane {edit.turn_lanes.insert((from,to));}
+                    changed=true;
+                }
+            } else {ui.small("A dedicated turn lane needs two inbound travel lanes.");}
+        }
+        for arm in &arms {
+            let Some(key)=arm.key else { continue; };
+            if arm.refuge[1]<=arm.refuge[0] {continue;}
+            let mut placed=edit.refuges.contains(&key);
+            if ui.checkbox(&mut placed,format!("Refuge island · {}",name(key))).changed() {
+                if placed {edit.refuges.insert(key);} else {edit.refuges.remove(&key);}
+                changed=true;
+            }
         }
         ui.separator();
         ui.label("Corner radii");
@@ -523,9 +616,34 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
         for arm in &node.arms{
             let d=arm.d;let n=normal(d);let center=node.p+d*(reach-1.6);
             let visible = !arm.key.is_some_and(|key| node.edit.as_ref().is_some_and(|edit| edit.no_crosswalk.contains(&key)));
+            let island=arm.refuge[1]>arm.refuge[0]&&arm.key.is_some_and(|key|node.edit.as_ref().is_some_and(|edit|edit.refuges.contains(&key)));
+            if island {
+                // Leave the crossing itself flush between the raised islands.
+                for (lo,hi) in [(-3.1,-1.16),(1.16,2.7)] {
+                    ribbon(&mut batches[1],center+d*lo,center+d*hi,n,n,arm.refuge[0],arm.refuge[1],0.19);
+                }
+            }
             let mut x=arm.core[0]+0.25;
             while visible&&x+0.4<arm.core[1]-0.25{
                 ribbon(&mut batches[5],center-d*1.1,center+d*1.1,n,n,x,x+0.4,0.154);x+=0.8;
+            }
+            if let Some((_,target))=node.edit.as_ref().and_then(|edit|edit.turn_lanes.iter().find(|(from,_)|Some(*from)==arm.key)) {
+                if let Some(exit)=node.arms.iter().find(|a|a.key==Some(*target)&&a.outbound) {
+                    let side=-d.perp_dot(exit.d).signum();
+                    let lane=arm.incoming_lanes.iter().copied().max_by(|a,b|(side*a).total_cmp(&(side*b)));
+                    if let Some(lane)=lane.filter(|_|arm.incoming_lanes.len()>=2&&arm.inbound) {
+                        let p=node.p+d*(reach+3.8)+n*lane;
+                        let elbow=p-d*1.1;
+                        let tip=elbow+n*side*1.05;
+                        let mut arrow=|a:Vec2,b:Vec2,width:f32|{
+                            let across=normal((b-a).normalize_or_zero())*width*0.5;
+                            batches[5].quad(a-across,b-across,b+across,a+across,0.158);
+                        };
+                        arrow(p+d*0.8,elbow,0.15);
+                        arrow(elbow,tip,0.15);
+                        batches[5].polygon(&[tip,tip-n*side*0.48+d*0.30,tip-n*side*0.48-d*0.30],0.158);
+                    }
+                }
             }
             let stop=node.p+d*(reach+1.5);
             ribbon(&mut batches[5],stop,stop+d*0.25,n,n,((arm.core[0]+arm.core[1])*0.5+0.1).max(arm.core[0]),arm.core[1]-0.15,0.153);
@@ -761,7 +879,7 @@ fn junction_edits_follow_the_same_approaches_and_shape_the_corner() {
     let node = &nodes[0];
     let [from,to] = [ApproachKey{street:a.id,reversed:false}, ApproachKey{street:b.id,reversed:false}];
     let mut edit = JunctionEdit {
-        id:new_id(),anchor:node.p,approaches:node.approaches().unwrap(),no_crosswalk:[to].into(),corners:vec![],
+        id:new_id(),anchor:node.p,approaches:node.approaches().unwrap(),no_crosswalk:[to].into(),corners:vec![],prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(),
     };
     edit.set_radius(from,to,Some(12.0));
     assert!(edit.valid());
