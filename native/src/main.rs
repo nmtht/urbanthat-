@@ -1,6 +1,7 @@
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
 use bevy_egui::{EguiPlugin, EguiSet};
+mod rendering;
 mod appearance;
 use appearance::Appearance;
 mod editor;
@@ -35,6 +36,12 @@ use detail::*;
 
 #[derive(Resource)]
 struct Orbit { yaw:f32, pitch:f32, distance:f32, target:Vec3, top:bool }
+impl Orbit {
+    // Orthographic clipping clearance must not affect level of detail.
+    fn lod_eye(&self, camera:&Transform)->Vec3 {
+        self.target + *camera.back() * self.distance
+    }
+}
 #[derive(Deserialize)]
 struct Osm { elements:Vec<Way> }
 #[derive(Deserialize)]
@@ -51,12 +58,13 @@ fn main() {
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();app.add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
         primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
-    })).add_plugins(EguiPlugin)
+    })).add_plugins((EguiPlugin,rendering::DrawingPlugin))
+    .init_resource::<rendering::Studio>()
     .insert_resource(Appearance::load())
     .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))
     .insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
-    .init_resource::<Atlas>().init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,(terrain_section_input,planning_input,street_input).chain(),sync_transport,rebuild_streets,rebuild_planning,project_tick,(update_terrain_surface,projection::project_city,solar,update_environment,preview_street,preview_planning,preview_grade).chain(),camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
+    .init_resource::<Atlas>().init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,(terrain_section_input,planning_input,street_input).chain(),sync_transport,rebuild_streets,rebuild_planning,project_tick,(update_terrain_surface,projection::project_city,solar,update_environment,preview_street,preview_planning,preview_grade).chain(),(camera,rendering::finish_view).chain(),hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
 }
 
 #[derive(Resource)]
@@ -71,7 +79,7 @@ fn visual_acceptance(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAccept
         if ground.is_some(){counts[0]+=1;}if road.is_some(){counts[1]+=1;}if building.is_some(){counts[2]+=1;}
     }
     let trees=scenes.iter().count();
-    if now>3.&&counts.iter().all(|&n|n>0)&&trees>0{
+    if now>3.&&rendering::drawing_ready()&&counts.iter().all(|&n|n>0)&&trees>0{
         println!("Visual acceptance: visible ground={}, road={}, buildings={}, tree sites={trees}",counts[0],counts[1],counts[2]);
         let _=std::fs::remove_file(&path);
         c.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(path));state.submitted=Some(now);
@@ -138,7 +146,8 @@ fn ground_mesh()->Mesh{
         .with_inserted_indices(Indices::U32(vec![0,1,2,0,2,3]));
     let _=mesh.generate_tangents();mesh
 }
-fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
+fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut studio:ResMut<rendering::Studio>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
+    studio.parallel=std::env::args().any(|a|a=="--axon");
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
     
     
@@ -149,7 +158,15 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     c.spawn((GroundSurface,Mesh3d(m.add(ground_mesh())),MeshMaterial3d(grass),Transform::from_xyz(0.,-0.25,0.)));
     c.insert_resource(AmbientLight{color:Color::srgb(0.78,0.85,1.),brightness:350.,..default()});
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
-    c.spawn((Camera3d::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
+    c.spawn((Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection{far:80000.,..default()}),
+        bevy::render::view::ColorGrading::default(),
+        Msaa::Off,
+        bevy::core_pipeline::fxaa::Fxaa::default(),
+        bevy::core_pipeline::prepass::DepthPrepass,
+        bevy::core_pipeline::prepass::NormalPrepass,
+        bevy::pbr::ShadowFilteringMethod::Gaussian,
+        rendering::DrawingSettings::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
     if std::env::args().any(|a|a=="--atlas-demo"||a=="--district-demo"){
         seed_atlas(&mut plan,&mut streets);
@@ -185,7 +202,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
 }
 
-fn camera(atlas:Res<Atlas>,mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
+fn camera(studio:Res<rendering::Studio>,atlas:Res<Atlas>,mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
     let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
     let command=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
     let option=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
@@ -209,14 +226,24 @@ fn camera(atlas:Res<Atlas>,mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<Mouse
         let speed=(orbit.distance*0.7).clamp(8.,350.)*if shift{2.5}else{1.};orbit.target+=v.normalize_or_zero()*speed*time.delta_secs().min(0.1);
     }
     for (mut t,mut projection) in &mut q {
-        if top{
-            let target=Vec3::new(orbit.target.x,0.,orbit.target.z);
-            *t=Transform::from_translation(target+Vec3::Y*2500.).looking_at(target,-Vec3::Z);
-            let scale=orbit.distance*0.83;
-            match &mut *projection{Projection::Orthographic(p)=>p.scale=scale,_=>*projection=Projection::Orthographic(OrthographicProjection{scale,scaling_mode:bevy::render::camera::ScalingMode::FixedVertical{viewport_height:1.},far:6000.,..OrthographicProjection::default_3d()})}
+        if top || studio.parallel {
+            let span=orbit.distance*0.83;
+            let target=orbit.target;
+            let eye_distance=orbit.distance*1.6+350.;
+            let direction=if top{Vec3::Y}else{
+                back*orbit.pitch.cos()+Vec3::Y*orbit.pitch.sin()
+            };
+            *t=Transform::from_translation(target+direction*eye_distance)
+                .looking_at(target,if top{-Vec3::Z}else{Vec3::Y});
+            *projection=Projection::Orthographic(OrthographicProjection{
+                scale:span,
+                scaling_mode:bevy::render::camera::ScalingMode::FixedVertical{viewport_height:1.},
+                far:eye_distance*2.+500.,
+                ..OrthographicProjection::default_3d()
+            });
             continue
         }
-        if !matches!(&*projection,Projection::Perspective(_)){*projection=Projection::Perspective(PerspectiveProjection::default());}
+        if !matches!(&*projection,Projection::Perspective(_)){*projection=Projection::Perspective(PerspectiveProjection{far:80000.,..default()});}
         let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;*t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);}
 }
 #[cfg(test)]

@@ -103,7 +103,7 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
 #[derive(Component)]pub struct BuildingVisual;
 #[derive(Component)]pub struct TreeSite(pub Vec2);
 pub fn apply_layers(atlas:Res<Atlas>,plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>,Has<Massing>,Has<FacadeSurface>,Has<StreetDetail>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
-    let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
+    let Ok(cam)=cam.get_single()else{return};let position=orbit.lod_eye(cam);
     for (mut v,lod,street,planning,building,ground,tree,mass,facade,markings) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
         let scale_visible=match atlas.scale{
             Scale::Street=>!mass,
@@ -138,7 +138,7 @@ pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSetting
 }
 pub fn update_tree_models(mut c:Commands,server:Res<AssetServer>,orbit:Res<Orbit>,streets:Res<StreetEditor>,env:Res<Environment>,cam:Query<&Transform,With<Camera3d>>,mut trees:Query<(Entity,&Visibility,&mut TreeAnchor)>,scene_children:Query<&Children,With<SceneRoot>>,mut proxies:Query<&mut Visibility,(Without<TreeAnchor>,Without<StreetMesh>,Without<PlanMesh>)>){
     let Ok(cam)=cam.get_single()else{return};
-    let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
+    let position=orbit.lod_eye(cam);
     let range=if streets.quality==2{220.}else{145.};let budget=if streets.quality==2{1_500_000}else{350_000};let max_instances=if streets.quality==2{48}else{12};
     let mut candidates=vec![];
     if env.visual.tree_models&&streets.quality>0{for (id,visible,t) in &trees{let dist=position.distance(t.center);if *visible!=Visibility::Hidden&&dist<range&&server.is_loaded_with_dependencies(t.model.id()){candidates.push((id,dist,t.cost));}}}

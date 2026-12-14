@@ -260,12 +260,12 @@ pub fn solar(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,time:Res<Time>,mut 
     let (angle,elevation)=solar_position(state.shown_hour,state.season);
     let day=((elevation+0.12)/0.42).clamp(0.,1.);let day=day*day*(3.-2.*day);
     let twilight=(-((elevation-0.045)/0.24).powi(2)).exp();let warm=twilight*((elevation+0.20)/0.18).clamp(0.,1.);
-    for (mut l,mut tr) in &mut sun{l.illuminance=200.+day*22000.+warm*3400.;l.shadows_enabled=state.quality>0;l.color=Color::srgb(0.55+0.45*day.max(warm),0.66+0.29*day-0.25*warm,1.-0.62*warm);let p=Vec3::new(angle.cos(),elevation.max(0.08),0.42);*tr=Transform::from_translation(p*300.).looking_at(Vec3::ZERO,Vec3::Y);}
+    for (mut l,mut tr) in &mut sun{l.illuminance=200.+day*22000.+warm*3400.;l.shadows_enabled=state.quality>0;l.color=Color::srgb(0.55+0.45*day.max(warm),0.66+0.29*day-0.25*warm,1.-0.62*warm);let p=Vec3::new(angle.cos(),elevation.max(0.08),if env.visual.enabled{0.42}else{0.74});*tr=Transform::from_translation(p*300.).looking_at(Vec3::ZERO,Vec3::Y);}
     ambient.brightness=(110.+day*240.)*if day<0.5{1.+(1.-day)*0.45}else{1.};
     ambient.color=Color::srgb(0.57+0.24*day+0.12*warm,0.65+0.19*day,0.9+0.1*day);clear.0=Color::srgb((0.025+0.63*day+0.65*warm).min(1.),(0.04+0.69*day+0.19*warm).min(1.),0.09+0.75*day-0.08*warm);
     if !env.visual.enabled{
         clear.0=Color::srgb(0.12+day*0.84,0.14+day*0.81,0.20+day*0.72);
-        ambient.brightness=125.+day*500.;
+        ambient.brightness=125.+day*430.;
         for (mut light,_) in &mut sun{light.illuminance*=0.56;}
     }
     if let Some(handle)=lenses.iter().next(){if let Some(mat)=mats.get_mut(&handle.0){let e=(1.-day)*4.;let glow=LinearRgba::new(e,e*0.79,e*0.55,1.);if mat.emissive!=glow{mat.emissive=glow;}}}

@@ -222,7 +222,7 @@ fn configure_workspace_fonts(ctx:&egui::Context){
     fonts.families.insert(egui::FontFamily::Name("brand".into()),vec!["computer-modern".into(),"manrope".into()]);
     ctx.set_fonts(fonts);
 }
-pub fn workspace_ui(mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>){
     let ctx=contexts.ctx_mut();
     poll_terrain(&mut state,&mut orbit);
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
@@ -256,8 +256,7 @@ pub fn workspace_ui(mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:
             if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text("Redo · ⇧⌘Z").clicked(){project.request=Some(ProjectAction::Redo);}
             ui.separator();
             atlas.controls(ui);
-            if ui.selectable_label(!orbit.top&&!atlas.map(),"3D").on_hover_text("Perspective · T").clicked(){orbit.top=false;if atlas.map(){atlas.locked=Some(Scale::District);}}
-            if ui.selectable_label(orbit.top||atlas.map(),"Top").on_hover_text("Orthographic · T").clicked(){orbit.top=true;}
+            studio.controls(ui,&mut orbit,&mut atlas);
             if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
             if ui.selectable_label(*focus,"Focus").on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
