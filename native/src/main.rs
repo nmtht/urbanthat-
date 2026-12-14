@@ -204,6 +204,7 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
             planning::sample_facades(&mut plan,first);
             orbit.target=Vec3::new(0.,7.5,30.);
             orbit.pitch=0.14; orbit.yaw=0.21; orbit.distance=59.;
+            if std::env::args().any(|a|a=="--massing"){orbit.target.z=21.;orbit.pitch=0.52;orbit.yaw=0.38;orbit.distance=65.;}
         }
     }
 }

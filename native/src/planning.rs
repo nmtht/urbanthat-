@@ -1,3 +1,5 @@
+#[path="massing.rs"]
+pub mod massing;
 #[path="elevations.rs"]
 mod elevations;
 #[path="envelope.rs"]
@@ -63,6 +65,9 @@ pub fn sample_facades(plan:&mut Planning,first:u8){
     for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){
         if let Some(spec)=plan.building_overrides.get_mut(&building_key(&poly(p),true)){
             spec.system=Some(first+i as u8);
+            if std::env::args().any(|a|a=="--massing"){
+                spec.composition.form=[massing::Form::Terrace,massing::Form::Twin,massing::Form::Podium][i];
+            }
             spec.facade_floors.clear();
         }
     }
@@ -673,14 +678,14 @@ fn add_quad(batch:&mut BoxBatch,mut p:[Vec3;4],normal:Vec3){
     if (p[1]-p[0]).cross(p[2]-p[0]).dot(normal)<0.{p.swap(1,3);}
     let k=batch.positions.len() as u32;batch.positions.extend(p.map(|p|p.to_array()));batch.normals.extend([normal.to_array();4]);batch.indices.extend([k,k+1,k+2,k,k+2,k+3]);
 }
-fn extrude_building(p:&Polygon<f64>,height:f32,walls:&mut BoxBatch,roof:&mut BoxBatch){
+fn extrude_building(p:&Polygon<f64>,base:f32,height:f32,walls:&mut BoxBatch,roof:&mut BoxBatch){
     let mut pts=ring_points(p.exterior());let mut holes=vec![];for ring in p.interiors(){holes.push(pts.len());pts.extend(ring_points(ring));}
     let xy=pts.iter().flat_map(|p|[p.x as f64,p.y as f64]).collect::<Vec<_>>();
     if let Ok(ix)=earcutr::earcut(&xy,&holes,2){for t in ix.chunks_exact(3){let q=|i:usize|Vec3::new(pts[i].x,height,pts[i].y);let a=q(t[0]);let mut b=q(t[1]);let mut c=q(t[2]);if (b-a).cross(c-a).y<0.{std::mem::swap(&mut b,&mut c);}let k=roof.positions.len() as u32;roof.positions.extend([a.to_array(),b.to_array(),c.to_array()]);roof.normals.extend([[0.,1.,0.];3]);roof.indices.extend([k,k+1,k+2]);}}
     for (i,ring) in std::iter::once(p.exterior()).chain(p.interiors().iter()).enumerate(){let v=ring_points(ring);if v.len()<3{continue}
         let area:f32=(0..v.len()).map(|j|v[j].perp_dot(v[(j+1)%v.len()])).sum();let sign=if (area>0.)==(i==0){1.}else{-1.};
         for j in 0..v.len(){let a=v[j];let b=v[(j+1)%v.len()];let d=b-a;if d.length()<0.05{continue}let n=Vec3::new(d.y,0.,-d.x).normalize_or_zero()*sign;
-            let at=|q:Vec2,y:f32|Vec3::new(q.x,y,q.y);add_quad(walls,[at(a,0.),at(b,0.),at(b,height),at(a,height)],n);
+            let at=|q:Vec2,y:f32|Vec3::new(q.x,y,q.y);add_quad(walls,[at(a,base),at(b,base),at(b,height),at(a,height)],n);
 
         }
     }
@@ -743,11 +748,35 @@ fn flush_facades(cache:&mut BuildingRenderCache,c:&mut Commands,m:&mut Assets<Me
     }
 }
 
-fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache) {
-    let (mut wall,mut roof) = (BoxBatch::default(),BoxBatch::default());
-    extrude_building(&b.footprint,b.height,&mut wall,&mut roof);
-    let Some((lo,hi))=bounds(&b.footprint) else {return};
+fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache)->Vec<f64>{
+
+    let Some((lo,hi))=bounds(&b.footprint) else {return vec![]};
     let mid=(lo+hi)*0.5;
+    if spec.composition.form==massing::Form::Block || b.count==1{
+        render_tier(b,spec,c,m,a,quality,season,cache,mid,0,b.count);
+        return vec![b.footprint.unsigned_area();b.count]
+    }
+    let stack=massing::tiers(b,spec.composition);
+    if quality==2 && stack.len()>1{
+        let mut railing=BoxBatch::default();
+        for pair in stack.windows(2){massing::rails(&pair[0],&pair[1],pair[1].first as f32*b.floor,&mut railing);}
+        let mat=cache.mat(a,[0.28,0.33,0.36],0.65);
+        spawn_detail(railing,c,m,mat,Vec3::new(mid.x,b.height*0.5,mid.y),350.,true);
+    }
+    for tier in &stack{
+        for part in &tier.parts{
+            let last=tier.end==b.count;
+            let height=if last{b.height}else{tier.end as f32*b.floor};
+            let segment=BuildingRecord{footprint:part.clone(),height,..b.clone()};
+            render_tier(&segment,spec,c,m,a,quality,season,cache,mid,tier.first,tier.end);
+        }
+    }
+    massing::areas(&stack,Area::unsigned_area)
+}
+fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache,mid:Vec2,first:usize,end_floor:usize) {
+    let (mut wall,mut roof) = (BoxBatch::default(),BoxBatch::default());
+    extrude_building(&b.footprint,first as f32*b.floor,b.height,&mut wall,&mut roof);
+    if first==0{
     // Keep the facade rigid and extend a separate plinth down to the local ground.
     let mut plinth=BoxBatch::default();
     for ring in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors()){
@@ -764,6 +793,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
         }
     }
     cache.foundations.append(plinth,mid);
+    }
     let center=Vec3::new(mid.x,b.height*0.5,mid.y);
     let color=spec.palette();
     let roof_color=if quality==0 {color} else if spec.green_roof {[0.29,0.44,0.21]} else if season==3 {[0.81,0.84,0.86]} else {[0.34,0.35,0.37]};
@@ -771,7 +801,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
     cache.add(mid,roof_color,0.91,if quality<2||season==3{8}else if spec.green_roof{2}else{7},false,roof);
     if quality==0 {return;}
     let mut lines=BoxBatch::default();
-    if quality==2 {envelope::roof_details(b,spec,center,cache,c,m,a);}
+    if quality==2 && end_floor==b.count {envelope::roof_details(b,spec,center,cache,c,m,a);}
     let mut balconies=BoxBatch::default();
     let glazing=((spec.glazing.clamp(0.2,0.85)-0.2)*10.).round() as u8;
     let tint=if spec.custom_color{color.map(|c|(c.clamp(0.,1.)*255.).round() as u8)}else{[255;3]};
@@ -786,7 +816,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
             let tangent=Vec3::new(d.x,0.,d.y)/len;
             let normal=Vec3::new(d.y,0.,-d.x).normalize_or_zero()*sign;
             let at=|x,y,z| Vec3::new(start.x,0.,start.y)+tangent*x+Vec3::Y*y+normal*z;
-            for k in 0..b.count {
+            for k in first..end_floor {
                 let bottom=k as f32*b.floor;
                 let top=if k+1==b.count{b.height}else{(bottom+b.floor).min(b.height)};
                 if top<=bottom {break;}
@@ -1165,7 +1195,11 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
         let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let net=subtract(clip(&p),&obstacles);zm.net=net.unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
         let zone_mat=material(&mut a,color,0.97);
-        for b in plan.pinned.values().filter(|b|b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)){let area=clip(&b.footprint).unsigned_area();if area>0.01{zm.footprint+=area;zm.floor+=area*b.count as f64;zm.buildings+=1;}}
+        for b in plan.pinned.values().filter(|b|b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)){let area=clip(&b.footprint).unsigned_area();if area>0.01{zm.footprint+=area;let mut app=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));
+            app.floors.resize(b.count,b.kind);
+            let areas=massing::areas(&massing::tiers(b,app.composition),|p|clip(p).unsigned_area());
+            zm.floor+=areas.iter().sum::<f64>();
+            for (&usage,plate) in app.floors.iter().zip(areas){metrics.floor_uses[usage as usize]+=plate;}zm.buildings+=1;}}
         let target=(zm.gross*spec.far as f64-zm.floor).max(0.);let max_foot=(zm.net*(spec.coverage.min(1.-spec.green)) as f64-zm.footprint).max(0.);let target_green=zm.net*spec.green as f64;let max_floors=(f64::from(spec.height)/f64::from(spec.floor)).floor();
         let mut footprints=vec![];let mut green_areas=vec![];let mut reserved_access=MultiPolygon(vec![]);let mut reserved_foot=0.;let mut seed=spec.seed;
         let axis=longest_axis(&p);
@@ -1213,8 +1247,11 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
         for fp in footprints{let area=fp.unsigned_area();if area>0.01&&used+area<=max_foot+0.01&&used+area<=target+0.01{used+=area;chosen.push((fp,area));}}
         let initial_floor=zm.floor;let desired=(target/used.max(1.)).floor().max(1.).min(max_floors);
         for (fp,area) in chosen{let floors=((target-(zm.floor-initial_floor))/area).floor().min(desired);if floors<1.{continue}
-            let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,kind));appearance.floors.resize(count,kind);for &use_type in &appearance.floors{metrics.floor_uses[use_type as usize]+=area;}render_building(&b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);fire_blockers.push(b.footprint.clone());plan.buildings.push(b);
-            zm.footprint+=area;zm.floor+=area*floors;zm.buildings+=1;
+            let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,kind));appearance.floors.resize(count,kind);let plates=render_building(&b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);
+            zm.floor+=plates.iter().sum::<f64>();
+            for (&usage,plate) in appearance.floors.iter().zip(plates){metrics.floor_uses[usage as usize]+=plate;}
+            fire_blockers.push(b.footprint.clone());plan.buildings.push(b);
+            zm.footprint+=area;zm.buildings+=1;
         }
         
         let frontage=if spec.morphology==Morphology::Perimeter{
@@ -1326,7 +1363,7 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;streets.default_profile=Profile{section:streets.default_profile.section.take(),..s.profile};}
         },
         PlanTool::Select|PlanTool::Vertex=>{ui.heading("Object inspector");object_list(ui,plan,streets);plan.selection_ui(ui,streets);if plan.is_locked(streets){ui.label("Locked — unlock to edit properties");return}match plan.selected{
-            Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);if building_ui(ui,&mut spec){plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
+            Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec.composition);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
             Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
             Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
             Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},
