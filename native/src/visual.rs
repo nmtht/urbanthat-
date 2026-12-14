@@ -12,7 +12,7 @@ pub struct SurfaceSettings{pub preset:usize,pub tint:[f32;3],pub roughness:f32,p
 #[derive(Clone,serde::Serialize,serde::Deserialize,PartialEq)]
 #[serde(default)]
 pub struct VisualSettings{pub traffic_signs:bool,pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub hdri:bool,pub hdri_intensity:f32,pub tree_models:bool}
-impl Default for VisualSettings{fn default()->Self{Self{traffic_signs:true,enabled:true,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:true,hdri_intensity:350.,tree_models:true}}}
+impl Default for VisualSettings{fn default()->Self{Self{traffic_signs:true,enabled:false,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:false,hdri_intensity:350.,tree_models:false}}}
 pub fn asset_exists(path:&str)->bool{asset_root().join(path).is_file()}
 #[derive(Resource,Default)]
 pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>,pub generation:u64,tree_cost:u64,fir_cost:u64}
@@ -35,6 +35,10 @@ impl VisualLibrary{
     }
     pub fn material(&self,settings:&VisualSettings,role:usize,quality:u8,rgb:[f32;3],rough:f32)->StandardMaterial{
         let p=&settings.surfaces[role.min(7)];let maps=if settings.enabled&&quality==2{self.maps.get(&(p.preset,quality==2)).or_else(||self.maps.get(&(p.preset,false)))}else{None};
+        let rgb=if !settings.enabled{match role{
+            0=>[0.46,0.50,0.57],1=>[0.84,0.83,0.78],2=>[0.62,0.80,0.63],
+            6=>[0.61,0.64,0.67],7=>[0.98,0.97,0.92],_=>rgb
+        }}else{rgb};
         let Some(m)=maps else{return StandardMaterial{base_color:Color::srgb(rgb[0]*p.tint[0],rgb[1]*p.tint[1],rgb[2]*p.tint[2]),perceptual_roughness:(rough*p.roughness).clamp(0.09,1.),..default()}};
         StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:m.normal.clone(),metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:if m.arm.is_some(){p.roughness.clamp(0.09,1.)}else{(rough*p.roughness).clamp(0.09,1.)},uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
     }
@@ -43,7 +47,23 @@ pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServ
 pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrary,pack:&mut AssetPack,server:&AssetServer,quality:u8)->bool{
     if !env.materials_open{return false}let before=env.visual.clone();let mut open=env.materials_open;
     egui::Window::new("Material library").open(&mut open).default_width(430.).show(ctx,|ui|{
-        ui.checkbox(&mut env.visual.enabled,"Use installed photo-scanned PBR materials");
+        ui.heading("Drawing style");
+        ui.horizontal(|ui|{
+            if ui.selectable_label(!env.visual.enabled,"Architectural").clicked(){
+                env.visual.enabled=false;env.visual.hdri=false;env.visual.tree_models=false;
+            }
+            ui.selectable_value(&mut env.visual.enabled,true,"Photo materials");
+        });
+        if !env.visual.enabled{
+            ui.small("Paper ground · solid surfaces · graphic elevations");
+            ui.checkbox(&mut env.visual.traffic_signs,"Traffic signs");
+            for i in [0,1,2,6,7]{ui.horizontal(|ui|{
+                ui.color_edit_button_rgb(&mut env.visual.surfaces[i].tint);
+                ui.label(ROLES[i]);
+            });}
+            if ui.button("Reset palette").clicked(){env.visual=VisualSettings::default();}
+            return;
+        }
         ui.checkbox(&mut env.visual.tree_models,"Use textured tree models");
         ui.checkbox(&mut env.visual.traffic_signs,"Automatic traffic signs");
         ui.checkbox(&mut env.visual.hdri,"HDR environment lighting");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Environment intensity"));
@@ -52,7 +72,7 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
         let high=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"2k")).count();
         let ready=library.maps.values().filter(|m|server.is_loaded_with_dependencies(m.color.id())&&m.normal.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))&&m.arm.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))).count();
         ui.label(format!("Optional downloaded color sets: {installed}/12 (1K), {high}/12 (2K)"));
-        ui.label("Bundled starter: 6 photographic materials · offline");ui.small("Unused downloaded presets use the nearest bundled surface until installed.");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
+        ui.small("Missing maps use solid colours.");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
         ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
         ui.small(format!("Asset folder: {}",asset_root().display()));
         if quality==0{ui.colored_label(ui.visuals().error_fg_color,"Low quality displays building and tree masses. Switch to High for scanned materials.");}
@@ -82,10 +102,15 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
 }
 #[derive(Component)]pub struct BuildingVisual;
 #[derive(Component)]pub struct TreeSite(pub Vec2);
-pub fn apply_layers(plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
+pub fn apply_layers(atlas:Res<Atlas>,plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>,Has<Massing>,Has<FacadeSurface>,Has<StreetDetail>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
     let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
-    for (mut v,lod,street,planning,building,ground,tree) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
-        let allowed=plan.layer_mask&bit!=0&&(lod.is_none()||plan.layer_mask&16!=0);
+    for (mut v,lod,street,planning,building,ground,tree,mass,facade,markings) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
+        let scale_visible=match atlas.scale{
+            Scale::Street=>!mass,
+            Scale::District=>!facade&&!markings&&lod.is_none()&&tree.is_none(),
+            Scale::Plan=>false
+        };
+        let allowed=scale_visible&&plan.layer_mask&bit!=0&&((lod.is_none()&&!markings)||plan.layer_mask&16!=0);
         let visible=allowed&&tree.is_none_or(|t|plan.can_place_tree(t.0))&&lod.is_none_or(|l|l.visible_at(position,streets.quality,*v));
         let next=if visible{Visibility::Inherited}else{Visibility::Hidden};if *v!=next{*v=next;}
     }
@@ -130,6 +155,6 @@ pub fn update_tree_models(mut c:Commands,server:Res<AssetServer>,orbit:Res<Orbit
 pub fn update_ground_material(env:Res<Environment>,library:Res<VisualLibrary>,streets:Res<StreetEditor>,ground:Query<&MeshMaterial3d<StandardMaterial>,With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut last:Local<Option<(VisualSettings,u8,u8,u64)>>){
     let key=(env.visual.clone(),env.season,streets.quality,library.generation);if last.as_ref()==Some(&key){return}
     let rgb=match env.season{0=>[0.43,0.54,0.32],2=>[0.51,0.43,0.28],3=>[0.79,0.82,0.83],_=>[0.37,0.45,0.30]};
-    for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){*mat=if env.season==3{StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),perceptual_roughness:0.98,..default()}}else{library.material(&env.visual,2,streets.quality,rgb,0.98)};}}
+    for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){*mat=if !env.visual.enabled{StandardMaterial{base_color:Color::srgb(0.94,0.93,0.89),perceptual_roughness:1.,reflectance:0.08,..default()}}else if env.season==3{StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),perceptual_roughness:0.98,..default()}}else{library.material(&env.visual,2,streets.quality,rgb,0.98)};}}
     *last=Some(key);
 }

@@ -15,7 +15,7 @@ pub fn environment_ui(ctx:&egui::Context,env:&mut Environment){
         ui.small("Artistic atmosphere; top view disables fog and precipitation for drafting.");
     });env.open=open;
 }
-pub fn foliage(season:u8)->[f32;3]{match season{0=>[0.43,0.63,0.28],2=>[0.62,0.32,0.12],3=>[0.62,0.65,0.61],_=>[0.22,0.40,0.19]}}
+pub fn foliage(season:u8)->[f32;3]{match season{0=>[0.43,0.63,0.28],2=>[0.62,0.32,0.12],3=>[0.62,0.65,0.61],_=>[0.33,0.62,0.49]}}
 // Artistic seasonal solar path for a northern-temperate design setting.
 pub fn solar_position(hour:f32,season:u8)->(f32,f32){
     let (rise,set,peak)=match season{0=>(6.,18.,0.78),1=>(4.5,20.5,1.0),2=>(6.5,17.5,0.65),_=>(8.,16.,0.42)};

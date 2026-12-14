@@ -5,8 +5,8 @@ Native Rust / Bevy 0.15 / egui 0.31 / geo 0.29. The original TypeScript prototyp
 ## Run
 From repository root:
 ```sh
-git checkout rewrite/rust-city-engine
-git pull --ff-only origin rewrite/rust-city-engine
+git checkout feature/architectural-atlas
+git pull --ff-only origin feature/architectural-atlas
 cargo run --release --manifest-path native/Cargo.toml
 ```
 For verification:
@@ -15,6 +15,38 @@ cargo check --manifest-path native/Cargo.toml
 cargo test --manifest-path native/Cargo.toml
 ```
 The editor starts on synthetic hills. New projects start flat. Map import is optional.
+
+## Architectural atlas
+
+Use the scale menu next to Undo/Redo. **Auto** switches according to estimated metres per logical screen pixel at the view target. You can also pin a representation. Terrain and junction editing temporarily use Street so the 3D tools remain visible.
+
+| View | Zooming out | Zooming in | Drawing |
+| --- | --- | --- | --- |
+| Street | Below 0.36 m/px | At or below 0.28 m/px | Graphic windows at High quality, shopfronts, street furniture, planting and markings |
+| District | From 0.36 m/px | At or below 0.92 m/px | Building volumes, road surfaces, parks and shadows |
+| Master plan | From 1.15 m/px | Above 0.92 m/px | North-up vector plan with land use, courtyards, road hierarchy, stops, parks and contours |
+
+Zooming across a threshold keeps the same project and view target. Master plan uses the existing layer mask. Use the planning layer to hide land use, the buildings layer for footprints and terrain for contours. The separate zoning-surface toggle affects 3D. A white background in plan view means no land use has been drawn. The scale bar follows zoom. The plan is schematic. Road widths have minimums for legibility. Stops that share a small screen cell use one symbol. Contours use a 5 m interval or a coarser multiple on high-relief rasters. Building geometry stays resident while hidden. Large edits still regenerate whole layers.
+
+Try the same editable 30-zone site at two initial zoom levels. Each command opens its own demo with recovery autosave off.
+
+```sh
+cargo run --manifest-path native/Cargo.toml -- --atlas-demo
+cargo run --manifest-path native/Cargo.toml -- --district-demo
+```
+
+[Five-sprint delivery plan](../docs/FIVE_SPRINTS.md)
+
+### Size check
+
+On x86-64 Linux, the baseline at `75f13d5` measured 260,662,880 bytes and the architectural build measured 193,565,960 bytes. Both used the development profile with debug information disabled. These measurements exclude the source checkout and Cargo cache. They do not predict the size of a signed release. Reproduce in a clean checkout with the same toolchain.
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --manifest-path native/Cargo.toml
+wc -c native/target/debug/urbanthat-native
+```
+
+The optional starter feature keeps its own decode tests. Run them with `cargo test --locked --manifest-path native/Cargo.toml --features photo-starter`.
 
 ## Working with terrain
 
@@ -71,12 +103,12 @@ Low, Medium and High modes retain previous performance/detail tradeoffs. Environ
 ## Network and architectural editor (current iteration)
 - Global selection now includes generated and imported OSM buildings. Click a roof/facade in perspective or a footprint in top view; choose Properties in the right inspector. Scene objects also permits explicit selection.
 - Building attributes: five architectural presets (European masonry, brick, modernist, contemporary glass, industrial/concrete), green roof, balconies, glazing and facade colour, and a use for each floor. Generated floor-use areas are reported in Analytics. Overrides are keyed to the quantized footprint; major zone regeneration can change the identity. Building footprint/height remain controlled by the zone generator or the imported source.
-- LOD: base walls and roofs are batched by 120 m tiles and material. Medium-distance facade windows and near-detail trim, balconies, roof parapets, traffic signals, lamp bases and street furniture use distance-based visibility with hysteresis. High quality adds the closest detail tier. Medium/High lamp output is doubled to 36,000 lm × night gain, with cantilever arms, housings and downward-facing light sources. Signals are static visualization, not a traffic simulation.
+- LOD: base walls and roofs are batched by 120 m tiles and material. High-quality facade windows and near-detail trim, balconies, roof parapets, traffic signals, lamp bases and street furniture use distance-based visibility with hysteresis. High quality adds the closest detail tier. Medium/High lamp output is doubled to 36,000 lm × night gain, with cantilever arms, housings and downward-facing light sources. Signals are static visualization, not a traffic simulation.
 - Road endpoints snap to all sampled vertices. Tolerant endpoint-to-segment contacts generate junction arms even where a new street begins at an existing internal vertex. Bridge/viaduct endpoints participate in street junction construction; connecting roads snap to their ends. Moving a structure endpoint moves directly attached street endpoints, subject to minimum lengths. Bridge and tunnel edges are part of the geometric graph, which splits same-layer streets at intersections and attaches structures only at their endpoints. Crossings under bridge interiors do not create an at-grade connection. Analytics reports graph nodes, edges and components for the full scene. It is not a lane-routing or traffic simulation graph.
 - Fire access: Mobility > Fire access road creates an editable street with a default 6 m single carriageway. Zone settings include automatic connection to an adjacent motor-road axis, width and clearance references based on the zone height, and candidate 15 × 15 m turning pads. The perimeter courtyard loop reserves a facade clearance strip and entrance gate. Auto links reserve polygon area from buildings and green patches, and their connector axes enter the geometric graph. Internal generated access surfaces do not yet have a fully routable lane graph. Inspect zones for connection and turning-pad counts and warnings. Links are limited to a local 80 m search, reject collisions with existing buildings and selected obstacles, and can fail on constrained sites.
 - Normative references: SP 42.13330.2016 (urban planning); SP 4.13130.2013, section 8.1 (changes 1–4, as applicable in December 2026): preliminary width references 3.5 m up to 13 m, 4.2 m above 13 through 46 m, 6 m above 46 m; facade distance references 5–8 m through 28 m and 8–10 m above 28 m; 15 × 15 m turning pads. Amendment 5 takes effect 2027-01-01. These are geometric planning checks, not a certificate of regulatory compliance. Full facade coverage, access by fire class, all dead-end turn intervals, swept paths, structural loading, hydrants, actual building heights and fire breaks require separate validation.
 - Bridge barriers use continuous parapets, top rails and detail-dependent metal posts. Street signals, stop benches and bins are schematic static objects.
-- All geometry remains concept-design level. Project persistence and unified snapshot history are now available; see Foundation below. LOD reduces rendered detail, not all geometry generation or memory; no benchmark or GPU visual validation has been performed.
+- All geometry remains concept-design level. Project persistence and unified snapshot history are now available; see Foundation below. LOD reduces rendered detail, not all geometry generation or memory; hardware benchmarks are pending.
 
 ## Foundation / Visual Engine
 
@@ -101,16 +133,16 @@ python3 native/tools/install_visual_assets.py --high --trees
 ```
 The installer retrieves 12 CC0 photo-scanned material presets from Poly Haven, with albedo/diffuse, OpenGL normal and packed AO/roughness/metallic maps. It verifies provider hashes/sizes when available. It also retrieves Bevy v0.15.3 example prefiltered environment maps. For trees, it downloads two source glTF models and uses Blender to normalize to 6 m and target 12k triangles; specify --blender /path/to/blender if needed. Network or missing assets may prevent individual downloads; available resources are usable independently. Large assets are local, not committed. Restart after installation. Without installed assets the editor retains the procedural/flat material and tree proxy fallback.
 
-Materials window: choose presets for eight surface roles, tint, repeat length in metres, roughness and metallic multipliers, toggle scanned materials, HDR environment lighting and real tree models. Medium uses available 1K maps; High prefers 2K and adds normal/AO detail. Only active materials and current resolution are loaded. Roads, sidewalks, parking/access surfaces, vegetation patches, building facades and roofs receive mapped materials. Glass remains a separate procedural material. Night/time/overcast attenuate the HDR lighting; AgX tone mapping and HDR camera are enabled. The environment map is prefiltered image-based lighting, not a fully calibrated sky/solar simulator. Near High trees use imported models with fallback geometry when unloaded or distant. Trees retain proxy vegetation in Medium. Source models may need additional species-specific optimization and seasonal variants.
+In Materials, choose Architectural to reset the lighting and tree modes to the lightweight defaults. Photo materials uses optional installed maps at High quality. Earlier saved projects retain their material preferences. High-quality facades use generated 64 × 64 RGBA patterns in both modes.
 
 ### Current boundaries
 This is the foundation pass, not a completed P0 architecture. Persistent domain snapshots exist, but the live editor still uses existing StreetEditor and Planning resources; geometry generation remains synchronous and full-layer rebuilds still occur after edits. True per-object incremental mesh updates and asynchronous geometry generation are the next required refactor. Fixed visibility layers do not support arbitrary per-object layer assignment; group edits and transforms are preliminary and not a fully constrained CAD solver. No measured FPS or visual acceptance on macOS has been performed. The asset installer must be executed on a network-enabled machine to verify the downloads and resulting rendering. 
 
 ## Offline visual starter and workspace refresh
 
-The editor now embeds actual starter assets in its executable. On startup it materializes six photographic surface categories (asphalt, paving, grass/ground, brick, plaster and concrete), available normal/roughness maps, and a pre-optimized textured deciduous tree derived from Poly Haven's tree_small_02. Medium and High automatically use those assets without internet access or Blender. Additional 1K/2K Poly Haven downloads are optional. If a selected downloaded preset is unavailable, the nearest starter surface is used. Optional normal/AO/roughness/metallic maps do not block the base colour image; separate channel maps can be packed into ARM. Additional species are not bundled yet. The base tree is geometry plus baked alpha-masked foliage, not a 7-million-triangle scan.
+Default builds omit the legacy tree and scanned photo pack. Build with `--features photo-starter` to embed and install it, then choose Photo materials and enable tree models. The sources remain in Git for compatibility. The default executable includes the two interface fonts. Distribute the release executable and licensing notices without the starter data or the Cargo target directory. No photo download is required.
 
-Open the italic urban that! logo to access New, Open, Save, Save As, Recover, Import, Undo/Redo and preferences. Only transient path/confirmation dialogs remain. The UI uses Manrope and EB Garamond Italic, as in nmtht/web, and KaTeX Main Italic (Computer Modern style) for the logo.
+Open the italic urban that! logo to access New, Open, Save, Save As, Recover, Import, Undo/Redo and preferences. Only transient path/confirmation dialogs remain. The UI uses Manrope and KaTeX Main Italic (Computer Modern style) for the logo.
 
 Run normally:
 ```sh
@@ -120,7 +152,7 @@ For a populated, isolated visual test scene (not your current project):
 ```sh
 cargo run --release --manifest-path native/Cargo.toml -- --visual-test
 ```
-To capture the actual rendered acceptance scene and exit after visible mapped ground, road, buildings and loaded tree scenes are detected:
+To capture the actual rendered acceptance scene and exit after visible ground, roads, graphic facades and tree sites are detected:
 ```sh
 cargo run --release --manifest-path native/Cargo.toml -- --visual-smoke /tmp/urbanthat-visual.png
 ```

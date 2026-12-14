@@ -18,6 +18,7 @@ mod environment;
 use environment::*;
 mod network;
 use network::*;
+#[cfg(feature="photo-starter")]
 mod starter_assets;
 mod asset_pack;
 use asset_pack::*;
@@ -42,6 +43,7 @@ struct Way { geometry:Option<Vec<Coord>>, tags:Option<std::collections::HashMap<
 struct Coord { lat:f64, lon:f64 }
 
 fn main() {
+    #[cfg(feature="photo-starter")]
     if let Err(e)=starter_assets::install_starter(){eprintln!("Bundled asset preparation failed: {e}");}
     let args:Vec<_>=std::env::args().collect();if args.iter().any(|a|a=="--install-assets"){std::process::exit(if pack_cli(args.iter().any(|a|a=="--high")){0}else{1});}
     if let Err(e)=std::fs::create_dir_all(asset_root()){eprintln!("Asset directory: {e}");}
@@ -54,26 +56,26 @@ fn main() {
     .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))
     .insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
-    .init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,(terrain_section_input,planning_input,street_input).chain(),sync_transport,rebuild_streets,rebuild_planning,project_tick,(update_terrain_surface,projection::project_city,solar,update_environment,preview_street,preview_planning,preview_grade).chain(),camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
+    .init_resource::<Atlas>().init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,(terrain_section_input,planning_input,street_input).chain(),sync_transport,rebuild_streets,rebuild_planning,project_tick,(update_terrain_surface,projection::project_city,solar,update_environment,preview_street,preview_planning,preview_grade).chain(),camera,hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
 }
 
 #[derive(Resource)]
 struct VisualAcceptance{preview:bool,output:Option<String>,submitted:Option<f32>}
-fn visual_acceptance(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAcceptance>,meshes:Res<Assets<Mesh>>,materials:Res<Assets<StandardMaterial>>,images:Res<Assets<Image>>,surfaces:Query<(&Mesh3d,&MeshMaterial3d<StandardMaterial>,&ViewVisibility,Option<&GroundSurface>,Option<&StreetMesh>,Option<&FacadeSurface>)>,scenes:Query<&Children,With<SceneRoot>>,mut exit:EventWriter<AppExit>){
+fn visual_acceptance(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAcceptance>,meshes:Res<Assets<Mesh>>,materials:Res<Assets<StandardMaterial>>,surfaces:Query<(&Mesh3d,&MeshMaterial3d<StandardMaterial>,&ViewVisibility,Option<&GroundSurface>,Option<&StreetMesh>,Option<&FacadeSurface>)>,scenes:Query<&TreeSite>,mut exit:EventWriter<AppExit>){
     let Some(path)=state.output.clone()else{return};let now=time.elapsed_secs();
     if let Some(sent)=state.submitted{if std::fs::metadata(&path).is_ok_and(|m|m.len()>10_000){println!("Visual acceptance screenshot: {path}");exit.send(AppExit::Success);}else if now-sent>30.{eprintln!("Screenshot capture timed out");exit.send(AppExit::error());}return}
     let mut counts=[0usize;3];
     for (mesh,mat,visibility,ground,road,building) in &surfaces{
-        if !visibility.get(){continue}let Some(mat)=materials.get(&mat.0)else{continue};let Some(tex)=&mat.base_color_texture else{continue};
-        if images.get(tex).is_none()||!meshes.get(&mesh.0).is_some_and(|m|m.attribute(Mesh::ATTRIBUTE_UV_0).is_some()){continue}
+        if !visibility.get(){continue}let Some(mat)=materials.get(&mat.0)else{continue};if !meshes.contains(&mesh.0){continue}
+        if building.is_some() && mat.base_color_texture.is_none(){continue}
         if ground.is_some(){counts[0]+=1;}if road.is_some(){counts[1]+=1;}if building.is_some(){counts[2]+=1;}
     }
-    let trees=scenes.iter().filter(|children|!children.is_empty()).count();
+    let trees=scenes.iter().count();
     if now>3.&&counts.iter().all(|&n|n>0)&&trees>0{
-        println!("Visual acceptance: mapped visible ground={}, road={}, buildings={}, loaded tree scenes={trees}",counts[0],counts[1],counts[2]);
+        println!("Visual acceptance: visible ground={}, road={}, buildings={}, tree sites={trees}",counts[0],counts[1],counts[2]);
         let _=std::fs::remove_file(&path);
         c.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(path));state.submitted=Some(now);
-    }else if now>60.{eprintln!("Visual acceptance failed: mapped surfaces {counts:?}; trees {trees}");exit.send(AppExit::error());}
+    }else if now>60.{eprintln!("Visual acceptance failed: surfaces {counts:?}; trees {trees}");exit.send(AppExit::error());}
 }
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
     c.spawn((CityGeometry,Mesh3d(m.add(Cuboid::new(s.x,s.y,s.z))),MeshMaterial3d(a),Transform::from_translation(p)));
@@ -149,6 +151,13 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
     c.spawn((DirectionalLight{illuminance:18000.,shadows_enabled:true,..default()},Transform::from_xyz(-100.,180.,80.).looking_at(Vec3::ZERO,Vec3::Y)));
     c.spawn((Camera3d::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
+    if std::env::args().any(|a|a=="--atlas-demo"||a=="--district-demo"){
+        seed_atlas(&mut plan,&mut streets);
+        orbit.distance=if std::env::args().any(|a|a=="--atlas-demo"){1300.}else{560.};
+        orbit.target=Vec3::new(54.,0.,30.);
+        project.autosave=false;
+        return;
+    }
     if !acceptance.preview || std::env::args().any(|a|a=="--terrain-test") {
         import.terrain=TerrainProject::demo();
         import.terrain_revision=import.terrain_revision.wrapping_add(1);
@@ -176,30 +185,31 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
 }
 
-fn camera(mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
+fn camera(atlas:Res<Atlas>,mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){
     let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
     let command=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
     let option=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
     if !import.map_open&&!streets.keyboard_blocked&&keys.just_pressed(KeyCode::KeyT){orbit.top=!orbit.top;}
-    let yaw=if orbit.top{0.}else{orbit.yaw};
+    let top=orbit.top||atlas.map();
+    let yaw=if top{0.}else{orbit.yaw};
     let right=Vec3::new(yaw.cos(),0.,-yaw.sin());
     let back=Vec3::new(yaw.sin(),0.,yaw.cos());
-    let up=if orbit.top{-Vec3::Z}else{Vec3::Y*orbit.pitch.cos()-back*orbit.pitch.sin()};
+    let up=if top{-Vec3::Z}else{Vec3::Y*orbit.pitch.cos()-back*orbit.pitch.sin()};
     for e in motion.read(){
         if import.map_open||streets.ui_blocked{continue}
         let r=buttons.pressed(MouseButton::Right);let mid=buttons.pressed(MouseButton::Middle);
-        if !orbit.top&&((r&&(!shift&&!command||shift&&command))||(mid&&option)){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
-        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,3000.);}
-        else if mid||r&&(shift||orbit.top){let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
+        if !top&&((r&&(!shift&&!command||shift&&command))||(mid&&option)){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
+        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,30000.);}
+        else if mid||r&&(shift||top){let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
     }
-    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,3000.);}}
+    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,30000.);}}
     if !import.map_open&&!streets.keyboard_blocked&&!command{
         let mut v=Vec3::ZERO;
         if keys.pressed(KeyCode::KeyW){v-=back;}if keys.pressed(KeyCode::KeyS){v+=back;}if keys.pressed(KeyCode::KeyA){v-=right;}if keys.pressed(KeyCode::KeyD){v+=right;}
         let speed=(orbit.distance*0.7).clamp(8.,350.)*if shift{2.5}else{1.};orbit.target+=v.normalize_or_zero()*speed*time.delta_secs().min(0.1);
     }
     for (mut t,mut projection) in &mut q {
-        if orbit.top{
+        if top{
             let target=Vec3::new(orbit.target.x,0.,orbit.target.z);
             *t=Transform::from_translation(target+Vec3::Y*2500.).looking_at(target,-Vec3::Z);
             let scale=orbit.distance*0.83;

@@ -2,11 +2,11 @@
 
 Standalone generative city editor. Draw roads and zones with brushes on a real OSM map fragment and get immediate, visually pleasant 3D feedback — no Rhino, no Unreal, no “generate” button.
 
-**Visual language:** if Apple made City Skylines — casual city feel, professional interface.
+**Visual language:** architectural massing, graphic street elevations and a scale-aware vector master plan.
 
 ## Status
 
-The active native editor is in [native](native/README.md). See the [product strategy](docs/STRATEGY.md). The following setup describes the original TypeScript prototype.
+The active native editor is in [native](native/README.md). See the [product strategy](docs/STRATEGY.md) and [five-sprint plan](docs/FIVE_SPRINTS.md). The following setup describes the original TypeScript prototype.
 
 ## Stack
 

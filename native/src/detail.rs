@@ -32,7 +32,7 @@ pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     changed|=ui.checkbox(&mut b.custom_color,"Custom facade colour").changed();if b.custom_color{changed|=ui.color_edit_button_rgb(&mut b.color).changed();}
     ui.separator();ui.strong("Floor uses (ground to roof)");let uses=["Residential","Retail / commercial","Office","Mixed","Public / services","Parking / technical"];
     for (i,f) in b.floors.iter_mut().enumerate(){let before=*f;egui::ComboBox::from_id_salt(("floor_use",i)).selected_text(format!("{} · {}",i+1,uses[*f as usize])).show_ui(ui,|ui|{for (j,label) in uses.into_iter().enumerate(){ui.selectable_value(f,j as u8,label);}});changed|=before!=*f;}
-    ui.collapsing("Facade texture by floor · High", |ui| {
+    ui.collapsing("Facade pattern by floor · High", |ui| {
         for (i, &usage) in b.floors.iter().enumerate() {
             let saved = b.facade_floors.get(&i).copied();
             let automatic = crate::facade::automatic(b.style,usage);

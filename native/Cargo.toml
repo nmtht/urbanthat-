@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-bevy = { version = "0.15.3", features = ["serialize", "ktx2", "zstd", "jpeg"] }
+bevy = { version = "0.15.3", default-features = false, features = [
+    "bevy_winit", "x11", "multi_threaded", "bevy_gizmos", "bevy_gltf",
+    "bevy_pbr", "tonemapping_luts", "hdr", "png", "jpeg", "ktx2", "zstd", "serialize"
+] }
 earcutr = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -17,6 +20,15 @@ bevy_egui = "0.31.1"
 
 geo = { version = "0.29", features = ["use-serde"] }
 
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { optional = true, version = "2", default-features = false, features = ["deflate"] }
 
 tiff = "0.10.3"
+
+[features]
+photo-starter = ["dep:zip"]
+
+[profile.release]
+opt-level = "s"
+strip = "symbols"
+lto = "thin"
+codegen-units = 1

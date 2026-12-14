@@ -608,3 +608,47 @@ mod tests {
         assert!(ground_hit(&decoded,None,Vec3::new(730.,80.,-32.),Vec3::NEG_Y).is_none());
     }
 }
+
+impl TerrainProject {
+    // Match the exact diagonal and missing-cell rule of HeightGrid::mesh.
+    pub fn contours(&self,origin:Option<[f64;2]>)->Vec<[Vec2;2]>{
+        let mut lines=Vec::new();
+        let Some(grid)=&self.grid else{return lines};
+        let [w,h]=grid.size;
+        let (lo,hi)=grid.samples.iter().flatten().fold((f32::INFINITY,f32::NEG_INFINITY),|(a,b),&v|(a.min(v),b.max(v)));
+        let step=5.*((hi-lo)/120.).ceil().max(1.);
+        for y in 0..h-1{for x in 0..w-1{
+            let i=y*w+x;
+            let [Some(a),Some(b),Some(c),Some(d)]=[grid.samples[i],grid.samples[i+1],grid.samples[i+w],grid.samples[i+w+1]] else{continue};
+            let heights=[a,b,c,d].map(|z|z+grid.datum);
+            let xy=[grid.world(x,y,origin),grid.world(x+1,y,origin),grid.world(x,y+1,origin),grid.world(x+1,y+1,origin)];
+            for tri in [[0,2,1],[1,2,3]]{
+                let [a,b,c]=tri.map(|k|heights[k]);
+                let start=(a.min(b).min(c)/step).floor();
+                let end=(a.max(b).max(c)/step).floor();
+                for n in 1..=((end-start) as usize).min(26){
+                    let level=(start+n as f32)*step;
+                    let mut first=None;
+                    for k in 0..3{
+                        let (u,v)=(tri[k],tri[(k+1)%3]);
+                        if (heights[u]<level)==(heights[v]<level){continue}
+                        let p=xy[u].lerp(xy[v],(level-heights[u])/(heights[v]-heights[u]));
+                        if let Some(q)=first{if p!=q{lines.push([q,p]);}}else{first=Some(p);}
+                    }
+                }
+            }
+        }}
+        lines
+    }
+}
+#[test]
+fn contours_follow_grid(){
+    let terrain=TerrainProject::demo();
+    let lines=terrain.contours(None);
+    assert!(!lines.is_empty());
+    for [a,b] in lines{
+        let p=a.lerp(b,0.5);
+        let z=terrain.height(p,None).unwrap()/5.;
+        assert!((z-z.round()).abs()<0.001);
+    }
+}

@@ -1,0 +1,699 @@
+//! Cartographic representation of the editor's live project.
+//! The camera stays orthographic while the map is visible. All distances are
+//! measured in logical pixels so HiDPI and normal displays agree.
+use super::*;
+use egui::{Color32 as Ink, Pos2, Stroke};
+use geo::Centroid;
+use std::collections::HashSet;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scale {
+    #[default]
+    Street,
+    District,
+    Plan,
+}
+impl Scale {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Street => "Street",
+            Self::District => "District",
+            Self::Plan => "Master plan",
+        }
+    }
+    fn next(self, mpp: f32) -> Self {
+        // Different entry and exit thresholds avoid flicker during wheel zoom.
+        if mpp >= 1.15 || (self == Self::Plan && mpp > 0.92) {
+            Self::Plan
+        } else if mpp >= 0.36 || (self != Self::Street && mpp > 0.28) {
+            Self::District
+        } else {
+            Self::Street
+        }
+    }
+}
+#[derive(Resource, Default)]
+pub struct Atlas {
+    pub scale: Scale,
+    pub locked: Option<Scale>,
+    cache: Vec<AreaFill>,
+    contours: Vec<[Vec2; 2]>,
+    contour_key: Option<(u64, Option<[f64; 2]>)>,
+}
+#[derive(Component)]
+pub struct Massing;
+#[derive(Component)]
+pub struct StreetDetail;
+
+const PAPER: Ink = Ink::from_rgb(251, 250, 246);
+const INK: Ink = Ink::from_rgb(56, 53, 88);
+const ACCENT: Ink = Ink::from_rgb(199, 40, 112);
+const USES: [(LandUse, Ink); 6] = [
+    (LandUse::Residential, Ink::from_rgb(255, 215, 119)),
+    (LandUse::Mixed, Ink::from_rgb(248, 156, 129)),
+    (LandUse::Commercial, Ink::from_rgb(150, 198, 226)),
+    (LandUse::Industrial, Ink::from_rgb(193, 183, 224)),
+    (LandUse::Park, Ink::from_rgb(166, 213, 167)),
+    (LandUse::Public, Ink::from_rgb(232, 137, 180)),
+];
+
+struct AreaFill {
+    points: Vec<Vec2>,
+    triangles: Vec<u32>,
+    lo: Vec2,
+    hi: Vec2,
+    ink: Ink,
+    bit: u8,
+}
+impl AreaFill {
+    fn new(p: &Polygon<f64>, ink: Ink, bit: u8) -> Option<Self> {
+        let (lo, hi) = bounds(p)?;
+        let mut points = ring_points(p.exterior());
+        let mut holes = Vec::new();
+        for r in p.interiors() {
+            holes.push(points.len());
+            points.extend(ring_points(r));
+        }
+        let xy = points
+            .iter()
+            .flat_map(|p| [p.x as f64, p.y as f64])
+            .collect::<Vec<_>>();
+        let triangles = earcutr::earcut(&xy, &holes, 2)
+            .ok()?
+            .into_iter()
+            .map(|i| i as u32)
+            .collect();
+        Some(Self {
+            points,
+            triangles,
+            lo,
+            hi,
+            ink,
+            bit,
+        })
+    }
+}
+impl Atlas {
+    pub fn map(&self) -> bool {
+        self.scale == Scale::Plan
+    }
+    pub fn controls(&mut self, ui: &mut egui::Ui) {
+        let label = self.locked.map_or_else(
+            || format!("Auto · {}", self.scale.label()),
+            |s| s.label().into(),
+        );
+        egui::ComboBox::from_id_salt("drawing_scale")
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.locked, None, "Auto by zoom");
+                for s in [Scale::Street, Scale::District, Scale::Plan] {
+                    ui.selectable_value(&mut self.locked, Some(s), s.label());
+                }
+            })
+            .response
+            .on_hover_text("Lock a drawing style or switch automatically with zoom");
+    }
+    pub fn update(&mut self, distance: f32, height: f32, editing_terrain: bool) {
+        self.scale = if editing_terrain {
+            Scale::Street
+        } else {
+            self.locked
+                .unwrap_or_else(|| self.scale.next(distance * 0.83 / height.max(1.)))
+        };
+    }
+    // Called after regeneration, never on a camera-only change.
+    pub fn rebuild(&mut self, plan: &Planning) {
+        self.cache.clear();
+        for z in &plan.zones {
+            let ink = USES
+                .iter()
+                .find(|(kind, _)| *kind == z.spec.use_type)
+                .unwrap()
+                .1;
+            self.cache.extend(AreaFill::new(&poly(&z.poly), ink, 2));
+        }
+        for lot in &plan.parking {
+            self.cache
+                .extend(AreaFill::new(&poly(lot), Ink::from_rgb(215, 218, 226), 2));
+        }
+        for b in &plan.buildings {
+            self.cache.extend(AreaFill::new(
+                &b.footprint,
+                if b.imported {
+                    Ink::from_rgb(176, 181, 189)
+                } else {
+                    Ink::from_rgb(95, 94, 121)
+                },
+                4,
+            ));
+        }
+    }
+    pub fn paint(
+        &mut self,
+        ctx: &egui::Context,
+        orbit: &Orbit,
+        plan: &Planning,
+        streets: &StreetEditor,
+        import: &ImportState,
+    ) {
+        if !self.map() {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let clip = ctx.available_rect();
+        let paint = ctx
+            .layer_painter(egui::LayerId::background())
+            .with_clip_rect(clip);
+        paint.rect_filled(clip, 0., PAPER);
+        let px = screen.height() / (orbit.distance * 0.83);
+        let project = |p: Vec2| {
+            let v = (p - orbit.target.xz()) * px;
+            screen.center() + egui::vec2(v.x, v.y)
+        };
+        let visible = |bit| plan.layer_mask & bit != 0;
+        let key = (import.terrain_revision, import.origin);
+        if self.contour_key != Some(key) {
+            self.contours = import.terrain.contours(import.origin);
+            self.contour_key = Some(key);
+        }
+        if visible(8) {
+            for pair in &self.contours {
+                let segment = pair.map(project);
+                if egui::Rect::from_two_pos(segment[0], segment[1]).intersects(clip) {
+                    paint
+                        .line_segment(segment, Stroke::new(0.85_f32, Ink::from_rgb(214, 221, 202)));
+                }
+            }
+        }
+        let min = orbit.target.xz()
+            + Vec2::new(
+                clip.left() - screen.center().x,
+                clip.top() - screen.center().y,
+            ) / px;
+        let max = min + Vec2::new(clip.width(), clip.height()) / px;
+        let mut mesh = egui::Mesh::default();
+        for area in &self.cache {
+            if !visible(area.bit) {
+                continue;
+            }
+            let rect = egui::Rect::from_two_pos(project(area.lo), project(area.hi));
+            if !clip.intersects(rect) || rect.area() < 3. {
+                continue;
+            }
+            let offset = mesh.vertices.len() as u32;
+            for &p in &area.points {
+                mesh.colored_vertex(project(p), area.ink);
+            }
+            mesh.indices
+                .extend(area.triangles.iter().map(|i| i + offset));
+        }
+        paint.add(egui::Shape::mesh(mesh));
+        let path = |pts: &[Vec2], width: f32, ink: Ink, closed: bool| {
+            if pts.len() < 2 {
+                return;
+            }
+            let (lo, hi) = pts
+                .iter()
+                .fold((pts[0], pts[0]), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+            if hi.cmplt(min).any() || lo.cmpgt(max).any() {
+                return;
+            }
+            let mut line: Vec<Pos2> = pts.iter().copied().map(project).collect();
+
+            if closed {
+                line.push(line[0]);
+            }
+            paint.add(egui::Shape::line(line, Stroke::new(width, ink)));
+        };
+        if visible(2) {
+            for z in &plan.zones {
+                if z.spec.use_type == LandUse::Park {
+                    hatch(
+                        &paint,
+                        &z.poly.iter().copied().map(project).collect::<Vec<_>>(),
+                    );
+                }
+                path(&z.poly, 1., PAPER, true);
+            }
+            path(&plan.boundary, 1.8, ACCENT, true);
+        }
+        if visible(1) {
+            // Draw casings before centre lines, in order of importance.
+            for (class, weight, ink) in [
+                (RoadClass::Access, 0.8, Ink::from_gray(181)),
+                (RoadClass::Local, 1.4, Ink::from_rgb(133, 139, 160)),
+                (RoadClass::Collector, 2.7, Ink::from_rgb(93, 92, 139)),
+                (RoadClass::Arterial, 4.4, INK),
+                (RoadClass::Expressway, 6., Ink::from_rgb(55, 69, 123)),
+            ] {
+                for casing in [true, false] {
+                    for road in streets
+                        .streets
+                        .iter()
+                        .filter(|s| s.profile.road_class == class)
+                    {
+                        let w = (road.profile.total() * px * 0.38).clamp(weight, weight * 3.);
+                        path(
+                            &road.points,
+                            if casing { w + 2. } else { w },
+                            if casing {
+                                PAPER
+                            } else if road.profile.rail > 0 {
+                                ACCENT
+                            } else {
+                                ink
+                            },
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+        if visible(2) {
+            for s in &plan.structures {
+                if s.kind != PlanTool::Tunnel || plan.show_tunnels {
+                    path(&[s.a, s.b], 6., PAPER, false);
+                    path(
+                        &[s.a, s.b],
+                        3.,
+                        if s.kind == PlanTool::Tunnel {
+                            Ink::GRAY
+                        } else {
+                            INK
+                        },
+                        false,
+                    );
+                }
+            }
+            for z in &plan.zones {
+                if !matches!(z.spec.use_type, LandUse::Park | LandUse::Public) {
+                    continue;
+                }
+                let shape = poly(&z.poly);
+                if shape.unsigned_area() * (px as f64).powi(2) < 1800. {
+                    continue;
+                }
+                if let Some(q) = shape.centroid().filter(|q| shape.contains(q)) {
+                    let p = project(Vec2::new(q.x() as f32, q.y() as f32));
+                    if clip.contains(p) {
+                        pictogram(&paint, p, z.spec.use_type);
+                    }
+                }
+            }
+            let mut occupied = HashSet::new();
+            for stop in &plan.stops {
+                let p = project(stop.p);
+                if !clip.contains(p) || !occupied.insert(((p.x / 16.) as i32, (p.y / 16.) as i32)) {
+                    continue;
+                }
+                paint.circle_filled(p, 7., PAPER);
+                paint.circle_stroke(p, 5., Stroke::new(3_f32, ACCENT));
+            }
+        }
+        let selection = plan
+            .drag
+            .as_ref()
+            .map(|(_, pts)| pts.clone())
+            .unwrap_or_else(|| plan.vertices(streets));
+        path(
+            &selection,
+            2.8,
+            ACCENT,
+            matches!(
+                plan.selected,
+                Some(Pick::Building(_) | Pick::Zone(_) | Pick::Parking(_) | Pick::Boundary)
+            ),
+        );
+        if let [point] = selection.as_slice() {
+            paint.circle_stroke(project(*point), 10., Stroke::new(2_f32, ACCENT));
+        }
+        if plan.tool == PlanTool::Vertex {
+            for p in selection {
+                paint.circle_filled(project(p), 4., ACCENT);
+            }
+        }
+        let (mut draft, hover) = if plan.tool == PlanTool::None {
+            (streets.draft.clone(), streets.hover)
+        } else {
+            (plan.draft.clone(), plan.hover)
+        };
+        if let Some(p) = hover.filter(|_| {
+            !draft.is_empty() || !matches!(plan.tool, PlanTool::Select | PlanTool::Vertex)
+        }) {
+            draft.push(p);
+        }
+        if plan.tool == PlanTool::None
+            && matches!(streets.tool, Tool::Curve | Tool::Ramp)
+            && draft.len() == 3
+        {
+            draft = crate::streets::quadratic(draft[0], draft[1], draft[2]);
+        }
+        path(&draft, 2., ACCENT, false);
+        for p in draft.iter().copied().take(3) {
+            paint.circle_filled(project(p), 3., ACCENT);
+        }
+        let start = clip.left_top() + egui::vec2(16., 16.);
+        let font = egui::FontId::proportional(12.);
+        let north = clip.right_top() + egui::vec2(-32., 41.);
+        paint.circle_filled(north, 19., Ink::WHITE);
+        paint.text(
+            north - egui::vec2(0., 9.),
+            egui::Align2::CENTER_CENTER,
+            "N",
+            font.clone(),
+            INK,
+        );
+        paint.add(egui::Shape::convex_polygon(
+            vec![
+                north - egui::vec2(0., 2.),
+                north + egui::vec2(5., 11.),
+                north + egui::vec2(-5., 11.),
+            ],
+            INK,
+            Stroke::NONE,
+        ));
+        let mut rows = Vec::new();
+        if visible(2) {
+            for (kind, ink) in USES {
+                if plan.zones.iter().any(|z| z.spec.use_type == kind) {
+                    rows.push((kind.name(), ink));
+                }
+            }
+            if !plan.stops.is_empty() {
+                rows.push(("Transit stop", ACCENT));
+            }
+        }
+        if visible(1) {
+            rows.push(("Road network", INK));
+        }
+        let panel =
+            egui::Rect::from_min_size(start, egui::vec2(150., 70. + rows.len() as f32 * 20.));
+        paint.rect_filled(panel, 6., Ink::WHITE);
+        paint.text(
+            start + egui::vec2(12., 10.),
+            egui::Align2::LEFT_TOP,
+            "MASTER PLAN",
+            font.clone(),
+            INK,
+        );
+        for (i, (label, ink)) in rows.iter().enumerate() {
+            let p = start + egui::vec2(17., 40. + i as f32 * 20.);
+            paint.circle_filled(p, 5., *ink);
+            paint.text(
+                p + egui::vec2(12., 0.),
+                egui::Align2::LEFT_CENTER,
+                *label,
+                font.clone(),
+                INK,
+            );
+        }
+        let m = scale_bar(px);
+        let origin = panel.left_bottom() + egui::vec2(12., -12.);
+        paint.line_segment(
+            [origin, origin + egui::vec2(m * px, 0.)],
+            Stroke::new(2_f32, INK),
+        );
+        paint.text(
+            origin - egui::vec2(0., 3.),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{m} m"),
+            font,
+            INK,
+        );
+    }
+}
+
+fn scale_bar(px: f32) -> f32 {
+    let span = 116. / px;
+    let base = 10f32.powf(span.log10().floor());
+    if span >= 5. * base {
+        5. * base
+    } else if span >= 2. * base {
+        2. * base
+    } else {
+        base
+    }
+}
+
+#[test]
+fn zoom_has_deadbands_and_manual_override() {
+    assert_eq!(Scale::Street.next(0.37), Scale::District);
+    assert_eq!(Scale::District.next(0.31), Scale::District);
+    assert_eq!(Scale::Plan.next(1.), Scale::Plan);
+    assert_eq!(Scale::District.next(1.), Scale::District);
+    assert_eq!(Scale::Street.next(2.), Scale::Plan);
+    let mut atlas = Atlas {
+        locked: Some(Scale::Plan),
+        ..default()
+    };
+    atlas.update(100., 900., false);
+    assert!(atlas.map());
+    atlas.update(100., 900., true);
+    assert!(!atlas.map());
+    for px in [0.002, 0.1, 1., 5., 100.] {
+        assert!((20.0..=116.01).contains(&(scale_bar(px) * px)));
+    }
+}
+#[test]
+fn courtyards_remain_open() {
+    let ring = |a: f64, b: f64| LineString::from(vec![(a, a), (a, b), (b, b), (b, a), (a, a)]);
+    let area = AreaFill::new(&Polygon::new(ring(0., 10.), vec![ring(2., 8.)]), INK, 4).unwrap();
+    let sum: f32 = area
+        .triangles
+        .chunks_exact(3)
+        .map(|t| {
+            let p = |i: usize| area.points[t[i] as usize];
+            (p(1) - p(0)).perp_dot(p(2) - p(0)).abs() / 2.
+        })
+        .sum();
+    assert_eq!(sum, 64.);
+}
+
+impl Atlas {
+    pub fn pointer(&self, import: &ImportState, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        if self.map() {
+            Some(origin.xz())
+        } else {
+            ground_hit(&import.terrain, import.origin, origin, direction)
+        }
+    }
+}
+
+// A reproducible site for comparing scales. Uses ordinary editable objects.
+pub fn seed_atlas(plan: &mut Planning, streets: &mut StreetEditor) {
+    let rotate = |x: f32, y: f32| Vec2::from_angle(-0.31).rotate(Vec2::new(x, y + 0.00042 * x * x));
+    let mut roads = Vec::new();
+    let mut add = |points: Vec<Vec2>, class: RoadClass| {
+        roads.push(Street {
+            id: new_id(),
+            name: format!("Avenue {}", roads.len() + 1),
+            points,
+            layer: 0,
+            profile: Profile {
+                road_class: class,
+                lanes: if class == RoadClass::Arterial { 4 } else { 2 },
+                lamps: false,
+                ..default()
+            },
+        });
+    };
+    for j in -2..=2 {
+        let y = j as f32 * 122.;
+        add(
+            (-5..=5).map(|i| rotate(i as f32 * 95., y)).collect(),
+            if j == 0 {
+                RoadClass::Arterial
+            } else {
+                RoadClass::Local
+            },
+        );
+    }
+    for i in -4..=4 {
+        let x = i as f32 * 95.;
+        add(
+            vec![rotate(x, -310.), rotate(x, 310.)],
+            if i % 3 == 0 {
+                RoadClass::Collector
+            } else {
+                RoadClass::Local
+            },
+        );
+    }
+    streets.replace(roads);
+    for j in -2..2 {
+        for i in -4..4 {
+            let x = i as f32 * 95.;
+            let y = j as f32 * 122.;
+            let kind = match (i, j) {
+                (-4, -2) | (3, 1) => continue,
+                (1, -1) | (1, -2) | (-2, 1) => LandUse::Park,
+                (-1, 0) | (0, -1) => LandUse::Public,
+                (-4, 1) | (-3, 1) => LandUse::Industrial,
+                (2, _) => LandUse::Commercial,
+                (_, 0) => LandUse::Mixed,
+                _ => LandUse::Residential,
+            };
+            let mut spec = ZoneSpec::preset(kind);
+            spec.morphology = match kind {
+                LandUse::Mixed => Morphology::Corridor,
+                LandUse::Commercial => Morphology::Point,
+                LandUse::Public => Morphology::Cluster,
+                LandUse::Residential if (i + j) % 3 == 0 => Morphology::Random,
+                _ => spec.morphology,
+            };
+            spec.tree_spacing = 17.;
+            spec.auto_fire = false;
+            plan.zones.push(Zone {
+                id: new_id(),
+                spec,
+                poly: vec![
+                    rotate(x + 9., y + 11.),
+                    rotate(x + 86., y + 11.),
+                    rotate(x + 86., y + 111.),
+                    rotate(x + 9., y + 111.),
+                ],
+            });
+        }
+    }
+    for i in [-3, -1, 1, 3] {
+        let p = rotate(i as f32 * 95. + 36., 0.);
+        if let Some((p, _)) = stop_location(p, 0, streets) {
+            plan.stops.push(Stop {
+                id: new_id(),
+                mode: 0,
+                p,
+                shelter: true,
+            });
+        }
+    }
+    plan.dirty = true;
+}
+
+// Scan diagonal lines through the polygon in screen space. Pair crossings
+// using the even-odd rule so concave parks keep their exact footprint.
+fn hatch(paint: &egui::Painter, points: &[Pos2]) {
+    if points.len() < 3 {
+        return;
+    }
+    let clip = paint.clip_rect();
+    let d = |p: Pos2| p.x + p.y;
+    let lo = points
+        .iter()
+        .map(|&p| d(p))
+        .fold(f32::INFINITY, f32::min)
+        .max(d(clip.min));
+    let hi = points
+        .iter()
+        .map(|&p| d(p))
+        .fold(f32::NEG_INFINITY, f32::max)
+        .min(d(clip.max));
+    let mut hits = Vec::new();
+    for i in (lo / 9.).ceil() as i32..=(hi / 9.).floor() as i32 {
+        hits.clear();
+        let k = i as f32 * 9.;
+        for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+            if (d(a) < k) != (d(b) < k) {
+                hits.push(a.lerp(b, (k - d(a)) / (d(b) - d(a))));
+            }
+        }
+        hits.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for w in hits.chunks_exact(2) {
+            paint.line_segment(
+                [w[0], w[1]],
+                Stroke::new(1_f32, Ink::from_rgb(112, 181, 137)),
+            );
+        }
+    }
+}
+
+fn pictogram(paint: &egui::Painter, p: Pos2, kind: LandUse) {
+    let at = |x, y| p + egui::vec2(x, y);
+    let white = Stroke::new(1.6_f32, Ink::WHITE);
+    let park = kind == LandUse::Park;
+    paint.circle_filled(p, 12., Ink::WHITE);
+    paint.circle_filled(
+        p,
+        10.,
+        if park {
+            Ink::from_rgb(49, 145, 103)
+        } else {
+            ACCENT
+        },
+    );
+    if park {
+        paint.line_segment([at(0., 2.), at(0., 6.)], white);
+        paint.add(egui::Shape::convex_polygon(
+            vec![at(0., -7.), at(-5., 3.), at(5., 3.)],
+            Ink::WHITE,
+            Stroke::NONE,
+        ));
+    } else {
+        paint.add(egui::Shape::convex_polygon(
+            vec![at(0., -6.), at(-6., -2.), at(6., -2.)],
+            Ink::WHITE,
+            Stroke::NONE,
+        ));
+        for x in [-4., 0., 4.] {
+            paint.line_segment([at(x, 0.), at(x, 4.)], white);
+        }
+        paint.line_segment([at(-6., 5.), at(6., 5.)], white);
+    }
+}
+
+#[test]
+fn same_editable_site_survives_all_three_representations() {
+    let mut plan = Planning::default();
+    let mut streets = StreetEditor::default();
+    seed_atlas(&mut plan, &mut streets);
+    let mut app = App::new();
+    app.insert_resource(plan)
+        .insert_resource(streets)
+        .insert_resource(Orbit {
+            yaw: 0.,
+            pitch: 0.8,
+            distance: 250.,
+            target: Vec3::ZERO,
+            top: false,
+        })
+        .init_resource::<Environment>()
+        .init_resource::<VisualLibrary>()
+        .init_resource::<Atlas>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update, (rebuild_planning, apply_layers).chain());
+    app.world_mut()
+        .spawn((Camera3d::default(), Transform::default()));
+    let mut baseline = None;
+    for scale in [Scale::Street, Scale::District, Scale::Plan, Scale::Street] {
+        app.world_mut().resource_mut::<Atlas>().scale = scale;
+        app.update();
+        let world = app.world_mut();
+        let model = world.resource::<Planning>();
+        assert_eq!(model.metrics.zones.len(), 30);
+        assert!(!model.buildings.is_empty());
+        let ids = model.snapshot().object_ids();
+        assert_eq!(baseline.get_or_insert(ids.clone()), &ids);
+        let atlas = world.resource::<Atlas>();
+        assert!(atlas.cache.len() >= 30);
+        let mut visible = world
+            .query_filtered::<(&Visibility, Has<Massing>, Has<FacadeSurface>), With<PlanMesh>>();
+        let mut flags = [false; 3];
+        for (v, mass, facade) in visible.iter(world) {
+            if *v == Visibility::Hidden {
+                continue;
+            }
+            flags[0] = true;
+            flags[1] |= mass;
+            flags[2] |= facade;
+        }
+        assert_eq!(
+            flags,
+            [
+                scale != Scale::Plan,
+                scale == Scale::District,
+                scale == Scale::Street
+            ]
+        );
+    }
+}
