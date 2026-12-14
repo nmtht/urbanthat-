@@ -191,9 +191,10 @@ fn building_key(p:&Polygon<f64>,imported:bool)->u64{
     // Canonical sorted quantized coordinates, independent of ring starting vertex.
     let mut pts=p.exterior().0.iter().map(|q|((q.x*100.).round() as i64,(q.y*100.).round() as i64)).collect::<Vec<_>>();pts.sort();pts.dedup();pts.hash(&mut h);h.finish()
 }
-fn pick_building(origin:Vec3,dir:Vec3,plan:&Planning)->Option<Pick>{if plan.layer_mask&4==0{return None}
+fn pick_building(origin:Vec3,dir:Vec3,plan:&Planning,import:&ImportState)->Option<Pick>{if plan.layer_mask&4==0{return None}
     let mut best=None;let mut distance=f32::INFINITY;
     for b in &plan.buildings{
+        let origin=origin-Vec3::Y*bounds(&b.footprint).map_or(0.,|(lo,hi)|import.elevation((lo+hi)*0.5));
         if dir.y.abs()>0.0001{let t=(b.height-origin.y)/dir.y;if t>=0.&&t<distance{let p=origin+dir*t;if b.footprint.intersects(&geo::Point::new(p.x as f64,p.z as f64)){distance=t;best=Some(Pick::Building(b.key));}}}
         for ring in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors().iter()){
             for w in ring.0.windows(2){let a=Vec3::new(w[0].x as f32,0.,w[0].y as f32);let c=Vec3::new(w[1].x as f32,0.,w[1].y as f32);let up=Vec3::Y*b.height;
@@ -224,12 +225,12 @@ fn ray_triangle(origin:Vec3,dir:Vec3,a:Vec3,b:Vec3,c:Vec3)->Option<f32>{
     let q=(origin-a).cross(e);let v=dir.dot(q)/det;if v<0.||u+v>1.{return None}
     let t=f.dot(q)/det;if t>=0.{Some(t)}else{None}
 }
-fn pick_elevated(origin:Vec3,ray:Vec3,plan:&Planning)->Option<Pick>{if plan.layer_mask&2==0{return None}
+fn pick_elevated(origin:Vec3,ray:Vec3,plan:&Planning,import:&ImportState)->Option<Pick>{if plan.layer_mask&2==0{return None}
     let mut best=None;let mut distance=f32::INFINITY;
     for (i,s) in plan.structures.iter().enumerate(){if s.kind==PlanTool::Tunnel{continue}
         let len=s.a.distance(s.b);if len<1.{continue}let dir=(s.b-s.a)/len;let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total()/2.;
         let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);let steps=(len/4.).ceil().clamp(8.,180.) as usize;
-        let at=|t:f32,side:f32,dy:f32|{let p=s.a+dir*t+n*side*width;Vec3::new(p.x,ramp_height(t,len,ramp,s.height)+0.19+dy,p.y)};
+        let at=|t:f32,side:f32,dy:f32|{let p=s.a+dir*t+n*side*width;Vec3::new(p.x,import.elevation(p)+ramp_height(t,len,ramp,s.height)+0.19+dy,p.y)};
         for j in 0..steps{
             let t0=len*j as f32/steps as f32;let t1=len*(j+1) as f32/steps as f32;
             let l=at(t0,-1.,0.);let r=at(t0,1.,0.);let ll=at(t1,-1.,0.);let rr=at(t1,1.,0.);
@@ -297,7 +298,7 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
     }
     if plan.tool==PlanTool::None{return}
     let view_ray=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{let (cam,t)=camera.get_single().ok()?;cam.viewport_to_world(t,p).ok()});
-    let pointer=view_ray.as_ref().and_then(|ray|{let dy=ray.direction.y;if dy.abs()<0.00001{return None}let k=-ray.origin.y/dy;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))});
+    let pointer=view_ray.as_ref().and_then(|ray|{ground_hit(&import.terrain,import.origin,ray.origin,*ray.direction)});
     if mouse.just_released(MouseButton::Left){if let Some((_,points))=plan.drag.take(){if !streets.ui_blocked{plan.apply_vertices(streets,points);}return}}
     if streets.ui_blocked{plan.hover=None;return}
     plan.hover=pointer.and_then(|p|if plan.tool==PlanTool::Stop{stop_location(p,plan.stop_mode,streets).map(|v|v.0)}else{Some(if matches!(plan.tool,PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel){plan.snap_transport(p,streets)}else{streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary))})});
@@ -322,7 +323,7 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
         if plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){
             let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<8.{plan.drag=Some((j,points));return}}
         }
-        let picked=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan).or_else(||pick_building(r.origin,*r.direction,plan))).or_else(||pick_object(p,plan,streets));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);plan.selected=plan.multi.last().and_then(|&id|plan.pick_id(id,streets));}else{plan.multi.push(id);plan.selected=picked;}}}else{plan.multi.clear();plan.selected=picked;}streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
+        let picked=view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan,&import).or_else(||pick_building(r.origin,*r.direction,plan,&import))).or_else(||pick_object(p,plan,streets));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);plan.selected=plan.multi.last().and_then(|&id|plan.pick_id(id,streets));}else{plan.multi.push(id);plan.selected=picked;}}}else{plan.multi.clear();plan.selected=picked;}streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
     }
     if plan.tool==PlanTool::Stop{
         if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{id:new_id(),p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Click a compatible street or rail corridor with enough platform length.".into();}return
@@ -335,35 +336,35 @@ pub fn planning_input(mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>
     if plan.draft.last().is_none_or(|v|v.distance(q)>0.2){plan.draft.push(q);}
     if plan.draft.len()==2&&matches!(plan.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){complete(plan,streets);}
 }
-pub fn preview_planning(plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos){
+pub fn preview_planning(plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos,import:Res<ImportState>){
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
-    if plan.boundary.len()>=3{for i in 0..plan.boundary.len(){gizmos.line(v(plan.boundary[i]),v(plan.boundary[(i+1)%plan.boundary.len()]),c);}}
+    if plan.boundary.len()>=3{for i in 0..plan.boundary.len(){projection::line(&mut gizmos,&import,v(plan.boundary[i]),v(plan.boundary[(i+1)%plan.boundary.len()]),c);}}
     if plan.tool==PlanTool::None{return}
     if let Some(Pick::Parking(index))=plan.selected {
         if let Some(check)=plan.metrics.parking_access.get(index) {
             for route in &check.routes {
-                for pair in route.windows(2) { gizmos.line(v(pair[0]),v(pair[1]),Color::srgb(0.13,0.82,0.68)); }
+                for pair in route.windows(2) { projection::line(&mut gizmos,&import,v(pair[0]),v(pair[1]),Color::srgb(0.13,0.82,0.68)); }
             }
         }
         if let Some(&entry)=plan.parking_ids.get(index).and_then(|id|plan.parking_entrances.get(id)) {
-            for axis in [Vec2::X,Vec2::Y] { gizmos.line(v(entry-axis),v(entry+axis),Color::srgb(0.13,0.82,0.68)); }
+            for axis in [Vec2::X,Vec2::Y] { projection::line(&mut gizmos,&import,v(entry-axis),v(entry+axis),Color::srgb(0.13,0.82,0.68)); }
         }
     }
     if plan.tool==PlanTool::Junction {
-        if plan.layer_mask&1!=0 { streets.preview_junctions(&mut gizmos); }
+        if plan.layer_mask&1!=0 { streets.preview_junctions(&mut gizmos,&import); }
         return;
     }
     if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){
         let pts=plan.drag.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||plan.vertices(&streets));
         let height=match plan.selected{Some(Pick::Structure(i))=>{let s=&plan.structures[i];if s.kind==PlanTool::Tunnel{0.4}else{s.height+s.deck+0.3}},Some(Pick::Building(key))=>plan.buildings.iter().find(|b|b.key==key).map(|b|b.height+0.2).unwrap_or(0.4),_=>0.4};
         let pos=|p:Vec2|Vec3::new(p.x,height,p.y);
-        for w in pts.windows(2){gizmos.line(pos(w[0]),pos(w[1]),c);}
-        if pts.len()>2&&matches!(plan.selected,Some(Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary|Pick::Building(_))){gizmos.line(pos(pts[0]),pos(*pts.last().unwrap()),c);}
-        if plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){for p in pts{let q=v(p);gizmos.line(q-Vec3::X*1.1,q+Vec3::X*1.1,c);gizmos.line(q-Vec3::Z*1.1,q+Vec3::Z*1.1,c);}}
+        for w in pts.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),c);}
+        if pts.len()>2&&matches!(plan.selected,Some(Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary|Pick::Building(_))){projection::line(&mut gizmos,&import,pos(pts[0]),pos(*pts.last().unwrap()),c);}
+        if plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){for p in pts{let q=v(p);projection::line(&mut gizmos,&import,q-Vec3::X*1.1,q+Vec3::X*1.1,c);projection::line(&mut gizmos,&import,q-Vec3::Z*1.1,q+Vec3::Z*1.1,c);}}
         return
     }
-    let mut pts=plan.draft.clone();if let Some(h)=plan.hover{if !pts.is_empty(){pts.push(h);}let p=v(h);gizmos.line(p-Vec3::X,p+Vec3::X,c);gizmos.line(p-Vec3::Z,p+Vec3::Z,c);}
-    for w in pts.windows(2){gizmos.line(v(w[0]),v(w[1]),c);}if pts.len()>2&&matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary){gizmos.line(v(pts[0]),v(*pts.last().unwrap()),c);}
+    let mut pts=plan.draft.clone();if let Some(h)=plan.hover{if !pts.is_empty(){pts.push(h);}let p=v(h);projection::line(&mut gizmos,&import,p-Vec3::X,p+Vec3::X,c);projection::line(&mut gizmos,&import,p-Vec3::Z,p+Vec3::Z,c);}
+    for w in pts.windows(2){projection::line(&mut gizmos,&import,v(w[0]),v(w[1]),c);}if pts.len()>2&&matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary){projection::line(&mut gizmos,&import,v(pts[0]),v(*pts.last().unwrap()),c);}
 }
 fn ring_points(r:&LineString<f64>)->Vec<Vec2>{r.0.iter().take(r.0.len().saturating_sub(1)).map(|p|Vec2::new(p.x as f32,p.y as f32)).collect()}
 fn surface(p:&Polygon<f64>,y:f32)->Option<Mesh>{
@@ -374,7 +375,7 @@ fn surface(p:&Polygon<f64>,y:f32)->Option<Mesh>{
 fn flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
 fn box_at(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,pos:Vec3,size:Vec3){c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(size.x,size.y,size.z))),MeshMaterial3d(mat.clone()),Transform::from_translation(pos)));}
 #[derive(Default)]
-struct BoxBatch{positions:Vec<[f32;3]>,normals:Vec<[f32;3]>,indices:Vec<u32>}
+struct BoxBatch{anchors:projection::BuildingAnchors,positions:Vec<[f32;3]>,normals:Vec<[f32;3]>,indices:Vec<u32>}
 impl BoxBatch{
     fn add(&mut self,center:Vec3,size:Vec3){
         let half=size*0.5;
@@ -384,10 +385,10 @@ impl BoxBatch{
             self.indices.extend([k,k+1,k+2,k,k+2,k+3]);
         }
     }
-    fn append(&mut self,other:BoxBatch){let base=self.positions.len() as u32;self.positions.extend(other.positions);self.normals.extend(other.normals);self.indices.extend(other.indices.into_iter().map(|i|i+base));}
+    fn append(&mut self,other:BoxBatch,center:Vec2){self.anchors.0.push((other.positions.len(),center));let base=self.positions.len() as u32;self.positions.extend(other.positions);self.normals.extend(other.normals);self.indices.extend(other.indices.into_iter().map(|i|i+base));}
     fn spawn(self,c:&mut Commands,m:&mut Assets<Mesh>,material:Handle<StandardMaterial>){if self.indices.is_empty(){return}
         let uv=self.positions.iter().zip(&self.normals).map(|(p,n)|if n[1].abs()>0.5{[p[0]/4.,p[2]/4.]}else if n[0].abs()>n[2].abs(){[p[2]/4.,p[1]/4.]}else{[p[0]/4.,p[1]/4.]}).collect::<Vec<_>>();
-        let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.indices));let _=mesh.generate_tangents();c.spawn((PlanMesh,BuildingVisual,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
+        let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.normals).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.indices));let _=mesh.generate_tangents();c.spawn((PlanMesh,BuildingVisual,self.anchors,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
     }
 }
 // Continuous swept rectangular section. Adjacent spans share vertices, with separate normals
@@ -654,11 +655,13 @@ fn extrude_building(p:&Polygon<f64>,height:f32,walls:&mut BoxBatch,roof:&mut Box
 }
 fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<StandardMaterial>,center:Vec3,range:f32,high:bool){
     if batch.indices.is_empty(){return}
+    let count=batch.positions.len();
     let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,batch.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,batch.normals).with_inserted_indices(Indices::U32(batch.indices));
-    let mut entity=c.spawn((PlanMesh,if high{DetailLod::near(center,range)}else{DetailLod::medium(center,range)},Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if range<=650.{entity.insert(BuildingVisual);}
+    let mut entity=c.spawn((PlanMesh,if high{DetailLod::near(center,range)}else{DetailLod::medium(center,range)},Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if range<=650.{entity.insert((BuildingVisual,projection::BuildingAnchors(vec![(count,center.xz())])));}
 }
 #[derive(Default)]
 struct BuildingRenderCache{
+    foundations:BoxBatch,
     facades:std::collections::HashMap<(i32,i32,u8,u8,[u8;3]),FacadeBatch>,
     base:std::collections::HashMap<(i32,i32,[u8;3],u8,usize,bool),BoxBatch>,
     materials:std::collections::HashMap<([u8;3],u8),Handle<StandardMaterial>>
@@ -666,7 +669,7 @@ struct BuildingRenderCache{
 impl BuildingRenderCache{
     fn key(rgb:[f32;3],rough:f32)->([u8;3],u8){(rgb.map(|v|(v.clamp(0.,1.)*255.).round() as u8),(rough.clamp(0.,1.)*255.).round() as u8)}
     fn mat(&mut self,a:&mut Assets<StandardMaterial>,rgb:[f32;3],rough:f32)->Handle<StandardMaterial>{let key=Self::key(rgb,rough);self.materials.entry(key).or_insert_with(||material(a,rgb,rough)).clone()}
-    fn add(&mut self,center:Vec2,rgb:[f32;3],rough:f32,role:usize,custom:bool,batch:BoxBatch){let (color,r)=Self::key(rgb,rough);let x=(center.x/120.).floor() as i32;let y=(center.y/120.).floor() as i32;self.base.entry((x,y,color,r,role,custom)).or_default().append(batch);}
+    fn add(&mut self,center:Vec2,rgb:[f32;3],rough:f32,role:usize,custom:bool,batch:BoxBatch){let (color,r)=Self::key(rgb,rough);let x=(center.x/120.).floor() as i32;let y=(center.y/120.).floor() as i32;self.base.entry((x,y,color,r,role,custom)).or_default().append(batch,center);}
     fn flush(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,library:&VisualLibrary,settings:&VisualSettings,quality:u8){let mut mats=std::collections::HashMap::new();for ((_,_,rgb,r,role,custom),batch) in std::mem::take(&mut self.base){let color=rgb.map(|v|v as f32/255.);let mat=mats.entry((rgb,r,role,custom)).or_insert_with(||{if role<8{let mut mat=library.material(settings,role,quality,color,r as f32/255.);if custom&&mat.base_color_texture.is_some(){mat.base_color=Color::srgb(color[0],color[1],color[2]);}a.add(mat)}else{material(a,color,r as f32/255.)}}).clone();batch.spawn(c,m,mat);}}
 }
 #[derive(Component)]
@@ -679,7 +682,8 @@ struct FacadeBatch {
 }
 
 impl FacadeBatch {
-    fn add(&mut self, points: [Vec3;4], normal: Vec3, repeats: f32, top_fraction:f32) {
+    fn add(&mut self, points: [Vec3;4], normal: Vec3, repeats: f32, top_fraction:f32,anchor:Vec2) {
+        self.mesh.anchors.0.push((4,anchor));
         let [a,b,c,_] = points;
         let mut uv = [[0.,1.],[repeats,1.],[repeats,1.-top_fraction],[0.,1.-top_fraction]];
         if (b-a).cross(c-a).dot(normal)<0. { uv.swap(1,3); }
@@ -700,7 +704,7 @@ fn flush_facades(cache:&mut BuildingRenderCache,c:&mut Commands,m:&mut Assets<Me
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,batch.uv)
             .with_inserted_indices(Indices::U32(batch.mesh.indices));
         let _=mesh.generate_tangents();
-        c.spawn((PlanMesh,BuildingVisual,FacadeSurface,Mesh3d(m.add(mesh)),MeshMaterial3d(handle)));
+        c.spawn((PlanMesh,BuildingVisual,batch.mesh.anchors,FacadeSurface,Mesh3d(m.add(mesh)),MeshMaterial3d(handle)));
     }
 }
 
@@ -709,6 +713,22 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
     extrude_building(&b.footprint,b.height,&mut wall,&mut roof);
     let Some((lo,hi))=bounds(&b.footprint) else {return};
     let mid=(lo+hi)*0.5;
+    // Keep the facade rigid and extend a separate plinth down to the local ground.
+    let mut plinth=BoxBatch::default();
+    for ring in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors()){
+        for edge in ring.0.windows(2){
+            let a=Vec2::new(edge[0].x as f32,edge[0].y as f32);
+            let d=Vec2::new(edge[1].x as f32,edge[1].y as f32)-a;
+            if d.length_squared()<0.0001{continue}
+            let steps=(d.length()/3.).ceil().min(1024.) as usize;
+            let n=Vec3::new(d.y,0.,-d.x).normalize();
+            let at=|i:usize,y:f32|{let p=a+d*(i as f32/steps as f32);Vec3::new(p.x,y,p.y)};
+            for i in 0..steps{
+                add_quad(&mut plinth,[at(i,-0.05),at(i+1,-0.05),at(i+1,0.),at(i,0.)],n);
+            }
+        }
+    }
+    cache.foundations.append(plinth,mid);
     let center=Vec3::new(mid.x,b.height*0.5,mid.y);
     let color=spec.palette();
     let roof_color=if quality==0 {color} else if spec.green_roof {[0.29,0.44,0.21]} else if season==3 {[0.81,0.84,0.86]} else {[0.34,0.35,0.37]};
@@ -743,7 +763,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
                 let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
                 let repeats=(len/bay).round().max(1.);
                 cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default()
-                    .add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.));
+                    .add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.),mid);
                 if spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
                     let spacing=len/repeats;
                     for j in (0..repeats.min(120.) as usize).step_by(2) {
@@ -1183,6 +1203,15 @@ pub fn rebuild_planning(mut c:Commands,mut plan:ResMut<Planning>,streets:Res<Str
         spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));
     }
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
+    let base=std::mem::take(&mut building_cache.foundations);
+    if !base.indices.is_empty(){
+        let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,base.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,base.normals)
+            .with_inserted_indices(Indices::U32(base.indices));
+        let mat=a.add(StandardMaterial{base_color:Color::srgb(0.44,0.44,0.42),cull_mode:None,..default()});
+        c.spawn((PlanMesh,BuildingVisual,projection::Plinth,base.anchors,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));
+    }
     flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
     let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&access_axes);metrics.network=network.stats;plan.network=network;
@@ -1350,8 +1379,8 @@ pub fn statistics(ctx:&egui::Context,plan:&mut Planning,streets:&StreetEditor){
 #[test]fn bridge_ray_pick(){
     let mut plan=Planning::default();
     plan.structures.push(Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::new(120.,0.),height:8.,kind:PlanTool::Bridge,profile:Profile::default(),span:24.,pier_width:1.6,deck:0.8,grade:6.,railing:true,style:0});
-    assert!(matches!(pick_elevated(Vec3::new(60.,100.,0.),-Vec3::Y,&plan),Some(Pick::Structure(0))));
-    assert!(pick_elevated(Vec3::new(60.,100.,40.),-Vec3::Y,&plan).is_none());
+    assert!(matches!(pick_elevated(Vec3::new(60.,100.,0.),-Vec3::Y,&plan,&ImportState::default()),Some(Pick::Structure(0))));
+    assert!(pick_elevated(Vec3::new(60.,100.,40.),-Vec3::Y,&plan,&ImportState::default()).is_none());
 }
 
 #[test]fn fire_width_by_height(){assert_eq!(fire_min_width(13.),3.5);assert_eq!(fire_min_width(28.),4.2);assert_eq!(fire_min_width(47.),6.);}

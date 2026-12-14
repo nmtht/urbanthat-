@@ -197,7 +197,7 @@ pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:
 
     }
     let pointer=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{
-        let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;let d=ray.direction.y;if d.abs()<0.00001{return None}let k=-ray.origin.y/d;if k<0.{return None}let p=ray.origin+*ray.direction*k;Some(Vec2::new(p.x,p.z))
+        let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;ground_hit(&import.terrain,import.origin,ray.origin,*ray.direction)
     });
     let over_ui=state.ui_blocked;
     state.hover=if over_ui{None}else{pointer.and_then(|p|{
@@ -243,16 +243,16 @@ pub fn street_input(mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:
         if state.drag_vertex.take().is_some(){state.dirty=true;}
     }
 }
-pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizmos){
+pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizmos,import:Res<ImportState>){
     if plan.tool!=PlanTool::None{return}
     let color=Color::srgb(0.1,0.65,1.);let pos=|p:Vec2|Vec3::new(p.x,0.35,p.y);
     let mut p=state.draft.clone();if let Some(h)=state.hover{if !p.is_empty()&&state.tool!=Tool::Freehand{p.push(h);}}
     if matches!(state.tool,Tool::Curve|Tool::Ramp)&&p.len()==3{p=quadratic(p[0],p[1],p[2]);}
     let widths=if state.tool==Tool::Ramp{ramp_profile().bounds()}else{state.default_profile.bounds()};
-    for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);gizmos.line(pos(w[0]),pos(w[1]),color);for side in widths{gizmos.line(pos(w[0]+n*side),pos(w[1]+n*side),color);}}
-    if let Some(h)=state.hover{if state.snap_enabled{let q=pos(h);gizmos.line(q-Vec3::X*0.65,q+Vec3::X*0.65,color);gizmos.line(q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
-    if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
-    if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);gizmos.line(p-Vec3::X*0.8,p+Vec3::X*0.8,color);gizmos.line(p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){gizmos.line(pos(w[0]),pos(w[1]),color);}}}
+    for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);for side in widths{projection::line(&mut gizmos,&import,pos(w[0]+n*side),pos(w[1]+n*side),color);}}
+    if let Some(h)=state.hover{if state.snap_enabled{let q=pos(h);projection::line(&mut gizmos,&import,q-Vec3::X*0.65,q+Vec3::X*0.65,color);projection::line(&mut gizmos,&import,q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
+    if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);}}}
+    if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);projection::line(&mut gizmos,&import,p-Vec3::X*0.8,p+Vec3::X*0.8,color);projection::line(&mut gizmos,&import,p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);}}}
 }
 pub fn solar(mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>,lenses:Query<&MeshMaterial3d<StandardMaterial>,With<LampLens>>,mut mats:ResMut<Assets<StandardMaterial>>,plan:Res<Planning>){
     let diff=(state.hour-state.shown_hour+12.).rem_euclid(24.)-12.;
@@ -359,18 +359,18 @@ impl StreetEditor {
         self.junction_from=None;
     }
 
-    pub fn preview_junctions(&self, gizmos: &mut Gizmos) {
+    pub fn preview_junctions(&self, mut gizmos: &mut Gizmos,import:&ImportState) {
         let ground = |point: Vec2| Vec3::new(point.x, 0.6, point.y);
         for node in &self.editable_junctions {
             let selected = self.selected_junction.is_some_and(|point| point.distance(node.p) < 0.5);
             let tint = if selected { Color::srgb(1.0, 0.48, 0.12) } else { Color::srgb(0.85, 0.85, 0.85) };
             for axis in [Vec2::X, Vec2::Y] {
-                gizmos.line(ground(node.p-axis*1.5), ground(node.p+axis*1.5), tint);
+                projection::line(&mut gizmos,&import,ground(node.p-axis*1.5), ground(node.p+axis*1.5), tint);
             }
             if selected {
                 let reach = junction_reach(node);
                 for arm in &node.arms {
-                    gizmos.line(ground(node.p), ground(node.p+arm.d*reach), tint);
+                    projection::line(&mut gizmos,&import,ground(node.p), ground(node.p+arm.d*reach), tint);
                 }
                 if let Some(from)=node.arms.iter().find(|arm|arm.inbound&&arm.key==self.junction_from) {
                     for to in node.arms.iter().filter(|arm|arm.outbound&&arm.key!=from.key) {
@@ -387,10 +387,10 @@ impl StreetEditor {
                         for step in 1..=16 {
                             let t=step as f32/16.;
                             let next=start*(1.-t).powi(2)+node.p*2.*t*(1.-t)+end*t*t;
-                            if !denied||step%2==0{gizmos.line(ground(previous),ground(next),tint);}
+                            if !denied||step%2==0{projection::line(&mut gizmos,&import,ground(previous),ground(next),tint);}
                             if step==16 {
                                 let d=(next-previous).normalize_or_zero();
-                                for side in [-1.,1.] {gizmos.line(ground(next),ground(next-d*1.6+normal(d)*side*0.8),tint);}
+                                for side in [-1.,1.] {projection::line(&mut gizmos,&import,ground(next),ground(next-d*1.6+normal(d)*side*0.8),tint);}
                             }
                             previous=next;
                         }

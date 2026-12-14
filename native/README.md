@@ -14,7 +14,24 @@ For verification:
 cargo check --manifest-path native/Cargo.toml
 cargo test --manifest-path native/Cargo.toml
 ```
-The editor starts with empty terrain. Import map is optional.
+The editor starts on synthetic hills. New projects start flat. Map import is optional.
+
+## Working with terrain
+
+Open **Site → Terrain & grade** or the Terrain tab on the right. Load the starter grid or enter a local DEM GeoTIFF path. Importing OSM does not replace synthetic hills with surveyed heights. For real projects use a matching georeferenced raster. The status bar shows scene-relative height in metres.
+
+- Pick Raise, Lower, Smooth or Level, adjust the radius and click the scene once per edit. Level uses an absolute target in the raster datum. A small radius can miss every sample on coarse grids. Esc stops the brush. Use Undo to restore the previous surface.
+- Draw terrain section takes two clicks. For a longitudinal section select a street, open Terrain and start a grade. Edit the orange proposal and choose Apply grade to terrain to overwrite samples across the street with a blended shoulder. Clearing the proposal leaves applied edits in place. Save a copy before comparing alternatives.
+- Meshes and picking use the same height field. Ground layers are subdivided to approximate the surface with a 4 m target edge length and a 400,000 additional vertex limit per mesh. Buildings use their footprint bounding-box centre and stay rigid. A plinth follows the downhill edge. Uphill edges can intersect steep slopes. Bridges and tunnels keep relative offsets. No excavation, retaining walls or automatic foundations are generated.
+- Missing raster samples are preserved. Outside coverage, geometry uses zero offset and terrain tools cannot pick a surface. Use flat ground to remove the current grid. Project files retain the active grid and grade proposals.
+- Focus hides the sidebars and lighting strip. Toggle Focus again to restore them. The file menu remains under the wordmark.
+
+Run the visual regression scene on synthetic terrain with
+```sh
+cargo run --manifest-path native/Cargo.toml -- --terrain-test --visual-smoke /tmp/urban-terrain.png
+```
+
+See the [product roadmap](../docs/STRATEGY.md).
 
 ## View and navigation
 T or the top-bar Perspective / Top control switches between perspective and true orthographic top view. Right drag orbits in perspective and pans in top view; Shift+right drag pans, Cmd/Ctrl+right drag zooms, wheel or trackpad scroll zooms. WASD moves horizontally, Shift accelerates. Fog and precipitation are disabled in top view.

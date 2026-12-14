@@ -81,7 +81,7 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
     }
 }
 #[derive(Component)]pub struct BuildingVisual;
-#[derive(Component)]pub struct TreeSite(Vec2);
+#[derive(Component)]pub struct TreeSite(pub Vec2);
 pub fn apply_layers(plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
     let Ok(cam)=cam.get_single()else{return};let position=if orbit.top{orbit.target+Vec3::Y*orbit.distance}else{cam.translation};
     for (mut v,lod,street,planning,building,ground,tree) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};

@@ -126,8 +126,9 @@ pub struct TerrainProject {
 }
 
 impl TerrainProject {
+    pub fn has_grid(&self)->bool{ self.grid.is_some() }
     pub fn demo()->Self {Self{reference:None,grid:Some(HeightGrid::demo()),grades:Default::default()}}
-    fn height(&self,p:Vec2,origin:Option<[f64;2]>)->Option<f32>{
+    pub fn height(&self,p:Vec2,origin:Option<[f64;2]>)->Option<f32>{
         self.grid.as_ref().map_or(Some(0.),|grid|grid.sample(p,origin))
     }
     pub fn valid(&self)->bool {
@@ -204,6 +205,10 @@ fn read_geotiff(path:&str,local_spacing:Option<f64>)->Result<HeightGrid,String>{
     Ok(grid)
 }
 
+#[path="sculpt.rs"]
+mod sculpt;
+use sculpt::{Brush,Mode};
+
 #[derive(Default)]
 pub struct TerrainEditor {
     pub open:bool,
@@ -212,6 +217,7 @@ pub struct TerrainEditor {
     spacing:f64,
     receiver:Option<Mutex<mpsc::Receiver<Result<HeightGrid,String>>>>,
     status:String,
+    brush:Brush,
     picking:bool,
     consumed:bool,
     section:Vec<Vec2>,
@@ -219,12 +225,12 @@ pub struct TerrainEditor {
 
 impl TerrainEditor {
     pub fn cancel_pending(&mut self){
-        self.receiver=None;self.picking=false;self.section.clear();
+        self.brush=Brush::default();self.receiver=None;self.picking=false;self.section.clear();
     }
-    pub fn owns_click(&self)->bool { self.picking||self.consumed }
+    pub fn owns_click(&self)->bool { self.picking||self.consumed||self.brush.mode!=Mode::Off }
 }
 
-fn ground_hit(terrain:&TerrainProject,origin:Option<[f64;2]>,ray:Vec3,direction:Vec3)->Option<Vec2>{
+pub fn ground_hit(terrain:&TerrainProject,origin:Option<[f64;2]>,ray:Vec3,direction:Vec3)->Option<Vec2>{
     let Some(grid)=&terrain.grid else {
         if direction.y.abs()<0.00001{return None;}
         let t=-ray.y/direction.y;
@@ -266,22 +272,43 @@ pub fn terrain_section_input(
     mut import:ResMut<ImportState>,streets:Res<StreetEditor>,mouse:Res<ButtonInput<MouseButton>>,
     keys:Res<ButtonInput<KeyCode>>,windows:Query<&Window,With<bevy::window::PrimaryWindow>>,
     camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,
+    mut gizmos:Gizmos,
 ){
     import.terrain_editor.consumed=false;
     if !import.terrain_editor.open{import.terrain_editor.picking=false;}
-    if !import.terrain_editor.picking{return;}
+    if !import.terrain_editor.open||!import.terrain.has_grid(){import.terrain_editor.brush.mode=Mode::Off;}
+    if !import.terrain_editor.owns_click(){return;}
     if keys.just_pressed(KeyCode::Escape) {
+        import.terrain_editor.brush.mode=Mode::Off;
         import.terrain_editor.picking=false;
         import.terrain_editor.consumed=true;
         return;
     }
-    if import.map_open||streets.ui_blocked||!mouse.just_pressed(MouseButton::Left)||mouse.pressed(MouseButton::Right){return;}
+    if import.map_open||streets.ui_blocked||mouse.pressed(MouseButton::Right){return;}
     import.terrain_editor.consumed=true;
     let hit=windows.get_single().ok().and_then(|w|w.cursor_position()).and_then(|cursor|{
         let (camera,transform)=camera.get_single().ok()?;
         let ray=camera.viewport_to_world(transform,cursor).ok()?;
         ground_hit(&import.terrain,import.origin,ray.origin,*ray.direction)
     });
+    let brush=import.terrain_editor.brush;
+    if brush.mode!=Mode::Off{
+        if let Some(center)=hit{
+            let at=|i:usize|center+Vec2::from_angle(std::f32::consts::TAU*i as f32/64.)*brush.radius;
+            for i in 0..64{
+                let p=at(i);let q=at(i+1);
+                projection::line(&mut gizmos,&import,Vec3::new(p.x,0.35,p.y),Vec3::new(q.x,0.35,q.y),Color::srgb(1.,0.6,0.12));
+            }
+            if mouse.just_pressed(MouseButton::Left){
+                let origin=import.origin;
+                let count=brush.apply(import.terrain.grid.as_mut().unwrap(),origin,center);
+                if count>0{import.terrain_revision=import.terrain_revision.wrapping_add(1);}
+                import.terrain_editor.status=if count==0{"No change · check radius and target".into()}else{format!("{count} elevations adjusted")};
+            }
+        }
+        return;
+    }
+    if !mouse.just_pressed(MouseButton::Left){return;}
     let editor=&mut import.terrain_editor;
     if let Some(point)=hit{
         if editor.section.first().is_none_or(|p|point.distance(*p)>0.5){editor.section.push(point);}
@@ -342,7 +369,7 @@ fn profile_plot(ui:&mut egui::Ui,ground:&[Option<f32>],profile:Option<&[GradePoi
     ui.horizontal_wrapped(|ui|{ui.colored_label(land,"Existing ground");ui.colored_label(design_color,"Design grade");});
 }
 
-pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut StreetEditor,orbit:&mut Orbit){
+pub fn poll_terrain(import:&mut ImportState,orbit:&mut Orbit){
     let completed=import.terrain_editor.receiver.as_ref().and_then(|r|match r.lock().ok()?.try_recv(){
         Ok(result)=>Some(result),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Terrain import stopped".into())),Err(mpsc::TryRecvError::Empty)=>None
     });
@@ -370,18 +397,21 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
             Err(error)=>import.terrain_editor.status=error,
         }
     }
+}
+
+pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEditor,orbit:&mut Orbit){
     let editor=&mut import.terrain_editor;
-    if !editor.open{return;}
     let terrain=&mut import.terrain;
     let origin=import.origin;
-    egui::Window::new("Terrain & grade").open(&mut editor.open).default_width(510.).vscroll(true).show(ctx,|ui|{
+    ui.push_id("terrain_editor",|ui|{
+        ui.heading("Elevation model");
         if let Some(grid)=&terrain.grid {
             ui.label(format!("{} · {} × {} elevation samples",grid.label,grid.size[0],grid.size[1]));
             ui.small(format!("Scene zero corresponds to {:.2} m in the raster. The vertical datum is supplied by the source.",grid.datum));
         }else{ui.label("Flat ground · 0 m");}
         let idle=editor.receiver.is_none();
         ui.add_enabled_ui(idle,|ui|{
-            ui.horizontal(|ui|{
+            ui.horizontal_wrapped(|ui|{
                 if ui.button("Load starter terrain").clicked(){
                     let mut demo=HeightGrid::demo();
                     demo.datum=terrain.reference.unwrap_or(0.);
@@ -407,10 +437,15 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
                 editor.receiver=Some(Mutex::new(rx));editor.status="Reading elevations…".into();
             }
         });
+        if let Some(grid)=&terrain.grid{
+            ui.separator();
+            editor.brush.ui(ui,grid.datum);
+            if editor.brush.mode!=Mode::Off{editor.picking=false;}
+        }
         if !editor.status.is_empty(){ui.small(&editor.status);}
         ui.separator();
         if ui.button("Draw terrain section…").clicked(){
-            editor.section.clear();editor.picking=true;editor.status="Click two points on the terrain. Esc cancels.".into();
+            editor.brush.mode=Mode::Off;editor.section.clear();editor.picking=true;editor.status="Click two points on the terrain. Esc cancels.".into();
         }
         if editor.section.len()==2{
             let (a,b)=(editor.section[0],editor.section[1]);
@@ -441,7 +476,7 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
         ui.heading(&street.name);
         profile_plot(ui,&samples,terrain.grades.get(&id).map(Vec::as_slice),datum,length);
         if samples.iter().any(Option::is_none){ui.small("Gaps in the green line indicate missing elevation data.");}
-        ui.horizontal(|ui|{
+        ui.horizontal_wrapped(|ui|{
             if ui.add_enabled(samples.iter().all(Option::is_some),egui::Button::new("Start grade from terrain")).clicked(){
                 terrain.grades.insert(id,(0..=4).map(|i|GradePoint{fraction:i as f32/4.,height:samples[i*24].unwrap_or(0.)}).collect());
             }
@@ -452,12 +487,19 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
             if ui.add_enabled(terrain.grades.contains_key(&id),egui::Button::new("Clear grade")).clicked(){terrain.grades.remove(&id);}
         });
         if let Some(grade)=terrain.grades.get_mut(&id){
-            ui.small("Orange shows the proposed grade in the scene. The street mesh remains at its existing level.");
+            ui.small("Orange previews the design. Applying it reshapes the ground under the street and adjacent slopes.");
+            if let Some(grid)=terrain.grid.as_mut(){
+                if ui.button("Apply grade to terrain").clicked(){
+                    let count=sculpt::corridor(grid,origin,street,grade);
+                    if count>0{import.terrain_revision=import.terrain_revision.wrapping_add(1);}
+                    editor.status=format!("{count} elevations adjusted along the street");
+                }
+            }
             let mut remove=None;
             let count=grade.len();
             for i in 0..count {
                 let (lower,upper)=(if i>0{grade[i-1].fraction+0.001}else{0.},if i+1<count{grade[i+1].fraction-0.001}else{1.});
-                ui.push_id(i,|ui|ui.horizontal(|ui|{
+                ui.push_id(i,|ui|ui.horizontal_wrapped(|ui|{
                     let p=&mut grade[i];
                     let interior=i>0&&i+1<count;
                     if interior&&lower<upper{
@@ -487,11 +529,12 @@ pub fn terrain_ui(ctx:&egui::Context,import:&mut ImportState,streets:&mut Street
 
 pub fn update_terrain_surface(
     import:Res<ImportState>,mut current:Local<Option<(u64,Option<[f64;2]>)>>,mut meshes:ResMut<Assets<Mesh>>,
-    mut surfaces:Query<(&mut Mesh3d,&mut Transform),With<GroundSurface>>,
+    mut commands:Commands,mut surfaces:Query<(Entity,&mut Mesh3d,&mut Transform),With<GroundSurface>>,
 ){
     let key=(import.terrain_revision,import.origin);
     if current.as_ref()==Some(&key){return;}
-    let Ok((mut mesh,mut transform))=surfaces.get_single_mut() else{return;};
+    let Ok((entity,mut mesh,mut transform))=surfaces.get_single_mut() else{return;};
+    commands.entity(entity).remove::<bevy::render::primitives::Aabb>();
     if let Some(grid)=&import.terrain.grid {
         mesh.0=meshes.add(grid.mesh(import.origin));
         transform.translation=Vec3::ZERO;

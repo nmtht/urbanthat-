@@ -6,7 +6,7 @@ Standalone generative city editor. Draw roads and zones with brushes on a real O
 
 ## Status
 
-Skeleton (Sprint 0). Empty scene with ground plane + OrbitControls. See [docs/TZ.md](docs/TZ.md) for full specification and MVP plan.
+The active native editor is in [native](native/README.md). See the [product strategy](docs/STRATEGY.md). The following setup describes the original TypeScript prototype.
 
 ## Stack
 

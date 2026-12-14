@@ -3,7 +3,7 @@ use bevy_egui::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 use std::{io::ErrorKind, path::PathBuf};
 
-const DEFAULT_ACCENT: [u8; 3] = [255, 128, 40];
+const DEFAULT_ACCENT: [u8; 3] = [39, 196, 168];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -70,14 +70,14 @@ impl Appearance {
             Theme::Dark => (
                 egui::Theme::Dark,
                 egui::Visuals::dark(),
-                Color32::BLACK,
-                Color32::WHITE,
+                Color32::from_rgb(24, 31, 39),
+                Color32::from_rgb(229, 237, 244),
                 48,
             ),
             Theme::Light => (
                 egui::Theme::Light,
                 egui::Visuals::light(),
-                Color32::WHITE,
+                Color32::from_rgb(246, 249, 251),
                 Color32::from_rgb(27, 30, 32),
                 208,
             ),
@@ -86,7 +86,24 @@ impl Appearance {
         visuals.override_text_color = Some(text);
         visuals.panel_fill = background;
         visuals.window_fill = background;
-        visuals.extreme_bg_color = background;
+        let dark = theme == egui::Theme::Dark;
+        visuals.extreme_bg_color = if dark {
+            Color32::from_rgb(14, 20, 27)
+        } else {
+            Color32::WHITE
+        };
+        visuals.widgets.inactive.bg_fill = if dark {
+            Color32::from_rgb(40, 51, 63)
+        } else {
+            Color32::from_rgb(226, 234, 239)
+        };
+        visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
+        visuals.widgets.hovered.weak_bg_fill = if dark {
+            Color32::from_rgb(53, 72, 85)
+        } else {
+            Color32::from_rgb(208, 225, 233)
+        };
+        visuals.window_rounding = egui::Rounding::same(10.);
         visuals.faint_bg_color =
             Color32::from_gray(if theme == egui::Theme::Dark { 15 } else { 243 });
         // Tint the selection so the theme's text stays legible at either end of the RGB range.
@@ -102,12 +119,12 @@ impl Appearance {
         style.visuals = visuals;
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.spacing.button_padding = egui::vec2(9.0, 6.0);
-        style.spacing.interact_size.y = 26.0;
+        style.spacing.interact_size.y = 28.0;
         for (text_style, size) in [
             (egui::TextStyle::Body, 13.0),
-            (egui::TextStyle::Button, 12.5),
+            (egui::TextStyle::Button, 13.0),
             (egui::TextStyle::Small, 11.0),
-            (egui::TextStyle::Heading, 23.0),
+            (egui::TextStyle::Heading, 19.0),
         ] {
             style
                 .text_styles
