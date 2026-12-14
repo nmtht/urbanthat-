@@ -18,6 +18,10 @@ pub fn update_lod(camera:Query<&Transform,With<Camera3d>>,orbit:Res<Orbit>,stree
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
 pub struct BuildingSpec{
     #[serde(default)]
+    pub system:Option<u8>,
+    #[serde(default)]
+    pub finishes:std::collections::BTreeMap<u8,[u8;3]>,
+    #[serde(default)]
     pub facade_floors: std::collections::BTreeMap<usize,u8>,
     #[serde(default="default_recess")]
     pub recess:f32,
@@ -31,12 +35,13 @@ fn default_recess()->f32{0.24}
 fn default_parapet()->f32{0.55}
 fn default_plant()->bool{true}
 impl BuildingSpec{
-    pub fn new(count:usize,kind:u8)->Self{let mut floors=vec![kind;count.max(1)];if kind==3{floors.fill(0);floors[0]=1;}Self{recess:default_recess(),parapet:default_parapet(),rooftop_plant:true,facade_floors:Default::default(),style:0,green_roof:false,floors,glazing:0.45,balconies:true,color:[0.78,0.72,0.62],custom_color:false}}
+    pub fn new(count:usize,kind:u8)->Self{let mut floors=vec![kind;count.max(1)];if kind==3{floors.fill(0);floors[0]=1;}Self{system:None,finishes:Default::default(),recess:default_recess(),parapet:default_parapet(),rooftop_plant:true,facade_floors:Default::default(),style:0,green_roof:false,floors,glazing:0.45,balconies:true,color:[0.78,0.72,0.62],custom_color:false}}
     pub fn palette(&self)->[f32;3]{if self.custom_color{return self.color}match self.style{1=>[0.69,0.35,0.25],2=>[0.76,0.77,0.74],3=>[0.30,0.43,0.49],4=>[0.48,0.48,0.45],_=>[0.83,0.76,0.64]}}
 }
 pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     let mut changed=false;let names=crate::facade::STYLES;let prev=b.style;
     egui::ComboBox::from_id_salt("building_style").selected_text(names[b.style as usize]).show_ui(ui,|ui|{for (i,n) in names.into_iter().enumerate(){ui.selectable_value(&mut b.style,i as u8,n);}});changed|=prev!=b.style;
+    changed |= facade_controls(ui,b);
     changed|=ui.checkbox(&mut b.green_roof,"Green roof").changed();changed|=ui.checkbox(&mut b.balconies,"Balconies").changed();changed|=ui.add(egui::Slider::new(&mut b.glazing,0.2..=0.85).text("Glazing ratio")).changed();
     ui.collapsing("Openings & roof · High", |ui| {
         changed |= ui.add(egui::Slider::new(&mut b.recess,0.0..=0.6).text("Reveal depth · m")).changed();
@@ -49,12 +54,12 @@ pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     ui.collapsing("Facade pattern by floor · High", |ui| {
         for (i, &usage) in b.floors.iter().enumerate() {
             let saved = b.facade_floors.get(&i).copied();
-            let automatic = crate::facade::automatic(b.style,usage);
+            let automatic = b.system.unwrap_or_else(||crate::facade::automatic(b.style,usage));
             let mut selected = saved;
             let label = saved.map(crate::facade::name).unwrap_or_else(|| format!("Auto · {}",crate::facade::name(automatic)));
             ui.label(format!("Floor {}",i+1));
             egui::ComboBox::from_id_salt(("floor_facade",i)).selected_text(label).show_ui(ui,|ui|{
-                ui.selectable_value(&mut selected,None,"Automatic by floor use");
+                ui.selectable_value(&mut selected,None,"Inherit building");
                 for id in 0..crate::facade::COUNT as u8 {
                     ui.selectable_value(&mut selected,Some(id),crate::facade::name(id));
                 }
@@ -76,11 +81,50 @@ mod tests {
     #[test]
     fn facade_override_is_optional_in_older_projects_and_round_trips() {
         let mut old = serde_json::to_value(BuildingSpec::new(4,0)).unwrap();
-        old.as_object_mut().unwrap().remove("facade_floors");
+        for key in ["facade_floors","finishes","system"] {old.as_object_mut().unwrap().remove(key);}
         let mut spec: BuildingSpec = serde_json::from_value(old).unwrap();
         assert!(spec.facade_floors.is_empty());
-        spec.facade_floors.insert(2,14);
+        spec.system=Some(16);
+        spec.finishes.insert(24,[120,80,40]);
+        spec.facade_floors.insert(2,24);
         let decoded: BuildingSpec = serde_json::from_value(serde_json::to_value(spec).unwrap()).unwrap();
-        assert_eq!(decoded.facade_floors.get(&2), Some(&14));
+        assert_eq!(decoded.facade_floors.get(&2), Some(&24));
+        assert_eq!(decoded.system,Some(16));
+        assert_eq!(decoded.finishes.get(&24),Some(&[120,80,40]));
     }
+}
+
+fn facade_controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
+    use crate::facade::{name,swatch,COUNT};
+    let mut changed=false;
+    ui.label("Facade system · High");
+    let before=b.system;
+    egui::ComboBox::from_id_salt("envelope").selected_text(before.map(name).unwrap_or_else(||"By use & style".into())).show_ui(ui,|ui|{
+        ui.selectable_value(&mut b.system,None,"By use & style");
+        for range in [15..21,21..COUNT as u8,0..15]{
+            ui.separator();
+            for id in range{ui.selectable_value(&mut b.system,Some(id),name(id));}
+        }
+    });
+    changed |= before!=b.system;
+    if !b.facade_floors.is_empty() && ui.button("Clear floor overrides").clicked(){
+        b.facade_floors.clear();changed=true;
+    }
+    ui.collapsing("Colour by system",|ui|{
+        let mut ids=std::collections::BTreeSet::new();
+        ids.extend(b.system);
+        for (i,&usage) in b.floors.iter().enumerate(){
+            ids.insert(b.facade_floors.get(&i).copied().or(b.system).unwrap_or_else(||crate::facade::automatic(b.style,usage)));
+        }
+        for id in ids{
+            ui.label(name(id));
+            ui.horizontal(|ui|{
+                let mut rgb=b.finishes.get(&id).copied().unwrap_or_else(||if b.custom_color{b.color.map(|x|(255.*x) as u8)}else{swatch(id)});
+                if ui.color_edit_button_srgb(&mut rgb).changed(){b.finishes.insert(id,rgb);changed=true;}
+                ui.monospace(format!("#{:02X}{:02X}{:02X}",rgb[0],rgb[1],rgb[2]));
+                if ui.small_button("Reset").clicked(){changed|=b.finishes.remove(&id).is_some();}
+            });
+        }
+    });
+    changed
 }

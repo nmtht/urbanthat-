@@ -199,7 +199,13 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         let mut edit = JunctionEdit { id:new_id(),anchor:junction,approaches,no_crosswalk:[b].into(),corners:vec![],prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(), };
         edit.set_radius(b,a,Some(8.0));
         streets.junction_edits.push(edit);
-        seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;}
+        seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;
+        if let Some(first)=std::env::args().find_map(|s|s.strip_prefix("--facades=")?.parse::<u8>().ok()).filter(|v|(15..=22).contains(v)){
+            planning::sample_facades(&mut plan,first);
+            orbit.target=Vec3::new(0.,7.5,30.);
+            orbit.pitch=0.14; orbit.yaw=0.21; orbit.distance=59.;
+        }
+    }
 }
 
 fn camera(studio:Res<rendering::Studio>,atlas:Res<Atlas>,mut orbit:ResMut<Orbit>,buttons:Res<ButtonInput<MouseButton>>,mut motion:EventReader<MouseMotion>,mut scroll:EventReader<MouseWheel>,mut q:Query<(&mut Transform,&mut Projection),With<Camera3d>>,keys:Res<ButtonInput<KeyCode>>,import:Res<ImportState>,streets:Res<StreetEditor>,time:Res<Time>){

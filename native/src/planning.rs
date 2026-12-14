@@ -1,3 +1,5 @@
+#[path="elevations.rs"]
+mod elevations;
 #[path="envelope.rs"]
 mod envelope;
 #[path="atlas.rs"]
@@ -54,9 +56,17 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
+pub fn sample_facades(plan:&mut Planning,first:u8){
+    for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){
+        if let Some(spec)=plan.building_overrides.get_mut(&building_key(&poly(p),true)){
+            spec.system=Some(first+i as u8);
+            spec.facade_floors.clear();
+        }
+    }
+}
 pub fn seed_visual_test(plan:&mut Planning){
     let quad=|x:f32,z:f32,w:f32,d:f32|vec![Vec2::new(x,z),Vec2::new(x+w,z),Vec2::new(x+w,z+d),Vec2::new(x,z+d)];
     plan.imported_buildings=vec![(quad(-35.,14.,21.,15.),15.),(quad(-9.,14.,20.,16.),19.),(quad(16.,14.,20.,18.),12.)];
@@ -683,6 +693,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 }
 #[derive(Default)]
 struct BuildingRenderCache{
+    profiles:usize,
     openings:usize,
     foundations:BoxBatch,
     massing:BoxBatch,
@@ -784,7 +795,12 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
                     continue;
                 }
                 let usage=spec.floors.get(k).copied().unwrap_or(b.kind);
-                let id=spec.facade_floors.get(&k).copied().unwrap_or_else(||crate::facade::automatic(spec.style,usage));
+                let id=spec.facade_floors.get(&k).copied().or(spec.system).unwrap_or_else(||crate::facade::automatic(spec.style,usage));
+                let tint=spec.finishes.get(&id).copied().unwrap_or(if spec.custom_color{tint}else{crate::facade::swatch(id)});
+                if id>=15 {
+                    elevations::draw(cache,tiles,mid,id,tint,start,tangent,normal,len,bottom,top,k,b.count,spec);
+                    continue;
+                }
                 let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
                 let repeats=(len/bay).round().max(1.);
                 let batch=cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default();

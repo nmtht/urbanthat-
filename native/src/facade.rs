@@ -10,9 +10,31 @@ pub const STYLES: [&str; 5] = [
     "Industrial / concrete",
 ];
 pub const VARIANTS: [&str; 3] = ["Window bays", "Tall glazing", "Service / solid"];
-pub const COUNT: usize = STYLES.len() * VARIANTS.len();
+pub const SYSTEMS: [(&str, [u8; 3], f32); 10] = [
+    ("Curtain wall · full glass", [121, 162, 183], 1.55),
+    ("Opal · matte polycarbonate", [213, 228, 224], 1.05),
+    ("Timber · slatted frame", [182, 145, 111], 2.65),
+    ("Limestone · folded piers", [211, 193, 160], 3.2),
+    ("Metal · vertical fins", [77, 86, 96], 1.85),
+    ("Loggia · ribbon slabs", [238, 231, 219], 4.6),
+    ("Palazzo · Renaissance", [210, 174, 132], 3.65),
+    ("Paris · Haussmann", [232, 215, 186], 2.95),
+    ("Mill · industrial brick", [158, 84, 63], 3.85),
+    ("Art Deco · fluted piers", [214, 205, 182], 3.05),
+];
+pub const COUNT: usize = 15 + SYSTEMS.len();
+pub fn swatch(id: u8) -> [u8; 3] {
+    if id < 15 {
+        [255; 3]
+    } else {
+        SYSTEMS[id as usize - 15].1
+    }
+}
 
 pub fn name(id: u8) -> String {
+    if id >= 15 {
+        return SYSTEMS[id as usize - 15].0.into();
+    }
     format!(
         "{} · {}",
         STYLES[id as usize / 3],
@@ -50,8 +72,13 @@ impl FacadeTextures {
         StandardMaterial {
             base_color: Color::srgb_u8(tint[0], tint[1], tint[2]),
             base_color_texture: Some(color),
-            perceptual_roughness: 1.,
-            reflectance: 0.1,
+            perceptual_roughness: match id {
+                15 => 0.17,
+                16 => 0.89,
+                18 => 0.38,
+                _ => 1.,
+            },
+            reflectance: if id == 15 { 0.65 } else { 0.15 },
             ..default()
         }
     }
@@ -73,9 +100,31 @@ fn bake(images: &mut Assets<Image>, id: u8, glazing: u8) -> Handle<Image> {
         [234, 236, 230],
         [169, 206, 209],
         [209, 206, 199],
-    ][id as usize / 3];
+    ][id.min(14) as usize / 3];
     let (top, bottom, half) = opening(id, glazing);
     let pixels = image::RgbaImage::from_fn(64, 64, |x, y| {
+        // Shared neutral carriers for glass, opal, mineral and metal geometry.
+        if id >= 15 {
+            let v = match id {
+                15 => match y {
+                    0..=2 => 157,
+                    3..=9 => 191,
+                    _ => 255 - ((y - 10) * 5 / 4) as u8,
+                },
+                16 => {
+                    if x < 2 {
+                        196
+                    } else if x % 4 == 0 {
+                        231
+                    } else {
+                        250
+                    }
+                }
+                18 => 238,
+                _ => 255,
+            };
+            return image::Rgba([v, v, v, 255]);
+        }
         let dx = (x as i32 - 32).abs();
         let [r, g, b] = if y >= top && y < bottom && dx < half {
             if y < top + 2 || dx == half - 1 {
@@ -112,7 +161,7 @@ fn fifteen_distinct_elevations_share_small_tiles() {
     let mut images = Assets::default();
     let mut cache = FacadeTextures::default();
     let mut patterns = std::collections::HashSet::new();
-    for id in 0..COUNT as u8 {
+    for id in 0..15 {
         for tint in [[255; 3], [128; 3]] {
             let mat = cache.material(&mut images, id, 3, tint);
             let image = images.get(&mat.base_color_texture.unwrap()).unwrap();
