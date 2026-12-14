@@ -1,3 +1,5 @@
+#[path="envelope.rs"]
+mod envelope;
 #[path="atlas.rs"]
 mod atlas;
 pub use atlas::*;
@@ -681,6 +683,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 }
 #[derive(Default)]
 struct BuildingRenderCache{
+    openings:usize,
     foundations:BoxBatch,
     massing:BoxBatch,
     facades:std::collections::HashMap<(i32,i32,u8,u8,[u8;3]),FacadeBatch>,
@@ -757,6 +760,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
     cache.add(mid,roof_color,0.91,if quality<2||season==3{8}else if spec.green_roof{2}else{7},false,roof);
     if quality==0 {return;}
     let mut lines=BoxBatch::default();
+    if quality==2 {envelope::roof_details(b,spec,center,cache,c,m,a);}
     let mut balconies=BoxBatch::default();
     let glazing=((spec.glazing.clamp(0.2,0.85)-0.2)*10.).round() as u8;
     let tint=if spec.custom_color{color.map(|c|(c.clamp(0.,1.)*255.).round() as u8)}else{[255;3]};
@@ -783,8 +787,14 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
                 let id=spec.facade_floors.get(&k).copied().unwrap_or_else(||crate::facade::automatic(spec.style,usage));
                 let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
                 let repeats=(len/bay).round().max(1.);
-                cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default()
-                    .add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.),mid);
+                let batch=cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default();
+                let depth=spec.recess.clamp(0.,0.6);
+                if depth>0.005 && len>=1.4 && top-bottom>=1.8 && repeats<=256. && cache.openings+repeats as usize<=24000 {
+                    batch.recessed(at,normal,tangent,len,bottom,top,repeats as usize,id,glazing,depth,mid);
+                    cache.openings+=repeats as usize;
+                }else{
+                    batch.add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.),mid);
+                }
                 if spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
                     let spacing=len/repeats;
                     for j in (0..repeats.min(120.) as usize).step_by(2) {

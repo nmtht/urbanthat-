@@ -57,6 +57,14 @@ impl FacadeTextures {
     }
 }
 
+pub fn opening(id: u8, glazing: u8) -> (u32, u32, i32) {
+    match id % 3 {
+        1 => (7, 57, 18 + glazing.min(7) as i32),
+        2 => (31, 44, 7 + glazing.min(7) as i32),
+        _ => (15, 48, 10 + glazing.min(7) as i32 * 2),
+    }
+}
+
 // One small repeatable elevation per bay type. No per-pixel lighting maps.
 fn bake(images: &mut Assets<Image>, id: u8, glazing: u8) -> Handle<Image> {
     let paper = [
@@ -66,11 +74,7 @@ fn bake(images: &mut Assets<Image>, id: u8, glazing: u8) -> Handle<Image> {
         [169, 206, 209],
         [209, 206, 199],
     ][id as usize / 3];
-    let (top, bottom, half) = match id % 3 {
-        1 => (7, 57, 18 + glazing.min(7) as i32),
-        2 => (31, 44, 7 + glazing.min(7) as i32),
-        _ => (15, 48, 10 + glazing.min(7) as i32 * 2),
-    };
+    let (top, bottom, half) = opening(id, glazing);
     let pixels = image::RgbaImage::from_fn(64, 64, |x, y| {
         let dx = (x as i32 - 32).abs();
         let [r, g, b] = if y >= top && y < bottom && dx < half {
