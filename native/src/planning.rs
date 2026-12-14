@@ -58,14 +58,16 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.operations.len()>=massing::LIMIT||b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
 pub fn sample_facades(plan:&mut Planning,first:u8){
     for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){
         if let Some(spec)=plan.building_overrides.get_mut(&building_key(&poly(p),true)){
             spec.system=Some(first+i as u8);
-            if std::env::args().any(|a|a=="--massing"){
+            if std::env::args().any(|a|a=="--combine"){
+                massing::example(spec,i);
+            }else if std::env::args().any(|a|a=="--massing"){
                 spec.composition.form=[massing::Form::Terrace,massing::Form::Twin,massing::Form::Podium][i];
             }
             spec.facade_floors.clear();
@@ -752,11 +754,11 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
 
     let Some((lo,hi))=bounds(&b.footprint) else {return vec![]};
     let mid=(lo+hi)*0.5;
-    if spec.composition.form==massing::Form::Block || b.count==1{
+    if (spec.operations.is_empty() && spec.composition.form==massing::Form::Block) || b.count==1{
         render_tier(b,spec,c,m,a,quality,season,cache,mid,0,b.count);
         return vec![b.footprint.unsigned_area();b.count]
     }
-    let stack=massing::tiers(b,spec.composition);
+    let stack=massing::generate(b,spec);
     if quality==2 && stack.len()>1{
         let mut railing=BoxBatch::default();
         for pair in stack.windows(2){massing::rails(&pair[0],&pair[1],pair[1].first as f32*b.floor,&mut railing);}
@@ -1197,7 +1199,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
         let zone_mat=material(&mut a,color,0.97);
         for b in plan.pinned.values().filter(|b|b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)){let area=clip(&b.footprint).unsigned_area();if area>0.01{zm.footprint+=area;let mut app=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));
             app.floors.resize(b.count,b.kind);
-            let areas=massing::areas(&massing::tiers(b,app.composition),|p|clip(p).unsigned_area());
+            let areas=massing::areas(&massing::generate(b,&app),|p|clip(p).unsigned_area());
             zm.floor+=areas.iter().sum::<f64>();
             for (&usage,plate) in app.floors.iter().zip(areas){metrics.floor_uses[usage as usize]+=plate;}zm.buildings+=1;}}
         let target=(zm.gross*spec.far as f64-zm.floor).max(0.);let max_foot=(zm.net*(spec.coverage.min(1.-spec.green)) as f64-zm.footprint).max(0.);let target_green=zm.net*spec.green as f64;let max_floors=(f64::from(spec.height)/f64::from(spec.floor)).floor();
@@ -1363,7 +1365,7 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;streets.default_profile=Profile{section:streets.default_profile.section.take(),..s.profile};}
         },
         PlanTool::Select|PlanTool::Vertex=>{ui.heading("Object inspector");object_list(ui,plan,streets);plan.selection_ui(ui,streets);if plan.is_locked(streets){ui.label("Locked — unlock to edit properties");return}match plan.selected{
-            Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec.composition);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
+            Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
             Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
             Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
             Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},

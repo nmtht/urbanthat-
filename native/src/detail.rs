@@ -20,6 +20,8 @@ pub struct BuildingSpec{
     #[serde(default)]
     pub composition:crate::planning::massing::Composition,
     #[serde(default)]
+    pub operations:Vec<crate::planning::massing::Composition>,
+    #[serde(default)]
     pub system:Option<u8>,
     #[serde(default)]
     pub finishes:std::collections::BTreeMap<u8,[u8;3]>,
@@ -37,7 +39,7 @@ fn default_recess()->f32{0.24}
 fn default_parapet()->f32{0.55}
 fn default_plant()->bool{true}
 impl BuildingSpec{
-    pub fn new(count:usize,kind:u8)->Self{let mut floors=vec![kind;count.max(1)];if kind==3{floors.fill(0);floors[0]=1;}Self{composition:Default::default(),system:None,finishes:Default::default(),recess:default_recess(),parapet:default_parapet(),rooftop_plant:true,facade_floors:Default::default(),style:0,green_roof:false,floors,glazing:0.45,balconies:true,color:[0.78,0.72,0.62],custom_color:false}}
+    pub fn new(count:usize,kind:u8)->Self{let mut floors=vec![kind;count.max(1)];if kind==3{floors.fill(0);floors[0]=1;}Self{operations:Vec::new(),composition:Default::default(),system:None,finishes:Default::default(),recess:default_recess(),parapet:default_parapet(),rooftop_plant:true,facade_floors:Default::default(),style:0,green_roof:false,floors,glazing:0.45,balconies:true,color:[0.78,0.72,0.62],custom_color:false}}
     pub fn palette(&self)->[f32;3]{if self.custom_color{return self.color}match self.style{1=>[0.69,0.35,0.25],2=>[0.76,0.77,0.74],3=>[0.30,0.43,0.49],4=>[0.48,0.48,0.45],_=>[0.83,0.76,0.64]}}
 }
 pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
