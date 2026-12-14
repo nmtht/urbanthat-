@@ -1,6 +1,9 @@
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
 use bevy_egui::{EguiPlugin, EguiSet};
+mod presentation;
+mod landscape;
+use presentation::Style;
 mod rendering;
 mod appearance;
 use appearance::Appearance;
@@ -69,14 +72,14 @@ fn main() {
 
 #[derive(Resource)]
 struct VisualAcceptance{preview:bool,output:Option<String>,submitted:Option<f32>}
-fn visual_acceptance(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAcceptance>,meshes:Res<Assets<Mesh>>,materials:Res<Assets<StandardMaterial>>,surfaces:Query<(&Mesh3d,&MeshMaterial3d<StandardMaterial>,&ViewVisibility,Option<&GroundSurface>,Option<&StreetMesh>,Option<&FacadeSurface>)>,scenes:Query<&TreeSite>,mut exit:EventWriter<AppExit>){
+fn visual_acceptance(env:Res<Environment>,mut c:Commands,time:Res<Time>,mut state:ResMut<VisualAcceptance>,meshes:Res<Assets<Mesh>>,materials:Res<Assets<StandardMaterial>>,surfaces:Query<(&Mesh3d,&MeshMaterial3d<StandardMaterial>,&ViewVisibility,Option<&GroundSurface>,Option<&StreetMesh>,Option<&FacadeSurface>,Has<BuildingVisual>)>,scenes:Query<&TreeSite>,mut exit:EventWriter<AppExit>){
     let Some(path)=state.output.clone()else{return};let now=time.elapsed_secs();
     if let Some(sent)=state.submitted{if std::fs::metadata(&path).is_ok_and(|m|m.len()>10_000){println!("Visual acceptance screenshot: {path}");exit.send(AppExit::Success);}else if now-sent>30.{eprintln!("Screenshot capture timed out");exit.send(AppExit::error());}return}
     let mut counts=[0usize;3];
-    for (mesh,mat,visibility,ground,road,building) in &surfaces{
+    for (mesh,mat,visibility,ground,road,building,volume) in &surfaces{
         if !visibility.get(){continue}let Some(mat)=materials.get(&mat.0)else{continue};if !meshes.contains(&mesh.0){continue}
         if building.is_some() && mat.base_color_texture.is_none(){continue}
-        if ground.is_some(){counts[0]+=1;}if road.is_some(){counts[1]+=1;}if building.is_some(){counts[2]+=1;}
+        if ground.is_some(){counts[0]+=1;}if road.is_some(){counts[1]+=1;}if building.is_some() || (volume && env.visual.drawing()!=Style::Architectural){counts[2]+=1;}
     }
     let trees=scenes.iter().count();
     if now>3.&&rendering::drawing_ready()&&counts.iter().all(|&n|n>0)&&trees>0{
@@ -146,7 +149,8 @@ fn ground_mesh()->Mesh{
         .with_inserted_indices(Indices::U32(vec![0,1,2,0,2,3]));
     let _=mesh.generate_tangents();mesh
 }
-fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut studio:ResMut<rendering::Studio>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
+fn setup(mut env:ResMut<Environment>,mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut studio:ResMut<rendering::Studio>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
+    env.visual.style=Style::from_arg();
     studio.parallel=std::env::args().any(|a|a=="--axon");
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
     
@@ -200,11 +204,17 @@ fn setup(mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardM
         edit.set_radius(b,a,Some(8.0));
         streets.junction_edits.push(edit);
         seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;
+        if std::env::args().any(|a|a=="--park-view"){
+            orbit.target=Vec3::new(0.,6.,-18.);orbit.yaw=2.93;orbit.pitch=0.68;orbit.distance=50.;
+        }
         if let Some(first)=std::env::args().find_map(|s|s.strip_prefix("--facades=")?.parse::<u8>().ok()).filter(|v|(15..=22).contains(v)){
             planning::sample_facades(&mut plan,first);
             orbit.target=Vec3::new(0.,7.5,30.);
             orbit.pitch=0.14; orbit.yaw=0.21; orbit.distance=59.;
             if std::env::args().any(|a|a=="--massing"||a=="--combine"){orbit.target.z=21.;orbit.pitch=0.52;orbit.yaw=0.38;orbit.distance=65.;}
+            if std::env::args().any(|a|a=="--overview"){
+                orbit.target=Vec3::new(0.,4.,4.);orbit.yaw=0.38;orbit.pitch=0.61;orbit.distance=94.;
+            }
         }
     }
 }

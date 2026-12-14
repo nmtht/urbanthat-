@@ -78,7 +78,7 @@ pub fn seed_visual_test(plan:&mut Planning){
     let quad=|x:f32,z:f32,w:f32,d:f32|vec![Vec2::new(x,z),Vec2::new(x+w,z),Vec2::new(x+w,z+d),Vec2::new(x,z+d)];
     plan.imported_buildings=vec![(quad(-35.,14.,21.,15.),15.),(quad(-9.,14.,20.,16.),19.),(quad(16.,14.,20.,18.),12.)];
     plan.existing_footprints=plan.imported_buildings.iter().map(|(p,_)|p.clone()).collect();
-    for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){let key=building_key(&poly(p),true);let mut spec=BuildingSpec::new(5,0);spec.style=[1,2,4][i];spec.floors[0]=1;spec.facade_floors.insert(2,((i+2)%5*3+2) as u8);plan.building_overrides.insert(key,spec);}
+    for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){let key=building_key(&poly(p),true);let mut spec=BuildingSpec::new(5,0);spec.proposal=Some(i!=0);spec.style=[1,2,4][i];spec.floors[0]=1;spec.facade_floors.insert(2,((i+2)%5*3+2) as u8);plan.building_overrides.insert(key,spec);}
     plan.zones.push(Zone{id:new_id(),poly:quad(-37.,-43.,74.,29.),spec:ZoneSpec{tree_spacing:8.,..ZoneSpec::preset(LandUse::Park)}});
     plan.parking.push(quad(-39.,32.,62.,28.));
     plan.parking_ids.push(new_id());
@@ -684,6 +684,9 @@ fn extrude_building(p:&Polygon<f64>,base:f32,height:f32,walls:&mut BoxBatch,roof
     let mut pts=ring_points(p.exterior());let mut holes=vec![];for ring in p.interiors(){holes.push(pts.len());pts.extend(ring_points(ring));}
     let xy=pts.iter().flat_map(|p|[p.x as f64,p.y as f64]).collect::<Vec<_>>();
     if let Ok(ix)=earcutr::earcut(&xy,&holes,2){for t in ix.chunks_exact(3){let q=|i:usize|Vec3::new(pts[i].x,height,pts[i].y);let a=q(t[0]);let mut b=q(t[1]);let mut c=q(t[2]);if (b-a).cross(c-a).y<0.{std::mem::swap(&mut b,&mut c);}let k=roof.positions.len() as u32;roof.positions.extend([a.to_array(),b.to_array(),c.to_array()]);roof.normals.extend([[0.,1.,0.];3]);roof.indices.extend([k,k+1,k+2]);}}
+    wall_sides(p,base,height,walls);
+}
+fn wall_sides(p:&Polygon<f64>,base:f32,height:f32,walls:&mut BoxBatch){
     for (i,ring) in std::iter::once(p.exterior()).chain(p.interiors().iter()).enumerate(){let v=ring_points(ring);if v.len()<3{continue}
         let area:f32=(0..v.len()).map(|j|v[j].perp_dot(v[(j+1)%v.len()])).sum();let sign=if (area>0.)==(i==0){1.}else{-1.};
         for j in 0..v.len(){let a=v[j];let b=v[(j+1)%v.len()];let d=b-a;if d.length()<0.05{continue}let n=Vec3::new(d.y,0.,-d.x).normalize_or_zero()*sign;
@@ -700,6 +703,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 }
 #[derive(Default)]
 struct BuildingRenderCache{
+    style:Style,accent:[u8;3],
     profiles:usize,
     openings:usize,
     foundations:BoxBatch,
@@ -759,7 +763,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
         return vec![b.footprint.unsigned_area();b.count]
     }
     let stack=massing::generate(b,spec);
-    if quality==2 && stack.len()>1{
+    if quality==2 && cache.style.solid(spec.proposal.unwrap_or(!b.imported),b.kind,cache.accent).is_none() && stack.len()>1{
         let mut railing=BoxBatch::default();
         for pair in stack.windows(2){massing::rails(&pair[0],&pair[1],pair[1].first as f32*b.floor,&mut railing);}
         let mat=cache.mat(a,[0.28,0.33,0.36],0.65);
@@ -797,6 +801,39 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
     cache.foundations.append(plinth,mid);
     }
     let center=Vec3::new(mid.x,b.height*0.5,mid.y);
+    let proposal=spec.proposal.unwrap_or(!b.imported);
+    let usage=|k|spec.floors.get(k).copied().unwrap_or(b.kind);
+    if let Some(rgb)=cache.style.solid(proposal,usage(end_floor-1),cache.accent){
+        let color=rgb.map(|v|v as f32/255.);
+        cache.add(mid,color,1.,8,false,roof);
+        if proposal && cache.style==Style::Diagram{
+            for k in first..end_floor{
+                let mut strip=BoxBatch::default();
+                let top=if k+1==end_floor{b.height}else{(k+1) as f32*b.floor};
+                wall_sides(&b.footprint,k as f32*b.floor,top,&mut strip);
+                let ink=presentation::USES[usage(k).min(5) as usize].1;
+                cache.add(mid,ink.map(|v|v as f32/255.),1.,8,false,strip);
+            }
+        }else{cache.add(mid,color,1.,8,false,wall);}
+        if proposal && cache.style==Style::Competition && quality>0{
+            let mut bands=BoxBatch::default();
+            for ring in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors()){
+                for edge in ring.0.windows(2){
+                    let pos=|i:usize|Vec3::new(edge[i].x as f32,0.,edge[i].y as f32);
+                    let dir=(pos(1)-pos(0)).normalize_or_zero().cross(Vec3::Y);
+                    for k in first.max(1)..end_floor{
+                        let y=k as f32*b.floor;
+                        for n in [dir,-dir]{
+                            let p=|i,h|pos(i)+n*0.018+Vec3::Y*h;
+                            add_quad(&mut bands,[p(0,y),p(1,y),p(1,y+0.085),p(0,y+0.085)],n);
+                        }
+                    }
+                }
+            }
+            if !bands.indices.is_empty(){cache.add(mid,color.map(|v|v*0.73),1.,8,false,bands);}
+        }
+        return
+    }
     let color=spec.palette();
     let roof_color=if quality==0 {color} else if spec.green_roof {[0.29,0.44,0.21]} else if season==3 {[0.81,0.84,0.86]} else {[0.34,0.35,0.37]};
     if quality<2 {cache.add(mid,color,0.88,8,false,wall);}else{cache.massing.append(wall,mid);}
@@ -1054,7 +1091,7 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
 pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
     let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
-    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache::default();let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
+    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
     if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
     let mut obstacles=plan.road_cache.clone();
@@ -1064,7 +1101,9 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
     plan.mobility_cache=mobility_metrics(&streets,boundary.as_ref());
     for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,if streets.season==3{[0.79,0.82,0.83]}else if streets.season==2{[0.47,0.41,0.26]}else{[0.33,0.48,0.26]},0.97);
-    let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.36,0.40,0.43],0.4);let tree=material(&mut a,foliage(streets.season),0.95);let bark=material(&mut a,[0.30,0.23,0.16],0.95);let trunk=m.add(Cylinder::new(0.13,2.4));let crown=m.add(Sphere::new(1.));
+    let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.36,0.40,0.43],0.4);
+    let kit=landscape::Kit::new(&mut m,&mut a,&env.visual,streets.quality,streets.season);
+    let gravel=a.add(library.material(&env.visual,1,streets.quality,[0.84,0.79,0.65],0.95));
     let mut parking_paint = BoxBatch::default();
     let mut parking_blue = BoxBatch::default();
     let pinned_obstacles: Vec<_> = plan.pinned.values().filter(|b|!plan.deleted_buildings.contains(&b.key)).map(|b|b.footprint.clone()).collect();
@@ -1269,8 +1308,8 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
             if streets.quality>0 {
                 if let Some((lo,hi))=bounds(patch){
                     let q=(lo+hi)*0.5;
-                    if fits_parcel(patch,&rect(q-Vec2::splat(1.),q+Vec2::splat(1.))){
-                        box_at(&mut c,&mut m,&steel,Vec3::new(q.x,0.25,q.y),Vec3::new(1.8,0.32,0.5));
+                    if fits_parcel(patch,&rect(q-Vec2::new(3.2,0.7),q+Vec2::new(3.2,0.7))){
+                        kit.seat(&mut c,q,Vec2::X,false);
                     }
                 }
             }
@@ -1279,14 +1318,43 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
         for patch in &greens.0{
             zm.green+=patch.unsigned_area();
             flat(&mut c,&mut m,patch,0.055,&grass_surface);
-            plantings.extend(tree_points(patch,spec));
+            let mut sites=tree_points(patch,spec);
+            if spec.use_type==LandUse::Park && env.visual.furniture && patch.unsigned_area()>300.{
+                if let Some((lo,hi))=bounds(patch){
+                    let center=(lo+hi)*0.5;
+                    let axis=longest_axis(patch);
+                    let normal=axis.perp();
+                    let reach=lo.distance(hi);
+                    let path=corridor(center-axis*reach,center+axis*reach,1.35);
+                    for strip in patch.intersection(&path).0{flat(&mut c,&mut m,&strip,0.077,&gravel);}
+                    sites.retain(|(p,_)|(*p-center).dot(normal).abs()>1.95);
+                    for i in -((reach/32.).ceil() as i32).min(100)..=((reach/32.).ceil() as i32).min(100){
+                        let dir=if i%2==0{axis}else{-axis};
+                        let q=center+axis*i as f32*16.+dir.perp()*2.;
+                        for offset in [-5.7,5.7]{
+                            let shrub=q+dir*offset;
+                            if patch.contains(&corridor(shrub-dir*1.65,shrub+dir*1.65,0.61)){
+                                kit.border(&mut c,shrub,dir);
+                            }
+                        }
+                        let pad=poly(&[q-dir*3.2-dir.perp()*0.7,q+dir*3.2-dir.perp()*0.7,q+dir*3.2+dir.perp()*0.7,q-dir*3.2+dir.perp()*0.7]);
+                        if patch.contains(&pad){
+                            flat(&mut c,&mut m,&pad,0.075,&gravel);
+                            kit.seat(&mut c,q,dir,false);
+                            sites.retain(|(p,_)|(*p-q).dot(axis).abs()>3.8 || (*p-q).dot(normal).abs()>1.35);
+                        }
+                    }
+                }
+            }
+            plantings.extend(sites);
         }
         obstacles.push(p);metrics.zones.push(zm);
     }
     plan.index_tree_clearance();
     for (q,scale) in plantings.into_iter().filter(|(q,_)|plan.can_place_tree(*q)){
         let pos=Vec3::new(q.x,0.,q.y);
-        spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk.clone(),crown.clone(),bark.clone(),tree.clone(),Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));
+        let (trunk,crown,bark,tree)=kit.tree(pos);
+        spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk,crown,bark,tree,Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));
     }
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
     let mass=std::mem::take(&mut building_cache.massing);
@@ -1310,7 +1378,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
     flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
     let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&access_axes);metrics.network=network.stats;plan.network=network;
-    atlas.rebuild(plan);
+    atlas.rebuild(plan,&env.visual);
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
 }
 fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{

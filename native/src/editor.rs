@@ -268,6 +268,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     });
     egui::TopBottomPanel::bottom("status").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
+            if env.visual.drawing()==Style::Diagram{
+                ui.label(if atlas.map(){"Ground floor"}else{"Floor use"});
+                for (name,[r,g,b]) in presentation::USES{
+                    let (rect,_)=ui.allocate_exact_size(egui::vec2(10.,10.),egui::Sense::hover());
+                    ui.painter().rect_filled(rect,2.,egui::Color32::from_rgb(r,g,b));ui.small(name);
+                }
+                ui.separator();
+            }
             ui.strong(if state.terrain.has_grid(){"Terrain"}else{"Flat ground"});
             if let Some(p)=if plan.tool==PlanTool::None{streets.hover}else{plan.hover}{
                 if !state.terrain_editor.owns_click(){

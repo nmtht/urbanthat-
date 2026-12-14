@@ -11,8 +11,8 @@ pub const ROLES:[&str;8]=["Road asphalt","Sidewalk paving","Landscape","Masonry 
 pub struct SurfaceSettings{pub preset:usize,pub tint:[f32;3],pub roughness:f32,pub tile_m:f32,pub metal:f32}
 #[derive(Clone,serde::Serialize,serde::Deserialize,PartialEq)]
 #[serde(default)]
-pub struct VisualSettings{pub traffic_signs:bool,pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub hdri:bool,pub hdri_intensity:f32,pub tree_models:bool}
-impl Default for VisualSettings{fn default()->Self{Self{traffic_signs:true,enabled:false,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:false,hdri_intensity:350.,tree_models:false}}}
+pub struct VisualSettings{pub style:Style,pub accent:[u8;3],pub planting:u8,pub furniture:bool,pub traffic_signs:bool,pub enabled:bool,pub surfaces:[SurfaceSettings;8],pub hdri:bool,pub hdri_intensity:f32,pub tree_models:bool}
+impl Default for VisualSettings{fn default()->Self{Self{style:Style::Architectural,accent:[228,96,145],planting:0,furniture:true,traffic_signs:true,enabled:false,surfaces:std::array::from_fn(|i|SurfaceSettings{preset:[0,1,2,4,3,5,6,6][i],tint:[1.;3],roughness:1.,tile_m:4.,metal:1.}),hdri:false,hdri_intensity:350.,tree_models:false}}}
 pub fn asset_exists(path:&str)->bool{asset_root().join(path).is_file()}
 #[derive(Resource,Default)]
 pub struct VisualLibrary{maps:std::collections::HashMap<(usize,bool),MaterialMaps>,pub trees:Option<Handle<Scene>>,pub fir:Option<Handle<Scene>>,pub diffuse:Option<Handle<Image>>,pub specular:Option<Handle<Image>>,loaded:Option<(u8,bool,bool,bool,[usize;8])>,pub generation:u64,tree_cost:u64,fir_cost:u64}
@@ -39,6 +39,7 @@ impl VisualLibrary{
             0=>[0.46,0.50,0.57],1=>[0.84,0.83,0.78],2=>[0.62,0.80,0.63],
             6=>[0.61,0.64,0.67],7=>[0.98,0.97,0.92],_=>rgb
         }}else{rgb};
+        let rgb=settings.drawing().surface(role,rgb);
         let Some(m)=maps else{return StandardMaterial{base_color:Color::srgb(rgb[0]*p.tint[0],rgb[1]*p.tint[1],rgb[2]*p.tint[2]),perceptual_roughness:(rough*p.roughness).clamp(0.09,1.),..default()}};
         StandardMaterial{base_color:Color::srgb(p.tint[0],p.tint[1],p.tint[2]),base_color_texture:Some(m.color.clone()),normal_map_texture:m.normal.clone(),metallic_roughness_texture:m.arm.clone(),occlusion_texture:if quality==2{m.arm.clone()}else{None},metallic:if m.arm.is_some(){p.metal}else{0.},perceptual_roughness:if m.arm.is_some(){p.roughness.clamp(0.09,1.)}else{(rough*p.roughness).clamp(0.09,1.)},uv_transform:Affine2::from_scale(Vec2::splat(4./p.tile_m.max(0.25))),..default()}
     }
@@ -55,7 +56,7 @@ pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrar
             ui.selectable_value(&mut env.visual.enabled,true,"Photo materials");
         });
         if !env.visual.enabled{
-            ui.small("Paper ground · solid surfaces · graphic elevations");
+            env.visual.presentation_ui(ui);
             ui.checkbox(&mut env.visual.traffic_signs,"Traffic signs");
             for i in [0,1,2,6,7]{ui.horizontal(|ui|{
                 ui.color_edit_button_rgb(&mut env.visual.surfaces[i].tint);
@@ -123,6 +124,7 @@ fn model_cost(name:&str)->u64{
 pub struct TreeAnchor{center:Vec3,scale:f32,rotation:f32,model:Handle<Scene>,cost:u64,proxies:[Entity;2],detail:Option<Entity>}
 pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSettings,quality:u8,street:bool,pos:Vec3,scale:f32,trunk:Handle<Mesh>,crown:Handle<Mesh>,bark:Handle<StandardMaterial>,leaves:Handle<StandardMaterial>,trunk_transform:Transform,crown_transform:Transform){
     let hash=(pos.x*17.17+pos.z*9.39).sin();
+    let crown_transform=crown_transform.with_rotation(Quat::from_rotation_y(hash*std::f32::consts::PI));
     let deciduous=library.trees.clone().map(|h|(h,library.tree_cost));let conifer=library.fir.clone().map(|h|(h,library.fir_cost));
     let model=if quality>0&&settings.tree_models{if hash>0.65{conifer.or(deciduous)}else{deciduous.or(conifer)}}else{None};
     let mut parent=c.spawn((Transform::default(),Visibility::Inherited,TreeSite(Vec2::new(pos.x,pos.z))));if street{parent.insert(StreetMesh);}else{parent.insert(PlanMesh);}let root=parent.id();

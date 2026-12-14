@@ -858,7 +858,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     let pole_mat=material(&mut materials,[0.25,0.28,0.29],0.75);
     let lamp_mat=materials.add(StandardMaterial{base_color:Color::srgb(0.94,0.91,0.80),emissive:LinearRgba::new(3.0,2.4,1.6,1.),..default()});
     let pole=m.add(Cylinder::new(0.085,6.));let head=m.add(Cuboid::new(0.34,0.14,0.82));let arm=m.add(Cylinder::new(0.045,1.35));let base=m.add(Cylinder::new(0.15,0.65));let lens=m.add(Cuboid::new(0.28,0.035,0.62));let signal=m.add(Cuboid::new(0.24,0.78,0.26));let bulb=m.add(Sphere::new(0.075));let red=materials.add(StandardMaterial{base_color:Color::srgb(0.65,0.025,0.015),emissive:LinearRgba::new(2.,0.04,0.02,1.),..default()});let amber=material(&mut materials,[0.38,0.20,0.04],0.5);let green_signal=material(&mut materials,[0.04,0.22,0.08],0.5);
-    let trunk=m.add(Cylinder::new(0.14,2.4));let crown=m.add(Sphere::new(1.));let bark=material(&mut materials,[0.32,0.24,0.16],0.98);let leaves=material(&mut materials,foliage(state.season),0.95);
+    let kit=landscape::Kit::new(&mut m,&mut materials,&env.visual,state.quality,state.season);
     
     if state.quality==2{for node in &nodes{if node.arms.len()<3||!node.arms.iter().all(|a|a.core[1]-a.core[0]>=5.6){continue}
         for a in &node.arms{let d=a.d;let n=normal(d);let q=node.p+d*(junction_reach(node)+1.2)+n*(a.core[1]+0.35);let p=Vec3::new(q.x,0.,q.y);let forward=Vec3::new(d.x,0.,d.y);
@@ -904,7 +904,12 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                             let q = a + d * t + n * lateral;
                             let pos = Vec3::new(q.x, 0.0, q.y);
                             let radius = (width * 0.62).clamp(0.9, 2.5);
-                            spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk.clone(),crown.clone(),bark.clone(),leaves.clone(),Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));
+                            if state.quality==2 && env.visual.furniture && env.visual.drawing()!=Style::Diagram && t+10.<hi && ((offset+t)/12.).round() as i32%3==0{
+                                ribbon(&mut batches[1],q+d*2.7,q+d*9.3,n,n,-width/2.,width/2.,0.158);
+                                kit.seat(&mut c,q+d*6.,-d*lateral.signum(),true);
+                            }
+                            let (trunk,crown,bark,leaves)=kit.tree(pos);
+                            spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk,crown,bark,leaves,Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));
                         }
                         t += 12.0;
                     }
@@ -961,7 +966,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             }
         }
     }
-    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if state.quality==0&&matches!(idx,5|9){continue}if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mat=library.material(&env.visual,role,state.quality,rgb,0.92);materials.add(mat)}else{material(&mut materials,rgb,if idx==9{0.38}else{0.92})};let mut entity=c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if matches!(idx,5|9){entity.insert(StreetDetail);}}}
+    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if state.quality==0&&matches!(idx,5|9){continue}if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mat=library.material(&env.visual,role,state.quality,rgb,0.92);materials.add(mat)}else{material(&mut materials,if env.visual.drawing()==Style::White{[0.87;3]}else{rgb},if idx==9{0.38}else{0.92})};let mut entity=c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if matches!(idx,5|9){entity.insert(StreetDetail);}}}
 }
 fn draw_cross_section(
     batches: &mut [Batch; 11],

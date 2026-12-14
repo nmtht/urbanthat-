@@ -340,19 +340,26 @@ pub fn finish_view(
         .build();
         *previous = Some(key);
     }
+    let diagram = env.visual.drawing() == super::Style::Diagram;
     let day = ((light.illuminance - 200.) / 4500.).clamp(0., 1.);
-    light.shadows_enabled &= studio.shadows && !atlas.map() && day > 0.01;
+    light.shadows_enabled &= studio.shadows && !diagram && !atlas.map() && day > 0.01;
     light.shadow_depth_bias = 0.025;
     light.shadow_normal_bias = 0.65;
     grade.global.exposure = studio.exposure;
-    grade.global.post_saturation = if env.visual.enabled { 1. } else { 1.08 };
+    grade.global.post_saturation = if env.visual.drawing() == super::Style::White {
+        0.
+    } else if env.visual.enabled {
+        1.
+    } else {
+        1.08
+    };
     let view = Mat4::from_quat(camera.rotation.inverse());
     let light_dir = view.transform_vector3(*direction.back());
     let projection = match projection {
         Projection::Perspective(p) => Vec4::new(p.near, 0., 2. * (p.fov * 0.5).tan(), distance),
         Projection::Orthographic(p) => Vec4::new(p.near, p.far, p.scale, distance),
     };
-    let samples = if studio.occlusion == 0. {
+    let samples = if diagram || studio.occlusion == 0. {
         0.
     } else {
         match quality {
@@ -364,13 +371,17 @@ pub fn finish_view(
     *drawing = DrawingSettings {
         view_from_world: view,
         projection,
-        light: light_dir.extend(if light.shadows_enabled {
-            day * studio.contact
-        } else {
-            0.
-        }),
+        light: light_dir.extend(
+            if light.shadows_enabled && env.visual.drawing() == super::Style::Architectural {
+                day * studio.contact
+            } else {
+                0.
+            },
+        ),
         effects: if atlas.map() {
             Vec4::ZERO
+        } else if diagram {
+            Vec4::new(studio.ink, 0., 0., 0.)
         } else {
             Vec4::new(studio.ink, studio.occlusion, studio.haze * day, samples)
         },

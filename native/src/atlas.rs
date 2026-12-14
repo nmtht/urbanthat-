@@ -122,7 +122,7 @@ impl Atlas {
         };
     }
     // Called after regeneration, never on a camera-only change.
-    pub fn rebuild(&mut self, plan: &Planning) {
+    pub fn rebuild(&mut self, plan: &Planning, visual:&VisualSettings) {
         self.cache.clear();
         for z in &plan.zones {
             let ink = USES
@@ -137,9 +137,14 @@ impl Atlas {
                 .extend(AreaFill::new(&poly(lot), Ink::from_rgb(215, 218, 226), 2));
         }
         for b in &plan.buildings {
+            let spec=plan.building_overrides.get(&b.key);
+            let proposal=spec.and_then(|s|s.proposal).unwrap_or(!b.imported);
+            let usage=spec.and_then(|s|s.floors.first()).copied().unwrap_or(b.kind);
             self.cache.extend(AreaFill::new(
                 &b.footprint,
-                if b.imported {
+                if let Some([r,g,b])=visual.drawing().solid(proposal,usage,visual.accent){
+                    Ink::from_rgb(r,g,b)
+                } else if !proposal {
                     Ink::from_rgb(176, 181, 189)
                 } else {
                     Ink::from_rgb(95, 94, 121)
