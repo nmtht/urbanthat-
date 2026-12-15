@@ -27,9 +27,9 @@ impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Resident
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster}
 impl Morphology{fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
-pub struct ZoneSpec{#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
+pub struct ZoneSpec{#[serde(default)] pub caption:String,#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
 fn courtyard_default()->bool{true}
-impl Default for ZoneSpec{fn default()->Self{Self{court_program:2,palette:0,courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
+impl Default for ZoneSpec{fn default()->Self{Self{caption:String::new(),court_program:2,palette:0,courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
 impl ZoneSpec{fn preset(kind:LandUse)->Self{let mut p=Self{use_type:kind,..default()};match kind{LandUse::Mixed=>{p.far=3.;p.height=30.;p.green=0.2;},LandUse::Commercial=>{p.far=4.;p.height=42.;p.green=0.15;},LandUse::Industrial=>{p.far=0.8;p.height=12.;p.lot=30.;},LandUse::Park=>{p.far=0.;p.green=1.;p.coverage=0.;},LandUse::Public=>{p.far=1.2;p.height=18.;p.green=0.4;},_=>{}}p}}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
@@ -1426,7 +1426,8 @@ fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
 }
 fn stop_controls(ui:&mut egui::Ui,mode:&mut u8)->bool{let prev=*mode;egui::ComboBox::from_id_salt("stop_mode").selected_text(["Bus","BRT","Light rail","Rail"][*mode as usize]).show_ui(ui,|ui|{for (i,label) in ["Bus","BRT","Light rail","Rail"].into_iter().enumerate(){ui.selectable_value(mode,i as u8,label);}});prev!=*mode}
 fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
-    let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{*p=ZoneSpec::preset(kind);change=true;}
+    let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{let caption=std::mem::take(&mut p.caption);*p=ZoneSpec::preset(kind);p.caption=caption;change=true;}
+    change|=ui.add(egui::TextEdit::singleline(&mut p.caption).hint_text("Map label").char_limit(48)).changed();
     let before=p.morphology;egui::ComboBox::from_id_salt("morphology").selected_text(p.morphology.name()).show_ui(ui,|ui|{for m in [Morphology::Perimeter,Morphology::Random,Morphology::Point,Morphology::Corridor,Morphology::Cluster]{ui.selectable_value(&mut p.morphology,m,m.name());}});change|=before!=p.morphology;
     change|=ui.checkbox(&mut p.auto_fire,"Auto-connect fire access to streets").changed();
     ui.strong("Landscape");

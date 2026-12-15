@@ -3,8 +3,10 @@
 //! measured in logical pixels so HiDPI and normal displays agree.
 use super::*;
 use egui::{Color32 as Ink, Pos2, Stroke};
-use geo::Centroid;
-use std::collections::HashSet;
+use geo::{Centroid, InteriorPoint};
+#[path = "cartography.rs"]
+mod cartography;
+use cartography::{Labels, MapStyle, Theme};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scale {
@@ -34,10 +36,12 @@ impl Scale {
 }
 #[derive(Resource, Default)]
 pub struct Atlas {
+    style: MapStyle,
     pub access: super::access::Access,
     pub scale: Scale,
     pub locked: Option<Scale>,
     cache: Vec<AreaFill>,
+    anchors: Vec<(usize, Vec2, f64)>,
     contours: Vec<[Vec2; 2]>,
     contour_key: Option<(u64, Option<[f64; 2]>)>,
 }
@@ -65,6 +69,7 @@ struct AreaFill {
     hi: Vec2,
     ink: Ink,
     bit: u8,
+    zone: Option<usize>,
 }
 impl AreaFill {
     fn new(p: &Polygon<f64>, ink: Ink, bit: u8) -> Option<Self> {
@@ -91,6 +96,7 @@ impl AreaFill {
             hi,
             ink,
             bit,
+            zone: None,
         })
     }
 }
@@ -105,6 +111,9 @@ impl Atlas {
                 self.locked = Some(Scale::Plan);
                 self.access.stale = true;
             }
+        }
+        if self.map() {
+            ui.menu_button("Map", |ui| self.style.controls(ui));
         }
         let label = self.locked.map_or_else(
             || format!("Auto · {}", self.scale.label()),
@@ -133,13 +142,29 @@ impl Atlas {
     pub fn rebuild(&mut self, plan: &Planning, visual: &VisualSettings) {
         self.access.stale = true;
         self.cache.clear();
-        for z in &plan.zones {
+        self.anchors.clear();
+        for (i, z) in plan.zones.iter().enumerate() {
             let ink = USES
                 .iter()
                 .find(|(kind, _)| *kind == z.spec.use_type)
                 .unwrap()
                 .1;
-            self.cache.extend(AreaFill::new(&poly(&z.poly), ink, 2));
+            let shape = poly(&z.poly);
+            if let Some(q) = shape
+                .centroid()
+                .filter(|q| shape.contains(q))
+                .or_else(|| shape.interior_point())
+            {
+                self.anchors.push((
+                    i,
+                    Vec2::new(q.x() as f32, q.y() as f32),
+                    shape.unsigned_area(),
+                ));
+            }
+            if let Some(mut area) = AreaFill::new(&shape, ink, 2) {
+                area.zone = Some(i);
+                self.cache.push(area);
+            }
         }
         for lot in &plan.parking {
             self.cache
@@ -187,6 +212,8 @@ impl Atlas {
             let v = (p - orbit.target.xz()) * px;
             screen.center() + egui::vec2(v.x, v.y)
         };
+        let theme = self.style.theme;
+        let analysis = matches!(theme, Theme::Density | Theme::Green);
         let visible = |bit| plan.layer_mask & bit != 0;
         let key = (import.terrain_revision, import.origin);
         if self.contour_key != Some(key) {
@@ -218,8 +245,20 @@ impl Atlas {
                 continue;
             }
             let offset = mesh.vertices.len() as u32;
+            let color = match area.zone {
+                Some(i) => theme.zone(area.ink, plan.metrics.zones.get(i)),
+                None if theme == Theme::Figure => {
+                    if area.bit == 4 {
+                        INK
+                    } else {
+                        PAPER
+                    }
+                }
+                None if analysis && area.bit == 4 => Ink::from_black_alpha(38),
+                None => area.ink,
+            };
             for &p in &area.points {
-                mesh.colored_vertex(project(p), area.ink);
+                mesh.colored_vertex(project(p), color);
             }
             mesh.indices
                 .extend(area.triangles.iter().map(|i| i + offset));
@@ -244,7 +283,7 @@ impl Atlas {
         };
         if visible(2) {
             for z in &plan.zones {
-                if z.spec.use_type == LandUse::Park {
+                if theme == Theme::Land && z.spec.use_type == LandUse::Park {
                     hatch(
                         &paint,
                         &z.poly.iter().copied().map(project).collect::<Vec<_>>(),
@@ -275,6 +314,10 @@ impl Atlas {
                             if casing { w + 2. } else { w },
                             if casing {
                                 PAPER
+                            } else if theme == Theme::Figure {
+                                Ink::from_gray(211)
+                            } else if analysis {
+                                Ink::from_gray(160)
                             } else if road.profile.rail > 0 {
                                 ACCENT
                             } else {
@@ -302,29 +345,64 @@ impl Atlas {
                     );
                 }
             }
-            for z in &plan.zones {
-                if !matches!(z.spec.use_type, LandUse::Park | LandUse::Public) {
-                    continue;
+        }
+        if !self.access.open {
+            let mut labels = Labels {
+                paint: &paint,
+                taken: vec![
+                    egui::Rect::from_min_size(clip.left_top(), egui::vec2(172., 250.)),
+                    egui::Rect::from_center_size(clip.right_top(), egui::vec2(130., 140.)),
+                ],
+            };
+            if visible(2) {
+                if !self.style.hide_icons && theme != Theme::Figure {
+                    for stop in &plan.stops {
+                        labels.transit(project(stop.p), stop.mode);
+                    }
                 }
-                let shape = poly(&z.poly);
-                if shape.unsigned_area() * (px as f64).powi(2) < 1800. {
-                    continue;
-                }
-                if let Some(q) = shape.centroid().filter(|q| shape.contains(q)) {
-                    let p = project(Vec2::new(q.x() as f32, q.y() as f32));
-                    if clip.contains(p) {
-                        pictogram(&paint, p, z.spec.use_type);
+                for &(i, q, area) in &self.anchors {
+                    let p = project(q);
+                    if area * (px as f64).powi(2) >= 1800. && clip.contains(p) {
+                        if let Some(z) = plan.zones.get(i) {
+                            labels.zone(p, &z.spec, &self.style, plan.metrics.zones.get(i));
+                        }
                     }
                 }
             }
-            let mut occupied = HashSet::new();
-            for stop in plan.stops.iter().filter(|_| !self.access.open) {
-                let p = project(stop.p);
-                if !clip.contains(p) || !occupied.insert(((p.x / 16.) as i32, (p.y / 16.) as i32)) {
-                    continue;
+            if visible(1) && !self.style.hide_roads {
+                for road in &streets.streets {
+                    let major = matches!(
+                        road.profile.road_class,
+                        RoadClass::Collector | RoadClass::Arterial | RoadClass::Expressway
+                    );
+                    if px < if major { 0.52 } else { 1.4 } {
+                        continue;
+                    }
+                    let segments = road.points.windows(2);
+                    let length: f32 = segments.clone().map(|w| w[0].distance(w[1])).sum();
+                    if length * px < 110. {
+                        continue;
+                    }
+                    for fraction in [0.42, 0.68, 0.23] {
+                        let mut dist = length * fraction;
+                        let before = labels.taken.len();
+                        for w in segments.clone() {
+                            let len = w[0].distance(w[1]);
+                            if len > 0. && dist <= len {
+                                labels.label(
+                                    project(w[0].lerp(w[1], dist / len)),
+                                    road.name.clone(),
+                                    true,
+                                );
+                                break;
+                            }
+                            dist -= len;
+                        }
+                        if labels.taken.len() > before {
+                            break;
+                        }
+                    }
                 }
-                paint.circle_filled(p, 7., PAPER);
-                paint.circle_stroke(p, 5., Stroke::new(3_f32, ACCENT));
             }
         }
         let selection = plan
@@ -391,17 +469,39 @@ impl Atlas {
         ));
         let mut rows = Vec::new();
         if visible(2) {
-            for (kind, ink) in USES {
-                if plan.zones.iter().any(|z| z.spec.use_type == kind) {
-                    rows.push((kind.name(), ink));
+            if analysis {
+                rows.extend(theme.legend());
+            } else if theme == Theme::Land {
+                for (kind, ink) in USES {
+                    if plan.zones.iter().any(|z| z.spec.use_type == kind) {
+                        rows.push((kind.name(), ink));
+                    }
                 }
             }
-            if !plan.stops.is_empty() {
+        }
+        if theme == Theme::Figure && visible(4) {
+            rows.push(("Buildings", INK));
+        }
+        if visible(2) {
+            if !plan.stops.is_empty()
+                && !self.style.hide_icons
+                && theme != Theme::Figure
+                && !self.access.open
+            {
                 rows.push(("Transit stop", ACCENT));
             }
         }
         if visible(1) {
-            rows.push(("Road network", INK));
+            rows.push((
+                "Road network",
+                if theme == Theme::Figure {
+                    Ink::from_gray(211)
+                } else if analysis {
+                    Ink::from_gray(160)
+                } else {
+                    INK
+                },
+            ));
         }
         let panel =
             egui::Rect::from_min_size(start, egui::vec2(150., 70. + rows.len() as f32 * 20.));
@@ -409,7 +509,7 @@ impl Atlas {
         paint.text(
             start + egui::vec2(12., 10.),
             egui::Align2::LEFT_TOP,
-            "MASTER PLAN",
+            theme.title().to_uppercase(),
             font.clone(),
             INK,
         );
@@ -559,6 +659,16 @@ pub fn seed_atlas(plan: &mut Planning, streets: &mut StreetEditor) {
                 _ => spec.morphology,
             };
             spec.tree_spacing = 17.;
+            spec.caption = match (i, j) {
+                (1, -1) => "Central Park",
+                (-1, 0) => "Civic Hall",
+                (-3, -1) => "West Court",
+                (2, 1) => "East Market",
+                (-3, 1) => "Foundry",
+                (0, -1) => "Gallery",
+                _ => "",
+            }
+            .into();
             spec.auto_fire = false;
             plan.zones.push(Zone {
                 id: new_id(),
@@ -693,6 +803,7 @@ fn same_editable_site_survives_all_three_representations() {
         assert_eq!(baseline.get_or_insert(ids.clone()), &ids);
         let atlas = world.resource::<Atlas>();
         assert!(atlas.cache.len() >= 30);
+        assert_eq!(atlas.anchors.len(), 30);
         let mut visible = world
             .query_filtered::<(&Visibility, Has<Massing>, Has<FacadeSurface>), With<PlanMesh>>();
         let mut flags = [false; 3];

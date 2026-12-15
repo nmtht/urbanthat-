@@ -189,3 +189,9 @@ Park,Hub,-320,-100,85,110,120,Synthetic demo,08-09,people
 ### 03 — Landscape
 
 Run `cargo run --locked -- --landscape-demo` from native. Select a zone to override the global planting mix. Residential and mixed perimeter blocks support open paving, seating, a shared table or a pergola. Furniture uses High quality and the furniture toggle outside Diagram. A clipped pad can stay empty if the rotated furniture envelope cannot fit. Street planting strips alternate seats and low planting where width and junction clearance permit. These are conceptual layouts, without a compliance check.
+
+### 04 — Cartography
+
+Run `cargo run --locked -- --atlas-demo` from native or select Master plan. Open **Map** to switch between Land use, Figure / ground, Built FAR (floor area divided by gross zone area) and Green / net area (modelled green area divided by net area). Grey denotes a missing denominator. Classes use fixed thresholds for comparison across scenarios. Values are calculated from the project, including its boundary, and can differ from targets.
+
+Set **Map label** in a zone inspector. Names are saved with zones. Map theme and visibility switches are session settings. Transit symbols, civic and park pictograms and street names are placed in screen space. Labels are omitted when there is insufficient space. Access replaces the label overlay with routing and flow information.
