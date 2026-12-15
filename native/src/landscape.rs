@@ -2,6 +2,7 @@
 use super::*;
 type Part = (Handle<Mesh>, Handle<StandardMaterial>);
 pub struct Kit {
+    courts: Vec<Vec<Part>>,
     crowns: [Part; 4],
     trunk: Part,
     furniture: Vec<Part>,
@@ -183,13 +184,65 @@ impl Kit {
                 }),
             ))
         };
+        let mut courts = vec![];
+        if !furniture.is_empty() {
+            let timber = paint([0.72, 0.53, 0.34]);
+            let frame = paint([0.28, 0.32, 0.30]);
+            // A communal table, paired benches and a slatted shade canopy.
+            let mut boards = vec![];
+            let mut legs = vec![];
+            for (z, y, n) in [(0., 0.76, 8), (-0.88, 0.44, 4), (0.88, 0.44, 4)] {
+                for j in 0..n {
+                    boards.push((
+                        Vec3::new(0., y, z + (j as f32 - (n - 1) as f32 * 0.5) * 0.11),
+                        Vec3::new(3.2, 0.06, 0.10),
+                    ));
+                }
+                for x in [-1.25, 1.25] {
+                    legs.push((Vec3::new(x, y / 2., z), Vec3::new(0.10, y, 0.34)));
+                }
+            }
+            courts.push(vec![
+                (m.add(slats(boards)), timber.clone()),
+                (m.add(slats(legs)), frame.clone()),
+            ]);
+            let mut posts = vec![];
+            for z in [-1.45, 1.45] {
+                for x in [-2., 2.] {
+                    posts.push((Vec3::new(x, 1.32, z), Vec3::new(0.10, 2.64, 0.10)));
+                }
+                posts.push((Vec3::new(0., 2.71, z), Vec3::new(4.6, 0.14, 0.10)));
+            }
+            let rafters = (0..23)
+                .map(|i| {
+                    (
+                        Vec3::new(i as f32 * 0.2 - 2.2, 2.86, 0.),
+                        Vec3::new(0.08, 0.16, 3.55),
+                    )
+                })
+                .collect();
+            let mut shade = courts[0].clone();
+            shade.extend([
+                (m.add(slats(posts)), frame),
+                (m.add(slats(rafters)), timber),
+            ]);
+            courts.push(shade);
+        }
         Self {
+            courts,
             border,
             crowns,
             trunk,
             furniture,
             planting: v.planting,
         }
+    }
+    pub fn set_palette(&mut self, local: u8, global: u8) {
+        self.planting = match local {
+            1..=4 => local,
+            5 => 0,
+            _ => global,
+        };
     }
     pub fn tree(
         &self,
@@ -228,7 +281,15 @@ impl Kit {
         }
     }
     pub fn seat(&self, c: &mut Commands, p: Vec2, dir: Vec2, street: bool) {
-        if self.furniture.is_empty() {
+        Self::place(c, p, dir, street, &self.furniture);
+    }
+    pub fn court(&self, c: &mut Commands, p: Vec2, dir: Vec2, program: u8) {
+        if let Some(parts) = self.courts.get(program.wrapping_sub(1) as usize) {
+            Self::place(c, p, dir, false, parts);
+        }
+    }
+    fn place(c: &mut Commands, p: Vec2, dir: Vec2, street: bool, parts: &[Part]) {
+        if parts.is_empty() {
             return;
         }
         let center = Vec3::new(p.x, if street { 0.16 } else { 0.076 }, p.y);
@@ -244,13 +305,17 @@ impl Kit {
             root.insert(PlanMesh);
         }
         root.with_children(|parent| {
-            for (mesh, mat) in &self.furniture {
+            for (mesh, mat) in parts {
                 parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone())));
             }
         });
     }
+    pub fn verge(&self, c: &mut Commands, p: Vec2, dir: Vec2) {
+        if let Some(part) = &self.border {
+            Self::place(c, p, dir, true, std::slice::from_ref(part));
+        }
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +350,7 @@ mod tests {
             assert_eq!(kit.tree(Vec3::X).1, kit.tree(Vec3::Z).1);
             assert_eq!(meshes.len(), count);
             assert_eq!(kit.furniture.is_empty(), q != 2);
+            assert_eq!(kit.courts.len(), if q == 2 { 2 } else { 0 });
         }
     }
 }

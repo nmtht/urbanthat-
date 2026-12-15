@@ -27,9 +27,9 @@ impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Resident
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster}
 impl Morphology{fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
-pub struct ZoneSpec{#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
+pub struct ZoneSpec{#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
 fn courtyard_default()->bool{true}
-impl Default for ZoneSpec{fn default()->Self{Self{courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
+impl Default for ZoneSpec{fn default()->Self{Self{court_program:2,palette:0,courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
 impl ZoneSpec{fn preset(kind:LandUse)->Self{let mut p=Self{use_type:kind,..default()};match kind{LandUse::Mixed=>{p.far=3.;p.height=30.;p.green=0.2;},LandUse::Commercial=>{p.far=4.;p.height=42.;p.green=0.15;},LandUse::Industrial=>{p.far=0.8;p.height=12.;p.lot=30.;},LandUse::Park=>{p.far=0.;p.green=1.;p.coverage=0.;},LandUse::Public=>{p.far=1.2;p.height=18.;p.green=0.4;},_=>{}}p}}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
@@ -509,6 +509,20 @@ fn frontage_strips(building:&Polygon<f64>,street_edges:&[(Vec2,Vec2,Vec2)],reach
     area_union(strips)
 }
 
+fn court_center(patch:&Polygon<f64>,axis:Vec2,program:u8)->Option<Vec2>{
+    let (lo,hi)=bounds(patch)?;
+    let q=(lo+hi)*0.5;
+    let extent=match program {0=>Vec2::new(3.2,0.7),1=>Vec2::new(2.,1.5),2=>Vec2::new(2.5,2.),_=>return None};
+    let envelope=map_poly(&rect(-extent,extent),|v|q+axis*v.x+axis.perp()*v.y);
+    fits_parcel(patch,&envelope).then_some(q)
+}
+#[test]
+fn rotated_court_checks_complete_envelope(){
+    let d=Vec2::new(0.6,0.8);
+    let patch=map_poly(&rect(Vec2::new(-3.,-2.5),Vec2::new(3.,2.5)),|v|d*v.x+d.perp()*v.y);
+    assert!(court_center(&patch,d,2).is_some());
+    assert!(court_center(&patch,Vec2::X,2).is_none());
+}
 fn courtyard_pad(garden:&Polygon<f64>,axis:Vec2)->Option<Polygon<f64>>{
     let normal=Vec2::new(-axis.y,axis.x);
     let local=map_poly(garden,|p|Vec2::new(p.dot(axis),p.dot(normal)));
@@ -1109,7 +1123,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
     for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,if streets.season==3{[0.79,0.82,0.83]}else if streets.season==2{[0.47,0.41,0.26]}else{[0.33,0.48,0.26]},0.97);
     let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.36,0.40,0.43],0.4);
-    let kit=landscape::Kit::new(&mut m,&mut a,&env.visual,streets.quality,streets.season);
+    let mut kit=landscape::Kit::new(&mut m,&mut a,&env.visual,streets.quality,streets.season);
     let gravel=a.add(library.material(&env.visual,1,streets.quality,[0.84,0.79,0.65],0.95));
     let mut parking_paint = BoxBatch::default();
     let mut parking_blue = BoxBatch::default();
@@ -1313,13 +1327,9 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
         let courts=area_union(yards).difference(&reserved_access).difference(&frontage);
         for patch in &courts.0 {
             flat(&mut c,&mut m,patch,0.071,&court_surface);
-            if streets.quality>0 {
-                if let Some((lo,hi))=bounds(patch){
-                    let q=(lo+hi)*0.5;
-                    if fits_parcel(patch,&rect(q-Vec2::new(3.2,0.7),q+Vec2::new(3.2,0.7))){
-                        kit.seat(&mut c,q,Vec2::X,false);
-                    }
-                }
+            if let Some(q)=court_center(patch,axis,spec.court_program){
+                if spec.court_program==0 {kit.seat(&mut c,q,axis,false);}
+                else {kit.court(&mut c,q,axis,spec.court_program);}
             }
         }
         let greens=MultiPolygon(green_areas).difference(&reserved_access).difference(&frontage).difference(&courts);
@@ -1327,6 +1337,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
             zm.green+=patch.unsigned_area();
             flat(&mut c,&mut m,patch,0.055,&grass_surface);
             let mut sites=tree_points(patch,spec);
+            if !courts.0.is_empty(){sites.retain(|(q,_)|!courts.intersects(&rect(*q-Vec2::splat(1.3),*q+Vec2::splat(1.3))));}
             if spec.use_type==LandUse::Park && env.visual.furniture && patch.unsigned_area()>300.{
                 if let Some((lo,hi))=bounds(patch){
                     let center=(lo+hi)*0.5;
@@ -1362,12 +1373,13 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
                     }
                 }
             }
-            plantings.extend(sites);
+            plantings.extend(sites.into_iter().map(|(q,s)|(q,s,spec.palette)));
         }
         obstacles.push(p);metrics.zones.push(zm);
     }
     plan.index_tree_clearance();
-    for (q,scale) in plantings.into_iter().filter(|(q,_)|plan.can_place_tree(*q)){
+    for (q,scale,palette) in plantings.into_iter().filter(|(q,_,_)|plan.can_place_tree(*q)){
+        kit.set_palette(palette,env.visual.planting);
         let pos=Vec3::new(q.x,0.,q.y);
         let (trunk,crown,bark,tree)=kit.tree(pos);
         spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk,crown,bark,tree,Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));
@@ -1417,7 +1429,20 @@ fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
     let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{*p=ZoneSpec::preset(kind);change=true;}
     let before=p.morphology;egui::ComboBox::from_id_salt("morphology").selected_text(p.morphology.name()).show_ui(ui,|ui|{for m in [Morphology::Perimeter,Morphology::Random,Morphology::Point,Morphology::Corridor,Morphology::Cluster]{ui.selectable_value(&mut p.morphology,m,m.name());}});change|=before!=p.morphology;
     change|=ui.checkbox(&mut p.auto_fire,"Auto-connect fire access to streets").changed();
-    change|=ui.checkbox(&mut p.courtyard,"Concept courtyard pads").changed();
+    ui.strong("Landscape");
+    ui.horizontal_wrapped(|ui|{
+        for (i,label) in ["Global","Linden","Columnar","Pine","Spreading","Mixed"].iter().enumerate(){
+            change|=ui.selectable_value(&mut p.palette,i as u8,*label).changed();
+        }
+    });
+    if matches!(p.use_type,LandUse::Residential|LandUse::Mixed) && p.morphology==Morphology::Perimeter{
+        change|=ui.checkbox(&mut p.courtyard,"Courtyard · furniture on High").changed();
+        if p.courtyard {ui.horizontal_wrapped(|ui|{
+            for (i,label) in ["Seating","Shared table","Pergola","Open"].iter().enumerate(){
+                change|=ui.selectable_value(&mut p.court_program,i as u8,*label).changed();
+            }
+        });}
+    }
     change|=ui.add(egui::Slider::new(&mut p.fire_width,3.5..=8.).suffix(" m").text("Fire access width")).changed();ui.small(format!("SP 4.13130 design minimum {:.1} m; facade distance reference {:.0}–{:.0} m",fire_min_width(p.height),fire_clearance(p.height),if p.height>28.{10.}else{8.}));
     if p.morphology==Morphology::Perimeter{change|=ui.add(egui::Slider::new(&mut p.perimeter_depth,4.0..=24.).suffix(" m").text("Building depth")).changed();}
     change|=ui.checkbox(&mut p.random_trees,"Natural tree distribution").changed();
@@ -1635,4 +1660,13 @@ mod frontage_tests {
         assert!(garden.contains(&pad));
         assert!(courtyard_pad(&rect(Vec2::ZERO,Vec2::splat(5.)),Vec2::X).is_none());
     }
+}
+
+pub fn seed_landscape(plan:&mut Planning,streets:&mut StreetEditor){
+    let block=rect(Vec2::new(-48.,-45.),Vec2::new(48.,45.));
+    plan.zones.push(Zone{id:new_id(),poly:ring_points(block.exterior()),spec:ZoneSpec{
+        height:10.,tree_spacing:7.,perimeter_depth:10.,auto_fire:false,..default()
+    }});
+    streets.replace(vec![Street{id:new_id(),name:"Garden Walk".into(),points:vec![Vec2::new(-72.,55.),Vec2::new(72.,55.)],
+        layer:0,profile:Profile{green:2.5,sidewalk:3.,..default()}}]);
 }

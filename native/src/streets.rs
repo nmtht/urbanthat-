@@ -904,9 +904,11 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
                             let q = a + d * t + n * lateral;
                             let pos = Vec3::new(q.x, 0.0, q.y);
                             let radius = (width * 0.62).clamp(0.9, 2.5);
-                            if state.quality==2 && env.visual.furniture && env.visual.drawing()!=Style::Diagram && t+10.<hi && ((offset+t)/12.).round() as i32%3==0{
+                            if state.quality==2 && env.visual.furniture && env.visual.drawing()!=Style::Diagram && width>=1.1 && t+10.<hi && ((offset+t)/12.).round() as i32%3==0{
                                 ribbon(&mut batches[1],q+d*2.7,q+d*9.3,n,n,-width/2.,width/2.,0.158);
                                 kit.seat(&mut c,q+d*6.,-d*lateral.signum(),true);
+                            }else if width>=1.4 && t+10.<hi{
+                                kit.verge(&mut c,q+d*6.,d);
                             }
                             let (trunk,crown,bark,leaves)=kit.tree(pos);
                             spawn_tree(&mut c,&library,&env.visual,state.quality,true,pos,(2.+radius*2.35)/6.,trunk,crown,bark,leaves,Transform::from_translation(pos+Vec3::Y*1.2),Transform::from_translation(pos+Vec3::Y*(2.0+radius)).with_scale(Vec3::new(radius,radius*1.35,radius)));

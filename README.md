@@ -185,3 +185,7 @@ Park,Hub,-320,-100,85,110,120,Synthetic demo,08-09,people
 ```
 
 Координаты — локальные метры проекта по осям X и Z. У одного идентификатора должна быть одна пара координат. Выборка определяется источником, периодом и единицей измерения. Внутри выборки повторы суммируются отдельно в каждом направлении. Ноль означает измеренный нулевой поток, пустая ячейка — отсутствие наблюдения. Стрелки соединяют пункты OD напрямую, их ширина зависит от квадратного корня доли максимального потока. Нажмите **Inspect** и выберите стрелку для просмотра источника. Только положительные суммы дают стрелки. Проверка примера — Park → Hub 160, Hub → Park 55, Hub → School 95, всего 310, одна нулевая и одна пустая запись.
+
+### 03 — Landscape
+
+Run `cargo run --locked -- --landscape-demo` from native. Select a zone to override the global planting mix. Residential and mixed perimeter blocks support open paving, seating, a shared table or a pergola. Furniture uses High quality and the furniture toggle outside Diagram. A clipped pad can stay empty if the rotated furniture envelope cannot fit. Street planting strips alternate seats and low planting where width and junction clearance permit. These are conceptual layouts, without a compliance check.
