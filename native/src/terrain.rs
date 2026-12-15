@@ -207,6 +207,7 @@ fn read_geotiff(path:&str,local_spacing:Option<f64>)->Result<HeightGrid,String>{
 
 #[path="sculpt.rs"]
 mod sculpt;
+pub use sculpt::Mode as GradeMode;
 use sculpt::{Brush,Mode};
 
 #[derive(Default)]
@@ -224,6 +225,7 @@ pub struct TerrainEditor {
 }
 
 impl TerrainEditor {
+    pub fn select_brush(&mut self,mode:GradeMode){self.brush.mode=mode;self.picking=false;self.open=true;}
     pub fn cancel_pending(&mut self){
         self.brush=Brush::default();self.receiver=None;self.picking=false;self.section.clear();
     }

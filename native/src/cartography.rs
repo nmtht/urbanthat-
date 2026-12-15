@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
-pub(super) enum Theme {
+pub enum Theme {
     #[default]
     Land,
     Figure,
@@ -83,8 +83,12 @@ pub(super) struct MapStyle {
 }
 impl MapStyle {
     pub fn controls(&mut self, ui: &mut egui::Ui) {
-        for t in [Land, Figure, Density, Green] {
-            ui.selectable_value(&mut self.theme, t, t.title());
+        for &cmd in crate::design::COMMANDS {
+            if let crate::design::Action::Layer(t) = cmd.0 {
+                if crate::design::button(ui, cmd, self.theme == t).clicked() {
+                    self.theme = t;
+                }
+            }
         }
         ui.separator();
         for (off, name) in [

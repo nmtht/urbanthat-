@@ -1,7 +1,7 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Default)]
-pub(super) enum Mode {
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
     #[default]
     Off,
     Raise,
@@ -32,16 +32,9 @@ impl Default for Brush {
 impl Brush {
     pub fn ui(&mut self, ui: &mut egui::Ui, datum: f32) {
         ui.heading("Shape terrain");
-        ui.horizontal_wrapped(|ui| {
-            for (mode, label) in [
-                (Mode::Off, "Off"),
-                (Mode::Raise, "Raise"),
-                (Mode::Lower, "Lower"),
-                (Mode::Smooth, "Smooth"),
-                (Mode::Level, "Level"),
-            ] {
-                ui.selectable_value(&mut self.mode, mode, label);
-            }
+        crate::design::choices(ui, &mut self.mode, |action| match action {
+            crate::design::Action::Brush(mode) => Some(mode),
+            _ => None,
         });
         if self.mode == Mode::Off {
             return;

@@ -33,91 +33,11 @@ impl Desk {
     }
     pub fn navigation(self, ui: &mut egui::Ui) -> Option<Self> {
         let mut next = None;
-        for d in [Site, Streets, Zones, Architecture, Map, Analytics] {
-            let (r, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 33.), egui::Sense::click());
-            let paint = ui.painter();
-            if self == d || response.hovered() {
-                paint.rect_filled(
-                    r,
-                    6.,
-                    if self == d {
-                        ui.visuals().selection.bg_fill
-                    } else {
-                        ui.visuals().widgets.hovered.weak_bg_fill
-                    },
-                );
-            }
-            let mut ink = COLORS[d as usize];
-            if !ui.visuals().dark_mode {
-                ink = ink.gamma_multiply(0.7);
-            }
-            let at = |x: f32, y: f32| r.left_center() + vec2(19. + x, y);
-            let line = |x, y, u, v| {
-                paint.line_segment([at(x, y), at(u, v)], Stroke::new(1.7_f32, ink));
-            };
-            match d {
-                Site => {
-                    for y in [-5., 0., 5.] {
-                        line(-8., y + 2., 0., y - 2.);
-                        line(0., y - 2., 8., y + 1.);
-                    }
+        for &cmd in crate::design::COMMANDS {
+            if let crate::design::Action::Go(d) = cmd.0 {
+                if crate::design::button(ui, cmd, d == self).clicked() {
+                    next = Some(d);
                 }
-                Streets => {
-                    for x in [-6., 6.] {
-                        line(x - 1., 8., x + 1., -8.);
-                    }
-                    for y in [-6., 0., 6.] {
-                        line(0., y - 1., 0., y + 1.);
-                    }
-                }
-                Zones => {
-                    for x in [-7., 2.] {
-                        for y in [-7., 2.] {
-                            paint.rect_filled(
-                                egui::Rect::from_min_size(at(x, y), vec2(6., 6.)),
-                                1.,
-                                ink,
-                            );
-                        }
-                    }
-                }
-                Architecture => {
-                    line(-7., 7., -7., -3.);
-                    line(-7., -3., 2., -8.);
-                    line(2., -8., 7., -4.);
-                    line(7., -4., 7., 7.);
-                    line(2., -8., 2., 7.);
-                    line(-7., 7., 7., 7.);
-                }
-                Map => {
-                    for x in [-8., -3., 2., 7.] {
-                        line(x, -6., x, 6.);
-                        if x < 7. {
-                            line(x, -6., x + 5., -3.);
-                            line(x, 3., x + 5., 6.);
-                        }
-                    }
-                }
-                Analytics => {
-                    for (x, h) in [(-6., 6.), (0., 15.), (6., 10.)] {
-                        paint.rect_filled(
-                            egui::Rect::from_min_size(at(x - 2., 7. - h), vec2(4., h)),
-                            1.,
-                            ink,
-                        );
-                    }
-                }
-            }
-            paint.text(
-                at(20., 0.),
-                egui::Align2::LEFT_CENTER,
-                d.title(),
-                egui::FontId::proportional(14.),
-                ui.visuals().text_color(),
-            );
-            if response.clicked() {
-                next = Some(d);
             }
         }
         next

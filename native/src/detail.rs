@@ -119,6 +119,7 @@ fn facade_controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
             for id in range{ui.selectable_value(&mut b.system,Some(id),name(id));}
         }
     });
+    crate::design::gallery(ui,b);
     changed |= before!=b.system;
     if !b.facade_floors.is_empty() && ui.button("Clear floor overrides").clicked(){
         b.facade_floors.clear();changed=true;

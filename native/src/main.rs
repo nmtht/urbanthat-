@@ -7,6 +7,7 @@ use presentation::Style;
 mod rendering;
 mod appearance;
 use appearance::Appearance;
+mod design;
 mod editor;
 use editor::*;
 mod junction;

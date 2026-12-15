@@ -6,6 +6,7 @@ use egui::{Color32 as Ink, Pos2, Stroke};
 use geo::{Centroid, InteriorPoint};
 #[path = "cartography.rs"]
 mod cartography;
+pub use cartography::Theme as MapTheme;
 use cartography::{Labels, MapStyle, Theme};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -106,20 +107,12 @@ impl Atlas {
     pub fn map(&self) -> bool {
         self.scale == Scale::Plan
     }
+    pub fn set_theme(&mut self, t: MapTheme) {
+        self.style.theme = t;
+    }
     pub fn map_tools(&mut self, ui: &mut egui::Ui) {
         self.style.controls(ui);
         ui.separator();
-        if ui
-            .selectable_label(self.access.open, "Pedestrian access")
-            .clicked()
-        {
-            self.access.open = !self.access.open;
-            self.access.stale = true;
-            self.access.cancel_pending();
-            if self.access.open {
-                self.locked = Some(Scale::Plan);
-            }
-        }
     }
     pub fn controls(&mut self, ui: &mut egui::Ui) {
         let label = self.locked.map_or_else(
@@ -204,6 +197,7 @@ impl Atlas {
         plan: &Planning,
         streets: &StreetEditor,
         import: &ImportState,
+        overlays: &[egui::Rect],
     ) {
         if !self.map() {
             return;
@@ -353,13 +347,56 @@ impl Atlas {
                 }
             }
         }
+        let mut rows = Vec::new();
+        if visible(2) {
+            if analysis {
+                rows.extend(theme.legend());
+            } else if theme == Theme::Land {
+                for (kind, ink) in USES {
+                    if plan.zones.iter().any(|z| z.spec.use_type == kind) {
+                        rows.push((kind.name(), ink));
+                    }
+                }
+            }
+        }
+        if theme == Theme::Figure && visible(4) {
+            rows.push(("Buildings", INK));
+        }
+        if visible(2) {
+            if !plan.stops.is_empty()
+                && !self.style.hide_icons
+                && theme != Theme::Figure
+                && !self.access.open
+            {
+                rows.push(("Transit stop", ACCENT));
+            }
+        }
+        if visible(1) {
+            rows.push((
+                "Road network",
+                if theme == Theme::Figure {
+                    Ink::from_gray(211)
+                } else if analysis {
+                    Ink::from_gray(160)
+                } else {
+                    INK
+                },
+            ));
+        }
+        let panel = crate::design::free_corner(
+            clip,
+            egui::vec2(150., 70. + rows.len() as f32 * 20.),
+            overlays,
+            false,
+        );
+        let mut reserved = overlays.to_vec();
+        reserved.push(panel);
+        let compass = crate::design::free_corner(clip, egui::vec2(40., 40.), &reserved, true);
+        reserved.push(compass);
         if !self.access.open {
             let mut labels = Labels {
                 paint: &paint,
-                taken: vec![
-                    egui::Rect::from_min_size(clip.left_top(), egui::vec2(172., 250.)),
-                    egui::Rect::from_center_size(clip.right_top(), egui::vec2(130., 140.)),
-                ],
+                taken: reserved,
             };
             if visible(2) {
                 if !self.style.hide_icons && theme != Theme::Figure {
@@ -454,9 +491,9 @@ impl Atlas {
         for p in draft.iter().copied().take(3) {
             paint.circle_filled(project(p), 3., ACCENT);
         }
-        let start = clip.left_top() + egui::vec2(16., 16.);
+        let start = panel.min;
         let font = egui::FontId::proportional(12.);
-        let north = clip.right_top() + egui::vec2(-32., 41.);
+        let north = compass.center();
         paint.circle_filled(north, 19., Ink::WHITE);
         paint.text(
             north - egui::vec2(0., 9.),
@@ -474,44 +511,6 @@ impl Atlas {
             INK,
             Stroke::NONE,
         ));
-        let mut rows = Vec::new();
-        if visible(2) {
-            if analysis {
-                rows.extend(theme.legend());
-            } else if theme == Theme::Land {
-                for (kind, ink) in USES {
-                    if plan.zones.iter().any(|z| z.spec.use_type == kind) {
-                        rows.push((kind.name(), ink));
-                    }
-                }
-            }
-        }
-        if theme == Theme::Figure && visible(4) {
-            rows.push(("Buildings", INK));
-        }
-        if visible(2) {
-            if !plan.stops.is_empty()
-                && !self.style.hide_icons
-                && theme != Theme::Figure
-                && !self.access.open
-            {
-                rows.push(("Transit stop", ACCENT));
-            }
-        }
-        if visible(1) {
-            rows.push((
-                "Road network",
-                if theme == Theme::Figure {
-                    Ink::from_gray(211)
-                } else if analysis {
-                    Ink::from_gray(160)
-                } else {
-                    INK
-                },
-            ));
-        }
-        let panel =
-            egui::Rect::from_min_size(start, egui::vec2(150., 70. + rows.len() as f32 * 20.));
         paint.rect_filled(panel, 6., Ink::WHITE);
         paint.text(
             start + egui::vec2(12., 10.),

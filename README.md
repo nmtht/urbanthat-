@@ -210,3 +210,11 @@ Choose a workspace in the left rail. The project and current selection remain sh
 | Analytics | Compare network quantities, land balance and floor uses alongside the scene |
 
 Use Statistics beside Properties to monitor the current discipline. In Analytics the left rail selects a report. Its summary cards always aggregate all zones. Land balance can be filtered by zone. The ring shows shares of generated floor area. Horizontal bars are scaled to the largest value within each chart. Select a design workspace to edit again.
+
+### 05B — Design System
+
+- Open **Search** with Cmd+K on macOS or Ctrl+K on Linux. Filter by tool name or Russian keywords, navigate with the arrow keys, press Enter to run or Esc to close. Search results switch workspaces automatically. Delete is deliberately local to the current selection.
+- **Layout** switches Paper / Dark, accent, dock sides and independent floating tools and inspector windows. Drag the title bar to reposition, double-click to collapse. Settings and floating positions live in `~/.urbanthat/interface.json`. Restore docks returns to the fixed layout.
+- **Zoning** offers five block diagrams. Drag the upper point of the section to set the height limit, or the lower point horizontally for the setback. The axes use independent scales. Numeric fields allow exact values.
+- **Architecture** shows schematic facade cards in Modern, Historic and Classic set. The dropdown provides full names and automatic selection. Per-floor overrides still take precedence. Choose High quality for detailed geometry.
+- **Streets** supports horizontal dragging on section bands. Symmetric profiles share matching widths. Choose Customize cross-section for independent bands, including rail and bus lanes. Numeric controls remain available for precision.

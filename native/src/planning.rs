@@ -8,6 +8,7 @@ mod walk;
 mod flows;
 #[path="access.rs"]
 mod access;
+pub use access::Tool as WalkTool;
 #[path="massing.rs"]
 pub mod massing;
 #[path="elevations.rs"]
@@ -29,7 +30,7 @@ pub enum LandUse{#[default] Residential,Mixed,Commercial,Industrial,Park,Public}
 impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Residential",Self::Mixed=>"Mixed use",Self::Commercial=>"Commercial",Self::Industrial=>"Industrial",Self::Park=>"Park / green",Self::Public=>"Public / civic"}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Default,serde::Serialize,serde::Deserialize)]
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster}
-impl Morphology{fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
+impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
 pub struct ZoneSpec{#[serde(default)] pub caption:String,#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
 fn courtyard_default()->bool{true}
@@ -1440,7 +1441,7 @@ fn stop_controls(ui:&mut egui::Ui,mode:&mut u8)->bool{let prev=*mode;egui::Combo
 fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
     let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{let caption=std::mem::take(&mut p.caption);*p=ZoneSpec::preset(kind);p.caption=caption;change=true;}
     change|=ui.add(egui::TextEdit::singleline(&mut p.caption).hint_text("Map label").char_limit(48)).changed();
-    let before=p.morphology;egui::ComboBox::from_id_salt("morphology").selected_text(p.morphology.name()).show_ui(ui,|ui|{for m in [Morphology::Perimeter,Morphology::Random,Morphology::Point,Morphology::Corridor,Morphology::Cluster]{ui.selectable_value(&mut p.morphology,m,m.name());}});change|=before!=p.morphology;
+    change|=crate::design::morphology(ui,p);
     ui.collapsing("Fire access",|ui|{
     change|=ui.checkbox(&mut p.auto_fire,"Auto-connect fire access to streets").changed();
     change|=ui.add(egui::Slider::new(&mut p.fire_width,3.5..=8.).suffix(" m").text("Fire access width")).changed();ui.small(format!("SP 4.13130 design minimum {:.1} m; facade distance reference {:.0}–{:.0} m",fire_min_width(p.height),fire_clearance(p.height),if p.height>28.{10.}else{8.}));
@@ -1465,8 +1466,13 @@ fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
 change|=ui.add(egui::Slider::new(&mut p.tree_spacing,4.0..=30.).suffix(" m").text("Tree spacing")).changed();
     });
     ui.separator();ui.strong("Development targets");
+    change|=crate::design::section(ui,p);
+    ui.horizontal_wrapped(|ui|{
+        change|=ui.add(egui::DragValue::new(&mut p.height).range(3.2..=90.).speed(0.1).prefix("Height ").suffix(" m")).changed();
+        change|=ui.add(egui::DragValue::new(&mut p.setback).range(0.0..=10.).speed(0.1).prefix("Setback ").suffix(" m")).changed();
+    });
     if p.morphology==Morphology::Perimeter{change|=ui.add(egui::Slider::new(&mut p.perimeter_depth,4.0..=24.).suffix(" m").text("Building depth")).changed();}
-    change|=ui.add(egui::Slider::new(&mut p.far,0.0..=8.).text("Target FAR")).changed();change|=ui.add(egui::Slider::new(&mut p.height,3.2..=90.).suffix(" m").text("Maximum height")).changed();change|=ui.add(egui::Slider::new(&mut p.floor,2.8..=4.5).suffix(" m").text("Floor height")).changed();change|=ui.add(egui::Slider::new(&mut p.setback,0.0..=10.).suffix(" m").text("Lot setback")).changed();change|=ui.add(egui::Slider::new(&mut p.coverage,0.0..=0.9).text("Max coverage")).changed();change|=ui.add(egui::Slider::new(&mut p.green,0.0..=1.).text("Green share")).changed();change|=ui.add(egui::Slider::new(&mut p.lot,8.0..=40.).suffix(" m").text("Lot module")).changed();change
+    change|=ui.add(egui::Slider::new(&mut p.far,0.0..=8.).text("Target FAR")).changed();change|=ui.add(egui::Slider::new(&mut p.floor,2.8..=4.5).suffix(" m").text("Floor height")).changed();change|=ui.add(egui::Slider::new(&mut p.coverage,0.0..=0.9).text("Max coverage")).changed();change|=ui.add(egui::Slider::new(&mut p.green,0.0..=1.).text("Green share")).changed();change|=ui.add(egui::Slider::new(&mut p.lot,8.0..=40.).suffix(" m").text("Lot module")).changed();change
 }
 fn object_list(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
     ui.collapsing("Scene objects",|ui|{egui::ScrollArea::vertical().max_height(190.).show(ui,|ui|{
@@ -1499,7 +1505,7 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
             Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
             Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},
-            Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));super::editor::diagram(ui,&p);if super::editor::street_profile_ui(ui,&mut p){if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));
+            Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));let resized=super::editor::diagram(ui,&mut p);if super::editor::street_profile_ui(ui,&mut p)||resized{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));
                 if let Some(&[total,accessible])=plan.metrics.parking_lots.get(i){
                     ui.label(format!("{total} spaces · {accessible} accessible"));
                     if total==0 {ui.small("No parking row with a connected drive aisle fits this site.");}

@@ -167,12 +167,28 @@ fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
     changed
 }
 
-fn section_diagram(ui: &mut egui::Ui, section: &CrossSection) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.0), egui::Sense::hover());
-    let [min, max] = section.bounds();
-    let scale = rect.width() / (max - min);
-    let x = |offset: f32| rect.left() + (offset - min) * scale;
-    for span in section.spans() {
+pub fn diagram(ui:&mut egui::Ui,p:&mut Profile)->bool{
+    // Reuse a transient section for symmetric profiles. Never copy its band IDs to the project.
+    let key=ui.id().with("profile-diagram");
+    let cached=if p.section.is_none(){
+        let cached=ui.data(|d|d.get_temp::<(Profile,CrossSection)>(key));
+        match cached{
+            Some((prior,section)) if prior==*p=>Some(section),
+            _=>{let section=CrossSection::from_legacy(p);
+                ui.data_mut(|d|d.insert_temp(key,(p.clone(),section.clone())));
+                Some(section)
+            }
+        }
+    }else{None};
+    let section=p.section.as_ref().or(cached.as_ref()).unwrap();
+    let [min,max]=section.bounds();
+    if max<=min{ui.weak("Empty section");return false}
+    let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),46.),egui::Sense::hover());
+    let scale=rect.width()/(max-min);
+    let x=|o:f32|rect.left()+(o-min)*scale;
+    let mut edit=None;
+    let mut hint=None;
+    for (index,(band,span)) in section.bands().zip(section.spans()).enumerate(){
         let color = match span.kind {
             BandKind::Travel => (63, 69, 77),
             BandKind::Bus | BandKind::Brt => (158, 75, 58),
@@ -182,25 +198,59 @@ fn section_diagram(ui: &mut egui::Ui, section: &CrossSection) {
             BandKind::Median | BandKind::Planting => (108, 146, 95),
             BandKind::Sidewalk => (184, 178, 166),
         };
-        let band_rect = egui::Rect::from_min_max(
-            egui::pos2(x(span.max), rect.top() + 4.0),
-            egui::pos2(x(span.min), rect.bottom() - 4.0),
-        );
-        ui.painter().rect_filled(band_rect.shrink(0.5), 1.0, egui::Color32::from_rgb(color.0, color.1, color.2));
+        let r=egui::Rect::from_min_max(egui::pos2(x(span.min),rect.top()+4.),egui::pos2(x(span.max),rect.bottom()-4.));
+        let adjustable=p.section.is_some()||matches!(span.kind,BandKind::Travel|BandKind::Parking|BandKind::Cycle|BandKind::Sidewalk|BandKind::Planting);
+        let hit=ui.interact(r,response.id.with(index),if adjustable{egui::Sense::drag()}else{egui::Sense::hover()});
+        let fill=egui::Color32::from_rgb(color.0,color.1,color.2);
+        ui.painter().rect_filled(r.shrink(0.5),2.,fill);
+        if r.width()>36.{
+            let ink=if matches!(span.kind,BandKind::Sidewalk|BandKind::Rail|BandKind::Tram){egui::Color32::BLACK}else{egui::Color32::WHITE};
+            ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,format!("{:.2}",band.width),egui::FontId::proportional(11.),ink);
+        }
+        if hit.hovered()||hit.dragged(){
+            hint=Some(format!("{} · {:.2} m",span.kind.label(),band.width));
+            ui.painter().rect_stroke(r,2.,egui::Stroke::new(1.5_f32,ui.visuals().text_color()));
+        }
+        if adjustable{
+            let hit=hit.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if hit.dragged(){
+                let delta=hit.drag_delta().x/scale;
+                if delta!=0.{edit=Some((band.id,span.kind,band.width+delta));}
+            }
+        }
     }
-    ui.painter().vline(x(0.0), rect.y_range(), ui.visuals().widgets.noninteractive.fg_stroke);
-    ui.horizontal(|ui| {
-        ui.small("Left");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Right"); });
-    });
+    ui.painter().vline(x(0.),rect.y_range(),ui.visuals().widgets.noninteractive.fg_stroke);
+    ui.small(hint.unwrap_or_else(||if p.section.is_some(){"Drag a band to resize · m"}else{"Drag to resize matching bands · m"}.into()));
+    if let Some((id,kind,width))=edit{return resize_band(p,id,kind,width)}
+    false
 }
-
-pub fn diagram(ui:&mut egui::Ui,p:&Profile){
-    if let Some(section) = &p.section { section_diagram(ui, section); return; }
-    let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let paint=ui.painter();let mut x=rect.left();let total=p.total().max(1.);let scale=rect.width()/total;let mut band=|w:f32,c:egui::Color32|{if w>0.01{let next=x+w*scale;paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,rect.top()+8.),egui::pos2(next,rect.bottom()-8.)),2.,c);x=next;}};
-    let walk=egui::Color32::from_rgb(184,179,168);let green=egui::Color32::from_rgb(111,153,95);let park=egui::Color32::from_rgb(119,126,133);let bus=egui::Color32::from_rgb(178,88,68);let road=egui::Color32::from_rgb(56,63,70);
-    let cycle=egui::Color32::from_rgb(55,120,100);let rail=egui::Color32::from_rgb(135,130,120);band(p.sidewalk,walk);band(p.green,green);band(p.bike,cycle);band(p.parking,park);band(p.transit_width()/2.,bus);for i in 0..p.lanes{if i==p.lanes/2{band(p.rail_width(),rail);}band(p.lane_width-0.06,road);band(0.06,if i==p.lanes-1{road}else{egui::Color32::WHITE});}if p.lanes==0{band(p.rail_width(),rail);}band(p.transit_width()/2.,bus);band(p.parking,park);band(p.bike,cycle);band(p.green,green);band(p.sidewalk,walk);
-    ui.horizontal_wrapped(|ui|{for (name,c) in [("Walk",walk),("Green",green),("Park",park),("Cycle",cycle),("Bus/BRT",bus),("Rail",rail),("Drive",road)]{ui.colored_label(c,"●");ui.small(name);}});
+fn resize_band(p:&mut Profile,id:u64,kind:BandKind,width:f32)->bool{
+    let (value,min,max)=if let Some(s)=&mut p.section{
+        let Some(b)=s.left.iter_mut().chain(&mut s.center).chain(&mut s.right).find(|b|b.id==id)else{return false};
+        (&mut b.width,0.25,100.)
+    }else{match kind{
+        BandKind::Travel=>(&mut p.lane_width,2.,if p.fire_access{8.}else{4.5}),
+        BandKind::Cycle=>(&mut p.bike,0.25,4.),
+        BandKind::Parking=>(&mut p.parking,0.25,3.),
+        BandKind::Planting=>(&mut p.green,0.25,6.),
+        BandKind::Sidewalk=>(&mut p.sidewalk,0.25,8.),
+        _=>return false
+    }};
+    let prev=*value;
+    *value=width.clamp(min,max);
+    prev!=*value
+}
+#[test]
+fn diagram_resizes_matching_or_individual_bands(){
+    let mut p=Profile::default();
+    assert!(resize_band(&mut p,0,BandKind::Sidewalk,5.));
+    assert_eq!(p.sidewalk,5.);
+    p.section=Some(CrossSection::from_legacy(&p));
+    let id=p.section.as_ref().unwrap().left.last().unwrap().id;
+    assert!(resize_band(&mut p,id,BandKind::Sidewalk,3.));
+    let section=p.section.unwrap();
+    assert_eq!(section.left.last().unwrap().width,3.);
+    assert_eq!(section.right.last().unwrap().width,5.);
 }
 pub fn initialize_workspace_style(
     mut contexts: Query<&mut EguiContext, (With<PrimaryWindow>, Added<EguiContext>)>,
@@ -225,6 +275,11 @@ fn configure_workspace_fonts(ctx:&egui::Context){
 pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>){
     let ctx=contexts.ctx_mut();
     poll_terrain(&mut state,&mut orbit);
+    use crate::design::{self,Action};
+    if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::K)){appearance.palette.start();}
+    let mut searching=appearance.palette.open;
+    let (mirror,float_tools,float_props)=appearance.layout();
+    let mut overlays=Vec::new();
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
             let logo = egui::RichText::new("urban that!")
@@ -261,6 +316,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
             if ui.selectable_label(*focus,"Focus").on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
+            if ui.button("Search  ⌘K").clicked(){appearance.palette.start();}
+            if ui.button("Layout").clicked(){appearance.open=true;}
             ui.menu_button("Studio",|ui|{
                 if ui.button("Environment").clicked(){env.open=true;ui.close_menu();}
                 if ui.button("Materials").on_hover_text(&pack.message).clicked(){env.materials_open=true;ui.close_menu();}
@@ -306,10 +363,60 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             atlas.desk=Desk::Streets;
         }
     }
+    searching|=appearance.palette.open;
+    let mut command=appearance.palette.show(ctx);
+    if command.is_some(){*focus=false;}
     if !*focus{
-    egui::SidePanel::left("task_nav").resizable(true).default_width(199.).width_range(175.0..=265.0).show(ctx,|ui|{
+    let nav=|ui:&mut egui::Ui|{
+        if float_tools {ui.set_min_width(177.);}
         section(ui,"WORKSPACE");
-        if let Some(next)=atlas.desk.navigation(ui){
+        if let Some(next)=atlas.desk.navigation(ui){command=Some(Action::Go(next));}
+        let desk=atlas.desk;
+        ui.add_space(9.);ui.separator();
+        egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if desk==Desk::Analytics{
+            section(ui,"REPORT");
+            for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
+            plan.overview(ui);ui.separator();ui.small("Reports follow the project boundary. Select a design workspace to resume editing.");
+            return
+        }
+        if desk==Desk::Map{
+            section(ui,"CARTOGRAPHY");
+            atlas.map_tools(ui);
+            let cmd=design::COMMANDS.iter().find(|c|c.0==Action::Access).unwrap();
+            if design::button(ui,*cmd,atlas.access.open).clicked(){command=Some(cmd.0);}
+            if atlas.access.open{return}
+        }
+        if desk!=Desk::Site && !atlas.access.open{plan.summary(ui,desk);}
+        section(ui,"TOOLS");
+        ui.spacing_mut().item_spacing.y=2.;
+        for &cmd in design::COMMANDS{
+            if !cmd.0.visible(desk){continue}
+            if atlas.access.open && cmd.0!=Action::Access{continue}
+            let active=match cmd.0{
+                Action::Plan(t)=>plan.tool==t && !state.terrain_editor.open,
+                Action::Road(t)=>plan.tool==PlanTool::None&&streets.tool==t&& !streets.default_profile.fire_access,
+                Action::Fire=>plan.tool==PlanTool::None&&streets.default_profile.fire_access,
+                Action::Grade=>state.terrain_editor.open,
+                Action::Access=>atlas.access.open,
+                Action::Remove if !plan.kind_matches(desk)||!plan.has_selection()=>continue,
+                _=>false,
+            };
+            if design::button(ui,cmd,active).clicked(){command=Some(cmd.0);}
+        }
+        if atlas.access.open{return}
+        ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
+            Desk::Architecture=>"Pick a building to edit its massing, facade and roof.",Desk::Zones=>"Pick a zone, including under a building.",Desk::Streets=>"Pick a street, stop, structure or parking lot.",_=>"Select any object or use the scene list."},PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
+
+        ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move");});
+    });};
+    let index=mirror as usize*2;
+    let tools_rect=design::panel(ctx,"Tools",!mirror,float_tools,199.,appearance.position(index),nav);
+    appearance.record_panel(ctx,index,tools_rect);
+    overlays.extend(tools_rect);
+    if let Some(action)=command{
+        use Action::*;
+        let next=action.target(atlas.desk);
             if next!=atlas.desk{
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
@@ -324,77 +431,49 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 if next==Desk::Analytics{plan.stats_tab=tab;}
                 env.open=false;env.materials_open=false;
             }
-        }
-        let desk=atlas.desk;
-        ui.add_space(9.);ui.separator();
-        egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
-        if desk==Desk::Analytics{
-            section(ui,"REPORT");
-            for (i,name) in ["Street network","Land balance","Floor area"].iter().enumerate(){ui.selectable_value(&mut plan.stats_tab,i as u8,*name);}
-            plan.overview(ui);ui.separator();ui.small("Reports follow the project boundary. Select a design workspace to resume editing.");
-            return
-        }
-        if desk==Desk::Map{
-            section(ui,"CARTOGRAPHY");
-            let access=atlas.access.open;
-            atlas.map_tools(ui);
-            if access!=atlas.access.open{plan.enter(&mut streets,desk);}
-            if atlas.access.open{return}
-        }
-        if desk==Desk::Site{
-        section(ui,"SITE");
-        if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import map…")).clicked(){
-            state.map_open=true;
-            let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));
-            state.tile=tile_for(lat,lon,15);request_tile(&mut state);
-        }
-        if ui.selectable_label(state.terrain_editor.open,"Terrain & grade").clicked(){
-            plan.enter(&mut streets,desk);
-            state.terrain_editor.open=!state.terrain_editor.open;
-        }
-        }
-        if desk!=Desk::Site{plan.summary(ui,desk);}
-        section(ui,"EDIT");
-        let before=(plan.tool,streets.tool);
-        let tools=ui.scope(|ui|{
-        if ui.selectable_label(plan.tool==PlanTool::Select,"Select     V").clicked(){plan.set_tool(PlanTool::Select);streets.draft.clear();}
-        if desk!=Desk::Architecture && ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices     M").clicked(){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}
-        if plan.kind_matches(desk)&&plan.has_selection()&&ui.button("Delete object").clicked(){plan.delete(&mut streets);}
-        ui.separator();
-        if desk==Desk::Streets{
-            section(ui,"NETWORK");
-            if ui.selectable_label(plan.tool==PlanTool::Junction,"Junctions").clicked(){
-                plan.set_tool(PlanTool::Junction);streets.selected_junction=None;streets.draft.clear();
-            }
-            for (tool,name,tip) in [(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.selected=None;streets.draft.clear();streets.set_tool(tool);}}
-            ui.collapsing("More street tools",|ui|{
-            if ui.button("At-grade ramp…").on_hover_text("Draw a one-way connector from start to end with a control point. Snap its ends to existing streets.").clicked(){
-                plan.set_tool(PlanTool::None);streets.set_tool(Tool::Ramp);streets.draft.clear();streets.selected=None;
-            }
-            if ui.button("Fire access road").clicked(){plan.set_tool(PlanTool::None);streets.set_tool(Tool::Line);streets.default_profile=Profile{road_class:RoadClass::Access,lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};streets.selected=None;streets.draft.clear();}
-            });
-            for (t,name) in [(PlanTool::Stop,"Transit stop"),(PlanTool::Parking,"Surface parking")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}
-        egui::CollapsingHeader::new("Structures").default_open(false).show(ui,|ui|{for (t,name) in [(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}});
-        }
-        if desk==Desk::Zones && ui.selectable_label(plan.tool==PlanTool::Zone,"Draw zone").clicked(){plan.set_tool(PlanTool::Zone);}
-        if matches!(desk,Desk::Site|Desk::Zones|Desk::Map) && ui.selectable_label(plan.tool==PlanTool::Boundary,"Project boundary").clicked(){plan.set_tool(PlanTool::Boundary);}
-        if desk==Desk::Architecture{
-            if ui.button("Materials & finishes").clicked(){env.materials_open=true;}
-            if ui.button("Lighting & shadows").clicked(){env.open=true;}
-        }
-        });
-        if before!=(plan.tool,streets.tool)||tools.response.contains_pointer()&&ui.input(|i|i.pointer.any_click()){
-            state.terrain_editor.open=false;atlas.access.open=false;plan.stats_open=false;
-        }
-        ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
-            Desk::Architecture=>"Pick a building to edit its massing, facade and roof.",Desk::Zones=>"Pick a zone, including under a building.",Desk::Streets=>"Pick a street, stop, structure or parking lot.",_=>"Select any object or use the scene list."},PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
 
-        ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move");});
-    });});
+        match action{
+            Go(_)=>{},
+            Report(i)=>plan.stats_tab=i,
+            Layer(t)=>{atlas.set_theme(t);atlas.access.open=false;atlas.access.cancel_pending();},
+            Brush(mode)=>{plan.enter(&mut streets,next);state.terrain_editor.select_brush(mode);},
+            Walk(t)=>{plan.enter(&mut streets,next);atlas.access.choose(t);atlas.access.open=true;atlas.access.stale=true;atlas.locked=Some(Scale::Plan);},
+            Settings=>appearance.open=true,
+            Materials=>env.materials_open=true,
+            Light=>env.open=true,
+            Remove=>plan.delete(&mut streets),
+            Import=>if state.receiver.is_none(){
+                state.map_open=true;
+                let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));
+                state.tile=tile_for(lat,lon,15);request_tile(&mut state);
+            },
+            _=>{
+                plan.enter(&mut streets,next);
+                state.terrain_editor.open=action==Grade && !state.terrain_editor.open;
+                atlas.access.open=action==Access && !atlas.access.open;
+                atlas.access.cancel_pending();
+                if atlas.access.open{atlas.access.stale=true;atlas.locked=Some(Scale::Plan);}
+                match action{
+                    Plan(t)=>plan.set_tool(t),
+                    Road(_)|Fire=>{
+                        plan.set_tool(PlanTool::None);streets.selected=None;
+                        if let Road(t)=action{
+                            if streets.default_profile.fire_access{streets.default_profile=Profile::default();}
+                            streets.set_tool(t);
+                        }else{
+                            streets.set_tool(Tool::Line);
+                            streets.default_profile=Profile{road_class:RoadClass::Access,lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};
+                        }
+                    }
+                    _=>{}
+                }
+            }
+        }
+    }
     if state.terrain_editor.open{atlas.access.open=false;}
     let desk=atlas.desk;
     let report=desk==Desk::Analytics;
-    egui::SidePanel::right(if report{"reports"}else{"inspector"}).resizable(true).default_width(if report{430.}else{335.}).width_range(275.0..=540.0).show(ctx,|ui|{
+    let props_rect=design::panel(ctx,if report{"Reports"}else{"Properties"},mirror,float_props,if report{430.}else{335.},appearance.position(index+1),|ui|{
         ui.add_space(8.);
         ui.heading(desk.title());
         ui.separator();
@@ -433,11 +512,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
             ui.heading(if selected.is_some(){"Street inspector"}else{"New street"});
             let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("{len:.1} m centerline"));streets.streets[i].profile.clone()}else{ui.small("Default profile for drawing tools");streets.default_profile.clone()};
-            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).size(30.).strong());ui.small("Total right-of-way");diagram(ui,&profile);
-            if street_profile_ui(ui,&mut profile){if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
+            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).size(30.).strong());ui.small("Total right-of-way");let resized=diagram(ui,&mut profile);
+            if street_profile_ui(ui,&mut profile)||resized{if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
             if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}
         });
     });
+    appearance.record_panel(ctx,index+1,props_rect);overlays.extend(props_rect);
     if matches!(desk,Desk::Site|Desk::Architecture){egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
             ui.strong("Sun");
@@ -459,11 +539,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
-    atlas.paint(ctx,&orbit,&plan,&streets,&state);
-    if atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
+    atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
+    if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     appearance.show(ctx);
-    streets.ui_blocked=state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
-    streets.keyboard_blocked=state.map_open||ctx.wants_keyboard_input();
+    streets.ui_blocked=searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
+    streets.keyboard_blocked=searching||state.map_open||ctx.wants_keyboard_input();
     streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
 }
 fn map_dialog(ctx:&egui::Context,state:&mut ImportState){
@@ -493,9 +573,9 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
             Err(e)=>state.status=format!("Import failed: {e}"),
             Ok((lat,lon,data))=>{
                 let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut footprints=Vec::new();let mut imported_buildings=Vec::new();
-                
-                
-                
+
+
+
                 for way in data.elements{
                     let (Some(tags),Some(points))=(way.tags,way.geometry) else{continue};
                     let mut poly:Vec<Vec2>=points.iter().map(|p|Vec2::new(((p.lon-lon)*111320.*lat.to_radians().cos()) as f32,((lat-p.lat)*111132.) as f32)).collect();

@@ -12,8 +12,8 @@ pub(super) struct Survey {
     pub max_grade: u8,
     flows: Vec<Flow>,
 }
-#[derive(Default, PartialEq, Clone, Copy)]
-enum Tool {
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+pub enum Tool {
     #[default]
     Start,
     End,
@@ -48,6 +48,10 @@ const BANDS: [Ink; 3] = [
 const FLOW: Ink = Ink::from_rgb(197, 34, 98);
 const ROUTE: Ink = Ink::from_rgb(240, 110, 24);
 impl Access {
+    pub fn choose(&mut self, t: Tool) {
+        self.tool = t;
+        self.pending = None;
+    }
     pub fn cancel_pending(&mut self) {
         self.pending = None;
     }
@@ -75,20 +79,12 @@ impl Access {
         let survey = &mut plan.survey;
         ui.heading("Pedestrian access");
         ui.add_space(6.);
-        ui.horizontal_wrapped(|ui| {
-            for (tool, name) in [
-                (Tool::Start, "A · Start"),
-                (Tool::End, "B · End"),
-                (Tool::Passage, "Passage"),
-                (Tool::Barrier, "Barrier"),
-                (Tool::Door, "Entrance"),
-                (Tool::Inspect, "Inspect"),
-            ] {
-                if ui.selectable_value(&mut self.tool, tool, name).clicked() {
-                    self.pending = None;
-                }
-            }
-        });
+        if crate::design::choices(ui, &mut self.tool, |action| match action {
+            crate::design::Action::Walk(t) => Some(t),
+            _ => None,
+        }) {
+            self.pending = None;
+        }
         ui.small(match self.tool {
             Tool::Start | Tool::End => "Click a sidewalk, entrance or stop",
             Tool::Passage => "Pick two sidewalks to link",

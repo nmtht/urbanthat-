@@ -16,6 +16,10 @@ enum Theme {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 struct Preferences {
+    positions: [Option<[i32; 2]>; 4],
+    mirror: bool,
+    float_tools: bool,
+    float_properties: bool,
     theme: Theme,
     accent: [u8; 3],
 }
@@ -23,7 +27,11 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            theme: Theme::Dark,
+            positions: [None; 4],
+            mirror: false,
+            float_tools: false,
+            float_properties: false,
+            theme: Theme::Light,
             accent: DEFAULT_ACCENT,
         }
     }
@@ -32,6 +40,7 @@ impl Default for Preferences {
 #[derive(Default, Resource)]
 pub struct Appearance {
     pub open: bool,
+    pub palette: crate::design::Palette,
     preferences: Preferences,
     save_pending: bool,
     save_error: Option<String>,
@@ -47,6 +56,27 @@ fn preferences_path() -> PathBuf {
 }
 
 impl Appearance {
+    pub fn position(&self, index: usize) -> Option<egui::Pos2> {
+        self.preferences.positions[index].map(|[x, y]| egui::pos2(x as f32, y as f32))
+    }
+    pub fn record_panel(&mut self, ctx: &egui::Context, index: usize, rect: Option<egui::Rect>) {
+        if let Some(rect) = rect {
+            if ctx.input(|i| i.pointer.primary_released()) {
+                let pos = Some([rect.left().round() as i32, rect.top().round() as i32]);
+                if self.preferences.positions[index] != pos {
+                    self.preferences.positions[index] = pos;
+                    self.save_pending = true;
+                }
+            }
+        }
+    }
+    pub fn layout(&self) -> (bool, bool, bool) {
+        (
+            self.preferences.mirror,
+            self.preferences.float_tools,
+            self.preferences.float_properties,
+        )
+    }
     pub fn load() -> Self {
         let preferences = match std::fs::read(preferences_path()) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
@@ -77,8 +107,8 @@ impl Appearance {
             Theme::Light => (
                 egui::Theme::Light,
                 egui::Visuals::light(),
-                Color32::from_rgb(246, 249, 251),
-                Color32::from_rgb(27, 30, 32),
+                Color32::from_rgb(249, 248, 244),
+                Color32::from_rgb(37, 45, 50),
                 208,
             ),
         };
@@ -95,14 +125,22 @@ impl Appearance {
         visuals.widgets.inactive.bg_fill = if dark {
             Color32::from_rgb(40, 51, 63)
         } else {
-            Color32::from_rgb(226, 234, 239)
+            Color32::from_rgb(235, 235, 229)
         };
         visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
         visuals.widgets.hovered.weak_bg_fill = if dark {
             Color32::from_rgb(53, 72, 85)
         } else {
-            Color32::from_rgb(208, 225, 233)
+            Color32::from_rgb(217, 229, 224)
         };
+        if !dark {
+            visuals.window_fill = Color32::from_rgb(255, 254, 250);
+            visuals.widgets.noninteractive.bg_stroke =
+                egui::Stroke::new(1_f32, Color32::from_rgb(214, 216, 210));
+            visuals.window_stroke = visuals.widgets.noninteractive.bg_stroke;
+            visuals.hyperlink_color = Color32::from_rgb(16, 101, 110);
+            visuals.widgets.active.bg_fill = Color32::from_rgb(194, 221, 210);
+        }
         visuals.window_rounding = egui::Rounding::same(10.);
         visuals.faint_bg_color =
             Color32::from_gray(if theme == egui::Theme::Dark { 15 } else { 243 });
@@ -145,8 +183,19 @@ impl Appearance {
                     ui.horizontal(|ui| {
                         ui.label("Theme");
                         ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Dark");
-                        ui.selectable_value(&mut self.preferences.theme, Theme::Light, "Light");
+                        ui.selectable_value(&mut self.preferences.theme, Theme::Light, "Paper");
                     });
+                    ui.separator();
+                    ui.strong("Panel layout");
+                    ui.checkbox(&mut self.preferences.mirror, "Swap dock sides");
+                    ui.checkbox(&mut self.preferences.float_tools, "Floating tools");
+                    ui.checkbox(&mut self.preferences.float_properties, "Floating inspector");
+                    if ui.button("Restore docks").clicked() {
+                        self.preferences.positions = [None; 4];
+                        self.preferences.mirror = false;
+                        self.preferences.float_tools = false;
+                        self.preferences.float_properties = false;
+                    }
                     ui.separator();
                     ui.label("Accent color");
                     ui.spacing_mut().slider_width = 180.0;
