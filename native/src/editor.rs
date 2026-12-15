@@ -255,8 +255,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").frame(false)).on_hover_text("Undo · ⌘Z").clicked(){project.request=Some(ProjectAction::Undo);}
             if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text("Redo · ⇧⌘Z").clicked(){project.request=Some(ProjectAction::Redo);}
             ui.separator();
+            let was_access=atlas.access.open;
             atlas.controls(ui);
+            if atlas.access.open && !was_access{*focus=false;state.terrain_editor.open=false;plan.set_tool(PlanTool::Select);streets.draft.clear();}
             studio.controls(ui,&mut orbit,&mut atlas);
+            if atlas.locked!=Some(Scale::Plan){atlas.access.open=false;}
             if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
             if ui.selectable_label(*focus,"Focus").on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
@@ -321,13 +324,15 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::CollapsingHeader::new("Project").default_open(true).show(ui,|ui|{if ui.selectable_label(plan.tool==PlanTool::Boundary,"Project boundary").clicked(){plan.set_tool(PlanTool::Boundary);streets.draft.clear();}});
         });
         if before!=(plan.tool,streets.tool)||tools.response.contains_pointer()&&ui.input(|i|i.pointer.any_click()){
-            state.terrain_editor.open=false;
+            state.terrain_editor.open=false;atlas.access.open=false;
         }
         ui.separator();ui.small(match plan.tool{PlanTool::Select=>"Select any object or use the scene list.",PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
         ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move");});
     });});
+    if state.terrain_editor.open{atlas.access.open=false;}
     egui::SidePanel::right("inspector").resizable(true).default_width(332.).width_range(275.0..=520.0).show(ctx,|ui|{
         egui::ScrollArea::vertical().show(ui,|ui|{
+            if atlas.access.open{atlas.access.panel(ui,&mut plan);return}
             ui.horizontal_wrapped(|ui|{
                 ui.selectable_value(&mut state.terrain_editor.open,false,"Inspector");
                 ui.selectable_value(&mut state.terrain_editor.open,true,"Terrain");
@@ -371,6 +376,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
 
     atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     atlas.paint(ctx,&orbit,&plan,&streets,&state);
+    if atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     appearance.show(ctx);
     streets.ui_blocked=state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=state.map_open||ctx.wants_keyboard_input();

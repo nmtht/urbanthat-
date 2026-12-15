@@ -1,0 +1,7 @@
+from,to,x1,y1,x2,y2,value,source,period,unit
+Park,Hub,-320,-100,85,110,120,Synthetic demo,08-09,people
+Park,Hub,-320,-100,85,110,40,Synthetic demo,08-09,people
+Hub,Park,85,110,-320,-100,55,Synthetic demo,08-09,people
+Hub,School,85,110,110,-145,95,Synthetic demo,08-09,people
+School,Hub,110,-145,85,110,0,Synthetic demo,08-09,people
+School,Park,110,-145,-320,-100,,Synthetic demo,08-09,people

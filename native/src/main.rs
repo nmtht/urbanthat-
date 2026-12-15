@@ -149,7 +149,7 @@ fn ground_mesh()->Mesh{
         .with_inserted_indices(Indices::U32(vec![0,1,2,0,2,3]));
     let _=mesh.generate_tangents();mesh
 }
-fn setup(mut env:ResMut<Environment>,mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut studio:ResMut<rendering::Studio>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
+fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut orbit:ResMut<Orbit>,mut studio:ResMut<rendering::Studio>,mut project:ResMut<ProjectSession>,acceptance:Res<VisualAcceptance>,mut import:ResMut<ImportState>){
     env.visual.style=Style::from_arg();
     studio.parallel=std::env::args().any(|a|a=="--axon");
     let grass=material(&mut a,[0.37,0.45,0.30],0.98);
@@ -172,10 +172,16 @@ fn setup(mut env:ResMut<Environment>,mut c:Commands,mut m:ResMut<Assets<Mesh>>,m
         bevy::pbr::ShadowFilteringMethod::Gaussian,
         rendering::DrawingSettings::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
-    if std::env::args().any(|a|a=="--atlas-demo"||a=="--district-demo"){
+    if std::env::args().any(|a|a=="--atlas-demo"||a=="--district-demo"||a=="--access-demo"){
         seed_atlas(&mut plan,&mut streets);
         orbit.distance=if std::env::args().any(|a|a=="--atlas-demo"){1300.}else{560.};
         orbit.target=Vec3::new(54.,0.,30.);
+        if std::env::args().any(|a|a=="--access-demo"){
+            orbit.distance=1150.;
+            atlas.locked=Some(Scale::Plan);
+            atlas.access.demo();
+            plan.demo_flows();
+        }
         project.autosave=false;
         return;
     }

@@ -34,6 +34,7 @@ impl Scale {
 }
 #[derive(Resource, Default)]
 pub struct Atlas {
+    pub access: super::access::Access,
     pub scale: Scale,
     pub locked: Option<Scale>,
     cache: Vec<AreaFill>,
@@ -98,6 +99,13 @@ impl Atlas {
         self.scale == Scale::Plan
     }
     pub fn controls(&mut self, ui: &mut egui::Ui) {
+        if ui.selectable_label(self.access.open, "Access").clicked() {
+            self.access.open = !self.access.open;
+            if self.access.open {
+                self.locked = Some(Scale::Plan);
+                self.access.stale = true;
+            }
+        }
         let label = self.locked.map_or_else(
             || format!("Auto · {}", self.scale.label()),
             |s| s.label().into(),
@@ -122,7 +130,8 @@ impl Atlas {
         };
     }
     // Called after regeneration, never on a camera-only change.
-    pub fn rebuild(&mut self, plan: &Planning, visual:&VisualSettings) {
+    pub fn rebuild(&mut self, plan: &Planning, visual: &VisualSettings) {
+        self.access.stale = true;
         self.cache.clear();
         for z in &plan.zones {
             let ink = USES
@@ -137,13 +146,16 @@ impl Atlas {
                 .extend(AreaFill::new(&poly(lot), Ink::from_rgb(215, 218, 226), 2));
         }
         for b in &plan.buildings {
-            let spec=plan.building_overrides.get(&b.key);
-            let proposal=spec.and_then(|s|s.proposal).unwrap_or(!b.imported);
-            let usage=spec.and_then(|s|s.floors.first()).copied().unwrap_or(b.kind);
+            let spec = plan.building_overrides.get(&b.key);
+            let proposal = spec.and_then(|s| s.proposal).unwrap_or(!b.imported);
+            let usage = spec
+                .and_then(|s| s.floors.first())
+                .copied()
+                .unwrap_or(b.kind);
             self.cache.extend(AreaFill::new(
                 &b.footprint,
-                if let Some([r,g,b])=visual.drawing().solid(proposal,usage,visual.accent){
-                    Ink::from_rgb(r,g,b)
+                if let Some([r, g, b]) = visual.drawing().solid(proposal, usage, visual.accent) {
+                    Ink::from_rgb(r, g, b)
                 } else if !proposal {
                     Ink::from_rgb(176, 181, 189)
                 } else {
@@ -306,7 +318,7 @@ impl Atlas {
                 }
             }
             let mut occupied = HashSet::new();
-            for stop in &plan.stops {
+            for stop in plan.stops.iter().filter(|_| !self.access.open) {
                 let p = project(stop.p);
                 if !clip.contains(p) || !occupied.insert(((p.x / 16.) as i32, (p.y / 16.) as i32)) {
                     continue;
