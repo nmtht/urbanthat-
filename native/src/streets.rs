@@ -99,6 +99,7 @@ impl StreetEditor{
     pub fn checkpoint(&mut self){}
     pub fn undo(&mut self){if let Some(prev)=self.undo.pop(){self.redo.push(std::mem::replace(&mut self.streets,prev));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     pub fn redo(&mut self){if let Some(next)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.streets,next));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
+    pub fn cancel_edit(&mut self){self.draft.clear();self.drag_vertex=None;self.selected_junction=None;self.junction_from=None;self.profile_drag=false;self.tool=Tool::Select;}
     pub fn set_tool(&mut self,tool:Tool){if self.tool!=tool{self.tool=tool;self.draft.clear();self.drag_vertex=None;}}
     pub fn delete(&mut self){if let Some(i)=self.selected.take(){self.checkpoint();self.streets.remove(i);self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     fn add(&mut self,points:Vec<Vec2>){self.add_with_profile(points,self.default_profile.clone());}

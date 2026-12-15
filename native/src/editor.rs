@@ -255,18 +255,17 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").frame(false)).on_hover_text("Undo · ⌘Z").clicked(){project.request=Some(ProjectAction::Undo);}
             if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text("Redo · ⇧⌘Z").clicked(){project.request=Some(ProjectAction::Redo);}
             ui.separator();
-            let was_access=atlas.access.open;
             atlas.controls(ui);
-            if atlas.access.open && !was_access{*focus=false;state.terrain_editor.open=false;plan.set_tool(PlanTool::Select);streets.draft.clear();}
             studio.controls(ui,&mut orbit,&mut atlas);
             if atlas.locked!=Some(Scale::Plan){atlas.access.open=false;}
             if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
             if ui.selectable_label(*focus,"Focus").on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
-            if ui.selectable_label(plan.stats_open,"Analytics").clicked(){plan.stats_open=!plan.stats_open;}
-            if ui.selectable_label(env.open,"Environment").clicked(){env.open=!env.open;}
-            if ui.selectable_label(env.materials_open,if pack.running{"Materials ↓"}else{"Materials"}).on_hover_text(&pack.message).clicked(){env.materials_open=!env.materials_open;}
-            if ui.button("Interface").clicked(){appearance.open=true;}
+            ui.menu_button("Studio",|ui|{
+                if ui.button("Environment").clicked(){env.open=true;ui.close_menu();}
+                if ui.button("Materials").on_hover_text(&pack.message).clicked(){env.materials_open=true;ui.close_menu();}
+                if ui.button("Interface").clicked(){appearance.open=true;ui.close_menu();}
+            });
         });
     });
     egui::TopBottomPanel::bottom("status").show(ctx,|ui|{
@@ -290,8 +289,59 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.small("© OpenStreetMap contributors");
         });
     });
+    if !plan.hold_scale(&streets,atlas.locked){
+        atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
+    }
+    if atlas.desk!=Desk::Analytics{
+        if atlas.map() && atlas.desk!=Desk::Map{
+            atlas.previous=atlas.desk;
+            atlas.desk=Desk::Map;
+            plan.enter(&mut streets,Desk::Map);
+        }else if !atlas.map() && atlas.desk==Desk::Map{
+            atlas.desk=atlas.previous;
+            plan.enter(&mut streets,atlas.desk);
+            atlas.access.open=false;
+        }else if plan.tool==PlanTool::None && matches!(streets.tool,Tool::Line|Tool::Curve|Tool::Freehand|Tool::Ramp) && !atlas.map(){
+            if atlas.desk!=Desk::Streets{plan.stats_tab=0;plan.stats_open=false;}
+            atlas.desk=Desk::Streets;
+        }
+    }
     if !*focus{
-    egui::SidePanel::left("tools").resizable(true).default_width(188.).width_range(162.0..=260.0).show(ctx,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
+    egui::SidePanel::left("task_nav").resizable(true).default_width(199.).width_range(175.0..=265.0).show(ctx,|ui|{
+        section(ui,"WORKSPACE");
+        if let Some(next)=atlas.desk.navigation(ui){
+            if next!=atlas.desk{
+                state.terrain_editor.open=false;
+                atlas.access.open=false;atlas.access.cancel_pending();
+                if next==Desk::Map{atlas.locked=Some(Scale::Plan);}
+                else if next==Desk::Architecture && atlas.locked==Some(Scale::District){atlas.locked=Some(Scale::Street);}
+                else if next!=Desk::Analytics && (atlas.map()||atlas.locked==Some(Scale::Plan)){
+                    atlas.locked=Some(if next==Desk::Architecture{Scale::Street}else{Scale::District});
+                }
+                if next!=Desk::Map && next!=Desk::Analytics{atlas.previous=next;}
+                let tab=plan.stats_tab;
+                atlas.desk=next;plan.enter(&mut streets,next);
+                if next==Desk::Analytics{plan.stats_tab=tab;}
+                env.open=false;env.materials_open=false;
+            }
+        }
+        let desk=atlas.desk;
+        ui.add_space(9.);ui.separator();
+        egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if desk==Desk::Analytics{
+            section(ui,"REPORT");
+            for (i,name) in ["Street network","Land balance","Floor area"].iter().enumerate(){ui.selectable_value(&mut plan.stats_tab,i as u8,*name);}
+            plan.overview(ui);ui.separator();ui.small("Reports follow the project boundary. Select a design workspace to resume editing.");
+            return
+        }
+        if desk==Desk::Map{
+            section(ui,"CARTOGRAPHY");
+            let access=atlas.access.open;
+            atlas.map_tools(ui);
+            if access!=atlas.access.open{plan.enter(&mut streets,desk);}
+            if atlas.access.open{return}
+        }
+        if desk==Desk::Site{
         section(ui,"SITE");
         if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import map…")).clicked(){
             state.map_open=true;
@@ -299,49 +349,81 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             state.tile=tile_for(lat,lon,15);request_tile(&mut state);
         }
         if ui.selectable_label(state.terrain_editor.open,"Terrain & grade").clicked(){
+            plan.enter(&mut streets,desk);
             state.terrain_editor.open=!state.terrain_editor.open;
         }
-        section(ui,"DESIGN");
+        }
+        if desk!=Desk::Site{plan.summary(ui,desk);}
+        section(ui,"EDIT");
         let before=(plan.tool,streets.tool);
         let tools=ui.scope(|ui|{
         if ui.selectable_label(plan.tool==PlanTool::Select,"Select     V").clicked(){plan.set_tool(PlanTool::Select);streets.draft.clear();}
-        if ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices     M").clicked(){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}
-        if ui.add_enabled(plan.has_selection(),egui::Button::new("Delete object")).clicked(){plan.delete(&mut streets);}
+        if desk!=Desk::Architecture && ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices     M").clicked(){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}
+        if plan.kind_matches(desk)&&plan.has_selection()&&ui.button("Delete object").clicked(){plan.delete(&mut streets);}
         ui.separator();
-        egui::CollapsingHeader::new("Mobility").default_open(true).show(ui,|ui|{
+        if desk==Desk::Streets{
+            section(ui,"NETWORK");
             if ui.selectable_label(plan.tool==PlanTool::Junction,"Junctions").clicked(){
                 plan.set_tool(PlanTool::Junction);streets.selected_junction=None;streets.draft.clear();
             }
             for (tool,name,tip) in [(Tool::Line,"Straight    R","Click start, then end"),(Tool::Curve,"Curve       C","Click start, through point, then end"),(Tool::Freehand,"Freehand    F","Press and drag to sketch")]{if ui.selectable_label(plan.tool==PlanTool::None&&streets.tool==tool,name).on_hover_text(tip).clicked(){plan.set_tool(PlanTool::None);streets.selected=None;streets.draft.clear();streets.set_tool(tool);}}
+            ui.collapsing("More street tools",|ui|{
             if ui.button("At-grade ramp…").on_hover_text("Draw a one-way connector from start to end with a control point. Snap its ends to existing streets.").clicked(){
                 plan.set_tool(PlanTool::None);streets.set_tool(Tool::Ramp);streets.draft.clear();streets.selected=None;
             }
             if ui.button("Fire access road").clicked(){plan.set_tool(PlanTool::None);streets.set_tool(Tool::Line);streets.default_profile=Profile{road_class:RoadClass::Access,lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};streets.selected=None;streets.draft.clear();}
+            });
             for (t,name) in [(PlanTool::Stop,"Transit stop"),(PlanTool::Parking,"Surface parking")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}
-        });
-        egui::CollapsingHeader::new("Structures").default_open(true).show(ui,|ui|{for (t,name) in [(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}});
-        egui::CollapsingHeader::new("Land use").default_open(true).show(ui,|ui|{if ui.selectable_label(plan.tool==PlanTool::Zone,"Draw zone").clicked(){plan.set_tool(PlanTool::Zone);streets.draft.clear();}});
-        egui::CollapsingHeader::new("Project").default_open(true).show(ui,|ui|{if ui.selectable_label(plan.tool==PlanTool::Boundary,"Project boundary").clicked(){plan.set_tool(PlanTool::Boundary);streets.draft.clear();}});
+        egui::CollapsingHeader::new("Structures").default_open(false).show(ui,|ui|{for (t,name) in [(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{if ui.selectable_label(plan.tool==t,name).clicked(){plan.set_tool(t);streets.draft.clear();}}});
+        }
+        if desk==Desk::Zones && ui.selectable_label(plan.tool==PlanTool::Zone,"Draw zone").clicked(){plan.set_tool(PlanTool::Zone);}
+        if matches!(desk,Desk::Site|Desk::Zones|Desk::Map) && ui.selectable_label(plan.tool==PlanTool::Boundary,"Project boundary").clicked(){plan.set_tool(PlanTool::Boundary);}
+        if desk==Desk::Architecture{
+            if ui.button("Materials & finishes").clicked(){env.materials_open=true;}
+            if ui.button("Lighting & shadows").clicked(){env.open=true;}
+        }
         });
         if before!=(plan.tool,streets.tool)||tools.response.contains_pointer()&&ui.input(|i|i.pointer.any_click()){
-            state.terrain_editor.open=false;atlas.access.open=false;
+            state.terrain_editor.open=false;atlas.access.open=false;plan.stats_open=false;
         }
-        ui.separator();ui.small(match plan.tool{PlanTool::Select=>"Select any object or use the scene list.",PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
+        ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
+            Desk::Architecture=>"Pick a building to edit its massing, facade and roof.",Desk::Zones=>"Pick a zone, including under a building.",Desk::Streets=>"Pick a street, stop, structure or parking lot.",_=>"Select any object or use the scene list."},PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
+
         ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move");});
     });});
     if state.terrain_editor.open{atlas.access.open=false;}
-    egui::SidePanel::right("inspector").resizable(true).default_width(332.).width_range(275.0..=520.0).show(ctx,|ui|{
-        egui::ScrollArea::vertical().show(ui,|ui|{
+    let desk=atlas.desk;
+    let report=desk==Desk::Analytics;
+    egui::SidePanel::right(if report{"reports"}else{"inspector"}).resizable(true).default_width(if report{430.}else{335.}).width_range(275.0..=540.0).show(ctx,|ui|{
+        ui.add_space(8.);
+        ui.heading(desk.title());
+        ui.separator();
+        if !report && !atlas.access.open && desk!=Desk::Site {
+            ui.horizontal(|ui|{
+                ui.selectable_value(&mut plan.stats_open,false,"Properties");
+                ui.selectable_value(&mut plan.stats_open,true,"Statistics");
+            });
+        }
+        egui::ScrollArea::vertical().id_salt(("inspector",desk as u8,plan.stats_open,plan.stats_tab)).show(ui,|ui|{
+            if report||plan.stats_open{statistics(ui,&mut plan,&streets);return}
+
             if atlas.access.open{atlas.access.panel(ui,&mut plan);return}
+            if matches!(desk,Desk::Site|Desk::Streets|Desk::Zones){
             ui.horizontal_wrapped(|ui|{
-                ui.selectable_value(&mut state.terrain_editor.open,false,"Inspector");
-                ui.selectable_value(&mut state.terrain_editor.open,true,"Terrain");
+                if desk==Desk::Site{
+                    ui.selectable_value(&mut state.terrain_editor.open,false,"Inspector");
+                    ui.selectable_value(&mut state.terrain_editor.open,true,"Terrain");
+                }
                 ui.toggle_value(&mut streets.snap_enabled,"Snap");
             });
             ui.separator();
             if state.terrain_editor.open{terrain_ui(ui,&mut state,&mut streets,&mut orbit);return}
             ui.collapsing("Snapping",|ui|{ui.checkbox(&mut streets.snap_enabled,"Enable snapping");ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=12.).suffix(" m").text("Tolerance"));ui.checkbox(&mut streets.snap_ends,"Endpoints");ui.checkbox(&mut streets.snap_intersections,"Junctions");ui.checkbox(&mut streets.snap_midpoints,"Midpoints");ui.checkbox(&mut streets.snap_center,"Centerlines");ui.checkbox(&mut streets.snap_edges,"Road edges (land tools)");ui.checkbox(&mut streets.snap_grid,"Grid");if streets.snap_grid{ui.add(egui::Slider::new(&mut streets.grid_step,1.0..=25.).suffix(" m"));}});
-            if plan.tool!=PlanTool::None{inspector_ui(ui,&mut plan,&mut streets);return}
+            }
+            if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex) && !plan.kind_matches(desk){
+                plan.browse(ui,desk,&streets);return
+            }
+            if plan.tool!=PlanTool::None{inspector_ui(ui,&mut plan,&mut streets,desk);return}
             let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
             if streets.tool==Tool::Ramp {
                 ui.heading("At-grade ramp");
@@ -356,7 +438,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}
         });
     });
-    egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
+    if matches!(desk,Desk::Site|Desk::Architecture){egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
             ui.strong("Sun");
             let min=(streets.hour*60.) as u32;
@@ -369,12 +451,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Night light"));
             }
         });
-    });
+    });}
     }
-    if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project);statistics(ctx,&mut plan,&streets);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
+    if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
     if state.map_open{map_dialog(ctx,&mut state);}
 
-    atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
+    if !plan.hold_scale(&streets,atlas.locked){
+        atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
+    }
     atlas.paint(ctx,&orbit,&plan,&streets,&state);
     if atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     appearance.show(ctx);

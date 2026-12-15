@@ -195,3 +195,18 @@ Run `cargo run --locked -- --landscape-demo` from native. Select a zone to overr
 Run `cargo run --locked -- --atlas-demo` from native or select Master plan. Open **Map** to switch between Land use, Figure / ground, Built FAR (floor area divided by gross zone area) and Green / net area (modelled green area divided by net area). Grey denotes a missing denominator. Classes use fixed thresholds for comparison across scenarios. Values are calculated from the project, including its boundary, and can differ from targets.
 
 Set **Map label** in a zone inspector. Names are saved with zones. Map theme and visibility switches are session settings. Transit symbols, civic and park pictograms and street names are placed in screen space. Labels are omitted when there is insufficient space. Access replaces the label overlay with routing and flow information.
+
+### Task workspaces
+
+Choose a workspace in the left rail. The project and current selection remain shared. Switching explicitly cancels unfinished drawing and drag gestures. Auto zoom defers scale changes during a sketch. Interface settings are under Studio.
+
+| Workspace | Main tasks |
+| --- | --- |
+| Site | Import, grade, boundary and general selection |
+| Streets | Road profiles, junctions, connections, stops, parking and structures |
+| Zoning | Select through buildings, generate blocks, set targets, configure courtyards |
+| Architecture | Select a building by geometry or list, edit massing, facade, roof and floors |
+| Master plan | Themes, labels, symbols, pedestrian access and OD overlays |
+| Analytics | Compare network quantities, land balance and floor uses alongside the scene |
+
+Use Statistics beside Properties to monitor the current discipline. In Analytics the left rail selects a report. Its summary cards always aggregate all zones. Land balance can be filtered by zone. The ring shows shares of generated floor area. Horizontal bars are scaled to the largest value within each chart. Select a design workspace to edit again.

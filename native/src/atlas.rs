@@ -36,6 +36,8 @@ impl Scale {
 }
 #[derive(Resource, Default)]
 pub struct Atlas {
+    pub desk: Desk,
+    pub previous: Desk,
     style: MapStyle,
     pub access: super::access::Access,
     pub scale: Scale,
@@ -104,17 +106,22 @@ impl Atlas {
     pub fn map(&self) -> bool {
         self.scale == Scale::Plan
     }
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
-        if ui.selectable_label(self.access.open, "Access").clicked() {
+    pub fn map_tools(&mut self, ui: &mut egui::Ui) {
+        self.style.controls(ui);
+        ui.separator();
+        if ui
+            .selectable_label(self.access.open, "Pedestrian access")
+            .clicked()
+        {
             self.access.open = !self.access.open;
+            self.access.stale = true;
+            self.access.cancel_pending();
             if self.access.open {
                 self.locked = Some(Scale::Plan);
-                self.access.stale = true;
             }
         }
-        if self.map() {
-            ui.menu_button("Map", |ui| self.style.controls(ui));
-        }
+    }
+    pub fn controls(&mut self, ui: &mut egui::Ui) {
         let label = self.locked.map_or_else(
             || format!("Auto · {}", self.scale.label()),
             |s| s.label().into(),

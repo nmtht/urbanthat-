@@ -48,6 +48,9 @@ const BANDS: [Ink; 3] = [
 const FLOW: Ink = Ink::from_rgb(197, 34, 98);
 const ROUTE: Ink = Ink::from_rgb(240, 110, 24);
 impl Access {
+    pub fn cancel_pending(&mut self) {
+        self.pending = None;
+    }
     pub fn demo(&mut self) {
         self.open = true;
         self.stale = true;
