@@ -29,11 +29,11 @@ def check_invalid_json(tmp):
         assert json.loads(key.read_bytes()) == []
 
     with patch.object(osm.time, "sleep"), patch.object(osm, "urlopen", side_effect=[
-            response(b'{"elements":'), response(b'{}'), response(b"<html>")]):
+            response(b'{"elements":'), response(b'{}'), response(b"<html><title>Proxy failure</title>")]):
         try:
             job.get("bad")
         except ValueError as exc:
-            assert "HTML/XML" in str(exc) and "HTTP 200" in str(exc)
+            assert "Proxy failure" in str(exc) and "HTML/XML" in str(exc) and "HTTP 200" in str(exc)
         else:
             raise AssertionError("Invalid response was accepted")
         assert not (tmp / osm.hashlib.sha256(b"bad").hexdigest()).exists()
@@ -42,6 +42,34 @@ def check_invalid_json(tmp):
             osm, "urlopen", side_effect=[response(b" "), response(b"[]")]) as send:
         assert osm.search("test") == osm.search("test") == []
         assert send.call_count == 2
+
+
+def check_site_map(tmp):
+    spec = dict(path=str(tmp/"site.utproject"), box=[47.1815,53.1129,47.2415,53.1489],
+                layers=["Places","Main roads","Local streets"],site_map=True)
+    data = {"elements":[
+        dict(type="node",id=1,lon=47.20,lat=53.13,tags={"place":"town","name":"Тест"}),
+        dict(type="node",id=2,lon=47.21,lat=53.14),
+        dict(type="node",id=3,lon=47.22,lat=53.13),
+        dict(type="way",id=1,nodes=[1,2],tags={"highway":"primary"}),
+        dict(type="way",id=2,nodes=[2,3],tags={"highway":"residential"}),
+        dict(type="way",id=3,nodes=[1,2,3,1],tags={"building":"yes"})]}
+    with patch.object(osm,"request",return_value=data) as req:
+        result = osm.create(spec)
+        assert not result["empty"]
+        meta = json.loads((Path(result["path"])/"manifest.json").read_text())
+        assert len(meta["layers"])==4 and len(meta["places"])==1
+        assert req.call_count==1 and req.call_args.args[0].startswith("https://api.openstreetmap.org/")
+        site = osm.SiteMap(tmp/"site.utproject.cache",spec["box"])
+        assert [len(list(site.fetch(None,name,None))) for name in osm.FILTERS]==[1,1,0,0,1,1,0]
+        assert req.call_count==1
+        try:
+            osm.SiteMap(tmp,[47,53,48,54])
+        except ValueError as exc:
+            assert "4.1" in str(exc)
+        else:
+            raise AssertionError("Oversized extract")
+        assert req.call_count==1
 
 
 def check_gateway(tmp):
@@ -119,6 +147,7 @@ def check(tmp):
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check_invalid_json(Path(tmp))
+        check_site_map(Path(tmp))
         check_gateway(Path(tmp))
         check(Path(tmp))
     print("OSM fixture verified")

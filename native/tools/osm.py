@@ -1,5 +1,7 @@
 """OSM worker embedded by the Territory editor."""
 import hashlib
+import re
+from urllib.parse import urlsplit
 from http.client import IncompleteRead
 import json
 import math
@@ -78,6 +80,12 @@ def request(url, data=None):
         except (json.JSONDecodeError, UnicodeError) as exc:
             kind = "empty response" if not raw.strip() else (
                 "HTML/XML instead of JSON" if raw.lstrip().startswith(b"<") else "invalid or truncated JSON")
+            title = re.search(rb"<title[^>]*>([^<]{1,160})</title>", raw[:4096], re.I)
+            if title:
+                kind += " · " + " ".join(title[1].decode("utf8","replace").split())[:80]
+            final_host = urlsplit(response.geturl()).hostname if hasattr(response,"geturl") else req.host
+            if final_host and final_host != req.host:
+                kind += f" · redirected to {final_host}"
             raise InvalidReply(f"{info} · {kind} ({len(raw)} bytes)") from exc
 
 
@@ -156,10 +164,11 @@ class Download:
                 return elements
             except InvalidReply as exc:
                 if attempt == 2:
-                    raise ValueError(f"{self.layer} · {exc}. Retry with the same path or check proxy settings.") from exc
+                    raise ValueError(f"{self.layer} · {exc}. For a small site try OSM map instead of Overpass.") from exc
                 if attempt == 0:
                     self.server = 1-self.server
                 else:
+                    self.server = 0
                     use_get = True
                 print(f"{self.layer} · invalid response · retry on {SERVERS[self.server]}", flush=True)
                 time.sleep(3*(attempt+1))
@@ -179,6 +188,7 @@ class Download:
                     if attempt==0:
                         self.server = 1-self.server
                     else:
+                        self.server = 0
                         use_get = True
                 pause = max(10*(attempt+1),int(delay or 0))
                 print(f"{self.layer} · HTTP {exc.code} · retry on {SERVERS[self.server]} in {pause}s",flush=True)
@@ -206,6 +216,61 @@ class Download:
                     raise ValueError(f"{layer}: reduce extent. {exc}")
         for sub in halves(box):
             yield from self.fetch(region,layer,sub,depth+1)
+
+
+class SiteMap:
+    """One explicit, small editing extent. Never tile the main OSM API."""
+    def __init__(self, cache, box):
+        w,s,e,n = box
+        if max((e-w)*111.32*math.cos(math.radians((s+n)/2)), (n-s)*111.132)>4.1 or (e-w)*(n-s)>0.25:
+            raise ValueError("OSM map supports a single site up to 4.1 km. Reduce the area.")
+        url = "https://api.openstreetmap.org/api/0.6/map.json?bbox="+",".join(map(str,box))
+        key = cache/hashlib.sha256(url.encode()).hexdigest()
+        self.items = cached(key,elements_ok)
+        if self.items is None:
+            print("Downloading one site · api.openstreetmap.org",flush=True)
+            try:
+                reply = request(url)
+            except (HTTPError,Split,InvalidReply,URLError) as exc:
+                if isinstance(exc,Split) or getattr(exc,"code",None)==400:
+                    raise ValueError("OSM map size limit. Select a smaller site.") from exc
+                raise ValueError(f"OSM map · {exc}") from exc
+            if not isinstance(reply,dict) or not elements_ok(reply.get("elements")):
+                raise ValueError("OSM map · invalid response")
+            self.items = reply["elements"]
+            store_json(key,self.items)
+        self.nodes = {item["id"]:item for item in self.items if item["type"]=="node"}
+
+    def fetch(self,region,layer,box):
+        # Use the same tag patterns as the selective Overpass requests.
+        rule = FILTERS[layer]
+        if layer=="Buildings":
+            key,pattern = "building",None
+        else:
+            key,pattern = re.search(r'\["([^"]+)"[~=]"([^"]+)"',rule).groups()
+        for item in self.items:
+            if item["type"] not in ("node","way"):
+                continue
+            if layer!="Services" and not rule.startswith(item["type"]+"["):
+                continue
+            value = item.get("tags",{}).get(key,"")
+            if layer=="Buildings":
+                if not value or value=="no":
+                    continue
+            elif not re.fullmatch(pattern,value):
+                continue
+            if item["type"]=="node":
+                yield item
+                continue
+            points = [self.nodes.get(ref) for ref in item["nodes"]]
+            if not points or None in points:
+                raise ValueError("OSM map · incomplete way geometry")
+            if layer=="Services":
+                center = {k:(min(p[k] for p in points)+max(p[k] for p in points))/2
+                          for k in ("lon","lat")}
+                yield dict(item,center=center)
+            else:
+                yield dict(item,geometry=points)
 
 
 def feature(item,layer,region):
@@ -255,7 +320,7 @@ def create(spec):
             raise ValueError(f"{layer}: select a smaller area (up to {limit} km)")
     cache = out.with_name(out.name+".cache")
     cache.mkdir(exist_ok=True)
-    job = Download(cache)
+    job = (SiteMap(cache,(w,s,e,n)) if spec.get("site_map") and spec["layers"] else Download(cache))
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tmp = Path(tmp)
         inputs = []
@@ -293,7 +358,7 @@ def create(spec):
         build(root,inputs,None)
         (root/"region.geojson").write_text(region.ExportToJson())
         (root/"OSM.txt").write_text("© OpenStreetMap contributors · ODbL 1.0\nhttps://www.openstreetmap.org/copyright\n"+
-            time.strftime("%Y-%m-%d")+"\n"+str(spec["layers"])+"\nEmpty: "+str(empty),encoding="utf8")
+            time.strftime("%Y-%m-%d")+"\n"+("OSM map" if spec.get("site_map") else "Overpass")+"\n"+str(spec["layers"])+"\nEmpty: "+str(empty),encoding="utf8")
         root.rename(out)
         return {"path":str(out),"empty":empty}
 

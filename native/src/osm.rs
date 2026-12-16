@@ -26,6 +26,7 @@ pub struct Wizard {
     results: Vec<Value>,
     choice: usize,
     manual: String,
+    site_map: bool,
     area: Option<[f64; 4]>,
     drag: Option<Pos2>,
     selected: Option<[bool; 7]>,
@@ -319,6 +320,7 @@ impl Wizard {
         }
         if ui.button("Pilot · Nikolayevka, Ulyanovsk · 4 km").clicked() {
             self.manual = PILOT.into();
+            self.site_map = true;
             self.area = None;
             self.query.clear();
             self.results.clear();
@@ -458,6 +460,16 @@ impl Wizard {
                 ui.label("Select up to 277 km");
             }
         }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.site_map, false, "Overpass");
+            ui.selectable_value(&mut self.site_map, true, "OSM map");
+        });
+        if self.site_map {
+            ui.small("One site up to 4.1 km · downloads a full map extract, then filters locally.");
+            if size > 4.1 {
+                ui.label("Reduce the area or choose Overpass.");
+            }
+        }
         ui.label("Boundary included");
         let selected = self
             .selected
@@ -497,7 +509,10 @@ impl Wizard {
         }
         if ui
             .add_enabled(
-                extent.is_some() && size <= 277. && !self.path.trim().is_empty(),
+                extent.is_some()
+                    && size <= 277.
+                    && (!self.site_map || size <= 4.1)
+                    && !self.path.trim().is_empty(),
                 egui::Button::new("Create territory"),
             )
             .clicked()
@@ -508,6 +523,7 @@ impl Wizard {
                 .filter(|(i, _)| selected[*i])
                 .map(|(_, n)| n)
                 .collect::<Vec<_>>());
+            spec["site_map"] = json!(self.site_map);
             spec["path"] = json!(self.path.trim());
             self.start(spec);
             ui.ctx().request_repaint();
