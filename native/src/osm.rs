@@ -158,6 +158,25 @@ fn sizes([w, s, e, n]: [f64; 4]) -> [f64; 2] {
         (n - s) * 111.132,
     ]
 }
+// Approximate 4 × 4 km extent centred on GeoNames 521966.
+const PILOT: &str = "47.1815, 53.1129, 47.2415, 53.1489";
+
+fn new_package(stem: &str) -> String {
+    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
+    for i in 1..=1000 {
+        let name = if i == 1 {
+            stem.to_string()
+        } else {
+            format!("{stem}-{i}")
+        };
+        let path = home.join(format!("{name}.utproject"));
+        if !path.exists() {
+            return path.to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
 fn parse_box(text: &str) -> Option<[f64; 4]> {
     let b: [f64; 4] = text
         .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
@@ -298,6 +317,15 @@ impl Wizard {
                 self.manual.clear()
             }
         }
+        if ui.button("Pilot · Nikolayevka, Ulyanovsk · 4 km").clicked() {
+            self.manual = PILOT.into();
+            self.area = None;
+            self.query.clear();
+            self.results.clear();
+            self.selected = Some([true, true, false, false, true, false, false]);
+            self.path = new_package("Nikolayevka");
+            self.status.clear();
+        }
         ui.small("Or enter west, south, east, north · WGS 84");
         let mut paste = false;
         ui.horizontal(|ui| {
@@ -414,7 +442,17 @@ impl Wizard {
         ui.separator();
         let [x, y] = extent.map(sizes).unwrap_or_default();
         let size = x.max(y);
-        if extent.is_some() {
+        if let Some([w, s, e, n]) = extent {
+            let lat = (s + n) / 2.;
+            let lon = (w + e) / 2.;
+            let zoom = (15.0 / size.max(0.01)).log2().floor() as i32 + 12;
+            ui.hyperlink_to(
+                format!("Check centre on OSM · {lat:.4}, {lon:.4}"),
+                format!(
+                    "https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map={}/{lat}/{lon}",
+                    zoom.clamp(2, 19)
+                ),
+            );
             ui.strong(format!("{x:.1} × {y:.1} km"));
             if size > 277. {
                 ui.label("Select up to 277 km");
@@ -446,8 +484,7 @@ impl Wizard {
             );
         }
         if self.path.is_empty() {
-            self.path =
-                std::env::var("HOME").unwrap_or_else(|_| ".".into()) + "/Territory.utproject";
+            self.path = new_package("Territory");
         }
         ui.label("New package path");
         ui.text_edit_singleline(&mut self.path);
@@ -507,4 +544,12 @@ fn pasted_coordinates_with_line_breaks() {
     assert_eq!(parse_box("47.195, 53.575, 47.215, 53.585\r\n"), bbox);
     assert_eq!(parse_box("47.195\t53.575\n47.215;53.585"), bbox);
     assert_eq!(parse_box("47.195 53.575 47.215 53.585 0"), None);
+}
+
+#[test]
+fn pilot_contains_nikolayevka() {
+    let bbox = parse_box(PILOT).unwrap();
+    let [w, s, e, n] = bbox;
+    assert!(w < 47.21153 && e > 47.21153 && s < 53.1309 && n > 53.1309);
+    assert!(sizes(bbox).iter().all(|d| (3.9..4.1).contains(d)));
 }

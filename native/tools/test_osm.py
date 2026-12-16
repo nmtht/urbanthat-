@@ -78,6 +78,14 @@ def check_gateway(tmp):
 def check(tmp):
     spec = dict(path=str(tmp/"demo.utproject"),box=[47.,53.,47.2,53.1],
                 layers=["Places","Main roads"])
+    with patch.object(osm.Download, "fetch", return_value=[]):
+        try:
+            osm.create(spec)
+        except ValueError as exc:
+            assert "No OSM features" in str(exc)
+        else:
+            raise AssertionError("Unexpected empty package")
+        assert not Path(spec["path"]).exists()
     queries = []
     def reply(url, body):
         q = parse_qs(body.decode())["data"][0]

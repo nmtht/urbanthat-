@@ -198,7 +198,8 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         project.autosave=false;
         return;
     }
-    if !acceptance.preview || std::env::args().any(|a|a=="--terrain-test") {
+    if !acceptance.preview {orbit.distance=740.;}
+    if std::env::args().any(|a|a=="--terrain-test") {
         import.terrain=TerrainProject::demo();
         import.terrain_revision=import.terrain_revision.wrapping_add(1);
         orbit.distance=740.;

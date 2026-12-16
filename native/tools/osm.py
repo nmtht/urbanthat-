@@ -285,6 +285,8 @@ def create(spec):
                 write(layer,rows)
             else:
                 empty.append(layer)
+        if empty and len(empty)==len(spec["layers"]):
+            raise ValueError(f"No OSM features in {', '.join(empty)}. Check the centre on OSM, enlarge the area or select Local streets. No package saved.")
         print("Building offline atlas",flush=True)
         root = tmp/"package"
         root.mkdir()
