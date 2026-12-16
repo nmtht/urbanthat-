@@ -37,6 +37,7 @@ impl Scale {
 }
 #[derive(Resource, Default)]
 pub struct Atlas {
+    pub browser: crate::territory::Browser,
     pub desk: Desk,
     pub previous: Desk,
     style: MapStyle,
@@ -213,6 +214,7 @@ impl Atlas {
             let v = (p - orbit.target.xz()) * px;
             screen.center() + egui::vec2(v.x, v.y)
         };
+        self.browser.paint(&paint,&import.link,import.origin,px,project);
         let theme = self.style.theme;
         let analysis = matches!(theme, Theme::Density | Theme::Green);
         let visible = |bit| plan.layer_mask & bit != 0;
@@ -383,6 +385,7 @@ impl Atlas {
                 },
             ));
         }
+        if self.desk==Desk::Territory {rows.clear();}
         let panel = crate::design::free_corner(
             clip,
             egui::vec2(150., 70. + rows.len() as f32 * 20.),
@@ -515,7 +518,7 @@ impl Atlas {
         paint.text(
             start + egui::vec2(12., 10.),
             egui::Align2::LEFT_TOP,
-            theme.title().to_uppercase(),
+            if self.desk==Desk::Territory {"TERRITORY".into()}else{theme.title().to_uppercase()},
             font.clone(),
             INK,
         );
@@ -539,7 +542,7 @@ impl Atlas {
         paint.text(
             origin - egui::vec2(0., 3.),
             egui::Align2::LEFT_BOTTOM,
-            format!("{m} m"),
+            if m>=1000. {format!("{} km",m/1000.)}else{format!("{m} m")},
             font,
             INK,
         );

@@ -38,6 +38,7 @@ pub const COMMANDS: &[Command] = &[
         "Architecture",
         "архитектура фасад facade massing roof",
     ),
+    Command(Go(Territory), "Territory", "территория район gis"),
     Command(Go(Map), "Master plan", "карта генплан cartography"),
     Command(Go(Analytics), "Analytics", "аналитика статистика"),
     Command(Plan(PlanTool::Select), "Select", "выбрать V"),
@@ -90,8 +91,8 @@ impl Action {
             Report(_) => Analytics,
             Access | Walk(_) | Layer(_) => Map,
             Plan(PlanTool::Boundary) if !matches!(current, Site | Map | Zones) => Site,
-            Plan(PlanTool::Vertex) if matches!(current, Architecture | Analytics) => Site,
-            Plan(PlanTool::Select) if current == Analytics => Site,
+            Plan(PlanTool::Vertex) if matches!(current, Architecture | Analytics | Territory) => Site,
+            Plan(PlanTool::Select) if matches!(current, Analytics | Territory) => Site,
             Plan(PlanTool::Select | PlanTool::Vertex | PlanTool::Boundary)
             | Remove
             | Materials
@@ -161,7 +162,7 @@ fn glyph(a: Action) -> &'static [&'static [(i8, i8)]] {
             &[(4, 7), (4, 10)],
             &[(7, 6), (7, 9)],
         ],
-        Go(Map) | Import => &[
+        Go(Territory) | Go(Map) | Import => &[
             &[
                 (1, 4),
                 (6, 1),

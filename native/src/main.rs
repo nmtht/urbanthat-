@@ -8,6 +8,7 @@ mod rendering;
 mod appearance;
 use appearance::Appearance;
 mod design;
+mod territory;
 mod editor;
 use editor::*;
 mod junction;
@@ -178,6 +179,11 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         orbit.distance=38.;orbit.pitch=0.83;orbit.target=Vec3::ZERO;
         project.autosave=false;return;
     }
+    if let Some(path)=std::env::args().find_map(|s|s.strip_prefix("--territory=").map(str::to_owned)){
+        atlas.desk=Desk::Territory;atlas.locked=Some(Scale::Plan);
+        atlas.browser.open(path,&mut import,&mut orbit);
+        return;
+    }
     if std::env::args().any(|a|a=="--atlas-demo"||a=="--district-demo"||a=="--access-demo"){
         seed_atlas(&mut plan,&mut streets);
         orbit.distance=if std::env::args().any(|a|a=="--atlas-demo"){1300.}else{560.};
@@ -245,10 +251,10 @@ fn camera(studio:Res<rendering::Studio>,atlas:Res<Atlas>,mut orbit:ResMut<Orbit>
         if import.map_open||streets.ui_blocked{continue}
         let r=buttons.pressed(MouseButton::Right);let mid=buttons.pressed(MouseButton::Middle);
         if !top&&((r&&(!shift&&!command||shift&&command))||(mid&&option)){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
-        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,30000.);}
+        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,if top{600000.}else{30000.});}
         else if mid||r&&(shift||top){let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
     }
-    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,30000.);}}
+    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,if top{600000.}else{30000.});}}
     if !import.map_open&&!streets.keyboard_blocked&&!command{
         let mut v=Vec3::ZERO;
         if keys.pressed(KeyCode::KeyW){v-=back;}if keys.pressed(KeyCode::KeyS){v+=back;}if keys.pressed(KeyCode::KeyA){v-=right;}if keys.pressed(KeyCode::KeyD){v+=right;}

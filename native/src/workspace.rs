@@ -10,15 +10,17 @@ pub enum Desk {
     Architecture,
     Map,
     Analytics,
+    Territory,
 }
 use Desk::*;
-const COLORS: [Ink; 6] = [
+const COLORS: [Ink; 7] = [
     Ink::from_rgb(91, 183, 158),
     Ink::from_rgb(107, 162, 226),
     Ink::from_rgb(231, 171, 94),
     Ink::from_rgb(217, 118, 146),
     Ink::from_rgb(160, 139, 220),
     Ink::from_rgb(92, 185, 198),
+    Ink::from_rgb(105,105,255),
 ];
 impl Desk {
     pub fn title(self) -> &'static str {
@@ -29,6 +31,7 @@ impl Desk {
             Architecture => "Architecture",
             Map => "Master plan",
             Analytics => "Analytics",
+            Territory => "Territory",
         }
     }
     pub fn navigation(self, ui: &mut egui::Ui) -> Option<Self> {

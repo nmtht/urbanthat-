@@ -1,0 +1,418 @@
+use crate::Orbit;
+use bevy::prelude::*;
+use bevy_egui::egui::{self, Color32 as Ink};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+};
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Style {
+    id: usize,
+    visible: bool,
+    color: [u8; 3],
+    opacity: u8,
+}
+#[derive(Serialize, Deserialize, Clone)]
+struct View {
+    name: String,
+    target: [f32; 2],
+    distance: f32,
+    styles: Vec<Style>,
+}
+#[derive(Default, Serialize, Deserialize, Clone)]
+pub struct Link {
+    path: String,
+    styles: Vec<Style>,
+    views: Vec<View>,
+}
+#[derive(Deserialize)]
+struct Layer {
+    name: String,
+    bounds: [f64; 4],
+    count: u64,
+    raster: bool,
+    tiles: HashSet<String>,
+}
+#[derive(Deserialize)]
+struct Place {
+    name: String,
+    layer: usize,
+    xy: [f64; 2],
+    attrs: BTreeMap<String, String>,
+}
+#[derive(Deserialize)]
+struct Catalog {
+    version: u32,
+    origin: [f64; 2],
+    size: f32,
+    layers: Vec<Layer>,
+    places: Vec<Place>,
+}
+#[derive(Default)]
+pub struct Browser {
+    path: String,
+    loaded: String,
+    catalog: Option<Catalog>,
+    error: String,
+    query: String,
+    title: String,
+    textures: HashMap<String, egui::TextureHandle>,
+}
+fn local([lat, lon]: [f64; 2], [x, y]: [f64; 2]) -> Vec2 {
+    Vec2::new(
+        ((x - lon) * 111320. * lat.to_radians().cos()) as f32,
+        ((lat - y) * 111132.) as f32,
+    )
+}
+fn go(o: &mut Orbit, p: Vec2, d: f32) {
+    o.target = Vec3::new(p.x, 0., p.y);
+    o.distance = d.clamp(4., 600000.);
+}
+impl Catalog {
+    fn read(path: &str) -> Result<Self, String> {
+        let data =
+            std::fs::read(Path::new(path).join("manifest.json")).map_err(|e| e.to_string())?;
+        let c: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        if c.version != 1
+            || !(1.0..=300000.).contains(&c.size)
+            || c.layers.is_empty()
+            || c.origin[0].abs() > 89.
+            || c.origin[1].abs() > 180.
+            || c.places.iter().any(|p| p.layer >= c.layers.len())
+        {
+            return Err("Invalid or incompatible territory package".into());
+        }
+        Ok(c)
+    }
+    fn overview(&self, o: &mut Orbit) {
+        go(o, Vec2::ZERO, self.size * 1.55)
+    }
+}
+impl Browser {
+    pub fn open(&mut self, path: String, state: &mut crate::ImportState, o: &mut Orbit) {
+        self.path = path.clone();
+        match Catalog::read(&path) {
+            Ok(c) => {
+                if state.origin.is_some_and(|p| p != c.origin) {
+                    self.error = "Different project origin. Open a new project first.".into();
+                    return;
+                }
+                let palette = [
+                    [101, 158, 138],
+                    [105, 105, 255],
+                    [204, 84, 119],
+                    [65, 148, 191],
+                ];
+                if state.link.styles.len() == c.layers.len() && state.origin == Some(c.origin) {
+                    state.link.path = path.clone();
+                } else {
+                    state.link = Link {
+                        path: path.clone(),
+                        views: vec![],
+                        styles: c
+                            .layers
+                            .iter()
+                            .enumerate()
+                            .map(|(id, l)| Style {
+                                id,
+                                visible: true,
+                                color: if l.raster { [255; 3] } else { palette[id % 4] },
+                                opacity: if l.raster { 85 } else { 168 },
+                            })
+                            .collect(),
+                    };
+                }
+                state.origin = Some(c.origin);
+                c.overview(o);
+                self.loaded = path;
+                self.catalog = Some(c);
+                self.textures.clear();
+                self.error.clear();
+            }
+            Err(e) => self.error = e,
+        }
+    }
+    pub fn tools(&mut self, ui: &mut egui::Ui, state: &mut crate::ImportState, o: &mut Orbit) {
+        ui.strong("Offline atlas");
+        ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Path to .utproject"));
+        if ui.button("Open package").clicked() {
+            self.open(self.path.trim().to_owned(), state, o)
+        }
+        if !self.error.is_empty() {
+            ui.colored_label(Ink::from_rgb(205, 81, 75), &self.error);
+        }
+        let Some(c) = &self.catalog else { return };
+        if ui.button("District overview").clicked() {
+            c.overview(o)
+        }
+        ui.separator();
+        ui.strong("Saved views");
+        ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("View name"));
+        let link = &mut state.link;
+        if ui
+            .add_enabled(
+                !self.title.trim().is_empty(),
+                egui::Button::new("+ Save view"),
+            )
+            .clicked()
+        {
+            link.views.push(View {
+                name: std::mem::take(&mut self.title),
+                target: o.target.xz().to_array(),
+                distance: o.distance,
+                styles: link.styles.clone(),
+            })
+        }
+        link.views.retain(|v| {
+            ui.horizontal(|ui| {
+                if ui.button(&v.name).clicked() {
+                    go(o, v.target.into(), v.distance);
+                    link.styles = v.styles.clone()
+                }
+                !ui.small_button("×").clicked()
+            })
+            .inner
+        });
+    }
+    pub fn inspector(&mut self, ui: &mut egui::Ui, link: &mut Link, o: &mut Orbit) {
+        let Some(c) = &self.catalog else {
+            ui.label("Prepare GeoPackage, GeoJSON, CSV or GeoTIFF with tools/territory.py, then open the package folder.");
+            return;
+        };
+        ui.label(format!(
+            "{:.1} km  ·  {} layers  ·  {} places",
+            c.size / 1000.,
+            c.layers.len(),
+            c.places.len()
+        ));
+        ui.small("Layers · top first");
+        let mut swap = None;
+        let len = link.styles.len();
+        for (i, s) in link.styles.iter_mut().enumerate().rev() {
+            let Some(l) = c.layers.get(s.id) else {
+                continue;
+            };
+            ui.push_id(s.id, |ui| {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut s.visible, "");
+                    ui.color_edit_button_srgb(&mut s.color);
+                    ui.label(&l.name)
+                        .on_hover_text(format!("{} records", l.count));
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("Fit").clicked() {
+                        let [w, e, b, t] = l.bounds;
+                        let a = local(c.origin, [w, t]);
+                        let b = local(c.origin, [e, b]);
+                        go(
+                            o,
+                            (a + b) * 0.5,
+                            (a - b).abs().max_element().max(800.) * 1.55,
+                        )
+                    }
+                    if ui.small_button("↑").clicked() && i + 1 < len {
+                        swap = Some((i, i + 1))
+                    }
+                    if ui.small_button("↓").clicked() && i > 0 {
+                        swap = Some((i, i - 1))
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut s.opacity, 0..=255)
+                            .show_value(false)
+                            .text("Opacity"),
+                    );
+                });
+                ui.separator();
+            });
+        }
+        if let Some((a, b)) = swap {
+            link.styles.swap(a, b)
+        }
+        ui.strong("Places");
+        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search by name"));
+        let q = self.query.to_lowercase();
+        for (id, p) in c
+            .places
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.name.to_lowercase().contains(&q))
+            .take(50)
+        {
+            ui.push_id(id, |ui| {
+                if ui.button(&p.name).clicked() {
+                    go(o, local(c.origin, p.xy), 2400.)
+                }
+                ui.collapsing("Attributes", |ui| {
+                    for (k, v) in &p.attrs {
+                        ui.label(format!("{k} · {v}"));
+                    }
+                });
+            });
+        }
+    }
+    pub fn paint(
+        &mut self,
+        p: &egui::Painter,
+        link: &Link,
+        origin: Option<[f64; 2]>,
+        px: f32,
+        project: impl Fn(Vec2) -> egui::Pos2,
+    ) {
+        if self.loaded != link.path {
+            self.loaded = link.path.clone();
+            self.path = self.loaded.clone();
+            self.textures.clear();
+            self.error.clear();
+            self.catalog = if self.path.is_empty() {
+                None
+            } else {
+                match Catalog::read(&self.path) {
+                    Ok(c) => Some(c),
+                    Err(e) => {
+                        self.error = e;
+                        None
+                    }
+                }
+            };
+        }
+        let Some(c) = &self.catalog else { return };
+        if origin != Some(c.origin) {
+            self.error = "Project origin changed".into();
+            return;
+        }
+        let mut n = if c.size * px > 2800. {
+            16
+        } else if c.size * px > 720. {
+            4
+        } else {
+            1
+        };
+        // Fall back to a coarser level before visible tiles exceed 96 MiB of RGBA.
+        let layers = link.styles.iter().filter(|s| s.visible).count();
+        while n > 1 {
+            let span = c.size * px / n as f32;
+            let count = |v: f32| ((v / span).ceil() as usize + 1).min(n as usize);
+            if layers * count(p.clip_rect().width()) * count(p.clip_rect().height()) <= 96 {
+                break;
+            }
+            n /= 4;
+        }
+        let step = c.size / n as f32;
+        let mut visible = HashSet::new();
+        let mut budget = 8;
+        for s in link.styles.iter().filter(|s| s.visible) {
+            let Some(l) = c.layers.get(s.id) else {
+                continue;
+            };
+            let [r, g, b] = s.color;
+            let tint = Ink::from_rgba_unmultiplied(r, g, b, s.opacity);
+            for y in 0..n {
+                for x in 0..n {
+                    let a = Vec2::new(x as f32, y as f32) * step - Vec2::splat(c.size / 2.);
+                    let rect = egui::Rect::from_min_max(project(a), project(a + Vec2::splat(step)));
+                    if !rect.intersects(p.clip_rect()) {
+                        continue;
+                    }
+                    let key = format!("{}-{n}-{x}-{y}", s.id);
+                    if !l.tiles.contains(&key) {
+                        continue;
+                    }
+                    if visible.len() >= 96 {
+                        self.error = "Tile limit reached. Hide some layers.".into();
+                        continue;
+                    }
+                    visible.insert(key.clone());
+                    if !self.textures.contains_key(&key) {
+                        if budget == 0 {
+                            p.ctx().request_repaint();
+                            continue;
+                        }
+                        budget -= 1;
+                        let file = Path::new(&self.loaded).join(format!("{key}.png"));
+                        let Ok(img) = image::open(file) else {
+                            self.error = format!("Missing tile {key}");
+                            continue;
+                        };
+                        if img.width() != 512 || img.height() != 512 {
+                            continue;
+                        }
+                        self.textures.insert(
+                            key.clone(),
+                            p.ctx().load_texture(
+                                &key,
+                                egui::ColorImage::from_rgba_unmultiplied(
+                                    [512, 512],
+                                    &img.to_rgba8(),
+                                ),
+                                egui::TextureOptions::LINEAR,
+                            ),
+                        );
+                    }
+                    p.image(
+                        self.textures[&key].id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                        tint,
+                    );
+                }
+            }
+        }
+        self.textures.retain(|k, _| visible.contains(k));
+        let mut occupied = Vec::new();
+        for place in &c.places {
+            let pt = project(local(c.origin, place.xy));
+            if !p.clip_rect().contains(pt) {
+                continue;
+            }
+            let Some(s) = link
+                .styles
+                .iter()
+                .find(|s| s.id == place.layer && s.visible && s.opacity > 0)
+            else {
+                continue;
+            };
+            let [r, g, b] = s.color;
+            p.circle_filled(pt, 4., Ink::from_rgba_unmultiplied(r, g, b, s.opacity));
+            let pos = pt + egui::vec2(7., 0.);
+            let galley = p.layout_no_wrap(
+                place.name.clone(),
+                egui::FontId::proportional(13.),
+                Ink::from_black_alpha(s.opacity),
+            );
+            let rect = egui::Align2::LEFT_CENTER
+                .anchor_size(pos, galley.size())
+                .expand(2.);
+            if occupied.iter().any(|r| rect.intersects(*r)) {
+                continue;
+            }
+            occupied.push(rect);
+            p.rect_filled(rect, 2., Ink::from_white_alpha(s.opacity));
+            p.galley(rect.min + egui::vec2(2., 2.), galley, Ink::BLACK);
+        }
+    }
+}
+
+#[test]
+fn municipal_coordinates_and_views() {
+    let point = local([53., 47.], [47.001, 53.001]);
+    assert!((point.x - 66.99).abs() < 0.1 && (point.y + 111.132).abs() < 0.01);
+    let mut link = Link::default();
+    link.views.push(View {
+        name: "Центр".into(),
+        target: point.to_array(),
+        distance: 55000.,
+        styles: vec![Style {
+            id: 3,
+            color: [10, 99, 201],
+            visible: false,
+            opacity: 88,
+        }],
+    });
+    let saved = serde_json::to_string(&link).unwrap();
+    let loaded: Link = serde_json::from_str(&saved).unwrap();
+    assert_eq!(loaded.views[0].target, point.to_array());
+    assert_eq!(loaded.views[0].styles[0].opacity, 88);
+    assert_eq!(loaded.views[0].name, "Центр");
+}

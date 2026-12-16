@@ -6,12 +6,13 @@ use std::sync::{mpsc,Mutex};
 #[derive(Component)]pub struct CityGeometry;
 #[derive(Resource)]
 pub struct ImportState{
+    pub link:crate::territory::Link,
     pub terrain:TerrainProject,pub terrain_revision:u64,pub terrain_editor:TerrainEditor,
     input:String,receiver:Option<Mutex<mpsc::Receiver<Result<(f64,f64,Osm),String>>>>,status:String,
     pub origin:Option<[f64;2]>,pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState{fn default()->Self{Self{terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+impl Default for ImportState{fn default()->Self{Self{link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
 impl ImportState{pub fn cancel_pending(&mut self){self.terrain_editor.cancel_pending();self.receiver=None;self.map_open=false;self.tile_rx=None;}}
 fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
 fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
@@ -364,7 +365,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
-    if atlas.desk!=Desk::Analytics{
+    if !matches!(atlas.desk,Desk::Analytics|Desk::Territory){
         if atlas.map() && atlas.desk!=Desk::Map{
             atlas.previous=atlas.desk;
             atlas.desk=Desk::Map;
@@ -389,6 +390,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if desk==Desk::Territory{atlas.browser.tools(ui,&mut state,&mut orbit);return}
         if desk==Desk::Analytics{
             section(ui,"REPORT");
             for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
@@ -435,12 +437,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if next!=atlas.desk{
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
-                if next==Desk::Map{atlas.locked=Some(Scale::Plan);}
+                if matches!(next,Desk::Map|Desk::Territory){atlas.locked=Some(Scale::Plan);}
                 else if next==Desk::Architecture && atlas.locked==Some(Scale::District){atlas.locked=Some(Scale::Street);}
                 else if next!=Desk::Analytics && (atlas.map()||atlas.locked==Some(Scale::Plan)){
                     atlas.locked=Some(if next==Desk::Architecture{Scale::Street}else{Scale::District});
                 }
-                if next!=Desk::Map && next!=Desk::Analytics{atlas.previous=next;}
+                if !matches!(next,Desk::Map|Desk::Analytics|Desk::Territory){atlas.previous=next;}
                 let tab=plan.stats_tab;
                 atlas.desk=next;plan.enter(&mut streets,next);
                 if next==Desk::Analytics{plan.stats_tab=tab;}
@@ -492,6 +494,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         ui.add_space(8.);
         ui.heading(desk.title());
         ui.separator();
+        if desk==Desk::Territory{egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit));return}
         if !report && !atlas.access.open && desk!=Desk::Site {
             ui.horizontal(|ui|{
                 ui.selectable_value(&mut plan.stats_open,false,"Properties");
