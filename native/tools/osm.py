@@ -1,5 +1,6 @@
 """OSM worker embedded by the Territory editor."""
 import hashlib
+from http.client import IncompleteRead
 import json
 import math
 from pathlib import Path
@@ -29,13 +30,55 @@ class Split(Exception):
     pass
 
 
+class InvalidReply(Exception):
+    pass
+
+
+def cached(path, valid):
+    try:
+        if time.time()-path.stat().st_mtime < 86400:
+            value = json.loads(path.read_bytes())
+            if valid(value):
+                return value
+    except (FileNotFoundError, UnicodeError, json.JSONDecodeError):
+        pass
+    return None
+
+
+def store_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf8") as tmp:
+        json.dump(value, tmp, ensure_ascii=False)
+    Path(tmp.name).replace(path)
+
+
+def elements_ok(items):
+    return isinstance(items, list) and all(
+        isinstance(item, dict) and item.get("type") in ("node", "way", "relation")
+        and isinstance(item.get("id"), int) for item in items)
+
+
+def hits_ok(items):
+    return isinstance(items, list) and all(
+        isinstance(item, dict) and isinstance(item.get("geojson"), dict)
+        and "type" in item["geojson"] and "display_name" in item for item in items)
+
+
 def request(url, data=None):
-    req = Request(url, data, {"User-Agent": AGENT})
+    req = Request(url, data, {"User-Agent": AGENT, "Accept": "application/json", "Accept-Encoding": "identity"})
     with urlopen(req, timeout=55) as response:
-        raw = response.read(8*1024*1024+1)
+        info = f"{req.host} · HTTP {response.status} · {response.headers.get('Content-Type','unknown')}"
+        try:
+            raw = response.read(8*1024*1024+1)
+        except IncompleteRead as exc:
+            raise InvalidReply(f"{info} · interrupted download") from exc
         if len(raw) > 8*1024*1024:
             raise Split("Response exceeds 8 MiB")
-        return json.loads(raw)
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, UnicodeError) as exc:
+            kind = "empty response" if not raw.strip() else (
+                "HTML/XML instead of JSON" if raw.lstrip().startswith(b"<") else "invalid or truncated JSON")
+            raise InvalidReply(f"{info} · {kind} ({len(raw)} bytes)") from exc
 
 
 def search(query):
@@ -44,12 +87,19 @@ def search(query):
     cache = Path.home()/".urbanthat"/"boundaries"
     cache.mkdir(parents=True,exist_ok=True)
     file = cache/hashlib.sha256(params.encode()).hexdigest()
-    if file.exists() and time.time()-file.stat().st_mtime<86400:
-        hits = json.loads(file.read_text())
-    else:
-        time.sleep(1.1)
-        hits = request("https://nominatim.openstreetmap.org/search?"+params)
-        file.write_text(json.dumps(hits))
+    hits = cached(file, hits_ok)
+    if hits is None:
+        for attempt in range(2):
+            time.sleep(1.1 + attempt)
+            try:
+                hits = request("https://nominatim.openstreetmap.org/search?"+params)
+                if not hits_ok(hits):
+                    raise InvalidReply("Nominatim · unexpected search response")
+                store_json(file, hits)
+                break
+            except InvalidReply as exc:
+                if attempt:
+                    raise ValueError(f"{exc}. Try entering coordinates directly.") from exc
     return [dict(name=h["display_name"], geometry=h["geojson"])
             for h in hits if h["geojson"]["type"] in ("Polygon", "MultiPolygon")]
 
@@ -81,8 +131,9 @@ class Download:
         split = key.with_suffix(".split")
         if split.exists() and time.time()-split.stat().st_mtime < 86400:
             raise Split("Previously oversized fragment")
-        if key.exists() and time.time()-key.stat().st_mtime < 86400:
-            return json.loads(key.read_text())
+        saved = cached(key, elements_ok)
+        if saved is not None:
+            return saved
         data = urlencode({"data":query})
         use_get = False
         for attempt in range(3):
@@ -96,15 +147,22 @@ class Download:
             self.next = time.monotonic()+2
             try:
                 reply = request(url+"?"+data) if use_get else request(url,data.encode())
-                if reply.get("remark"):
+                if isinstance(reply, dict) and reply.get("remark"):
                     raise Split(reply["remark"])
+                if not isinstance(reply, dict) or not elements_ok(reply.get("elements")):
+                    raise InvalidReply(f"{host} · missing or invalid OSM elements")
                 elements = reply["elements"]
-                if not isinstance(elements,list):
-                    raise ValueError("Invalid Overpass response")
-                temp = key.with_suffix(".part")
-                temp.write_text(json.dumps(elements,ensure_ascii=False),encoding="utf8")
-                temp.replace(key)
+                store_json(key, elements)
                 return elements
+            except InvalidReply as exc:
+                if attempt == 2:
+                    raise ValueError(f"{self.layer} · {exc}. Retry with the same path or check proxy settings.") from exc
+                if attempt == 0:
+                    self.server = 1-self.server
+                else:
+                    use_get = True
+                print(f"{self.layer} · invalid response · retry on {SERVERS[self.server]}", flush=True)
+                time.sleep(3*(attempt+1))
             except Split:
                 split.touch()
                 raise

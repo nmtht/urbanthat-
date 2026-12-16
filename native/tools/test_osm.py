@@ -7,6 +7,43 @@ from urllib.parse import parse_qs
 import osm
 
 
+def check_invalid_json(tmp):
+    from io import BytesIO
+
+    def response(body):
+        r = BytesIO(body)
+        r.status = 200
+        r.headers = {"Content-Type": "text/html" if body.startswith(b"<") else "application/json"}
+        return r
+
+    key = tmp / osm.hashlib.sha256(b"broken").hexdigest()
+    key.write_bytes(b"")
+    with patch.object(osm.time, "sleep"), patch.object(osm, "urlopen", side_effect=[
+            response(b""), response(b"<html>Gateway error</html>"),
+            response(b'{"elements":[]}')]) as send:
+        job = osm.Download(tmp)
+        assert job.get("broken") == []
+        assert job.get("broken") == [] and send.call_count == 3
+        assert send.call_args_list[0].args[0].host != send.call_args_list[1].args[0].host
+        assert send.call_args.args[0].get_method() == "GET"
+        assert json.loads(key.read_bytes()) == []
+
+    with patch.object(osm.time, "sleep"), patch.object(osm, "urlopen", side_effect=[
+            response(b'{"elements":'), response(b'{}'), response(b"<html>")]):
+        try:
+            job.get("bad")
+        except ValueError as exc:
+            assert "HTML/XML" in str(exc) and "HTTP 200" in str(exc)
+        else:
+            raise AssertionError("Invalid response was accepted")
+        assert not (tmp / osm.hashlib.sha256(b"bad").hexdigest()).exists()
+
+    with patch.object(osm.Path, "home", return_value=tmp), patch.object(osm.time, "sleep"), patch.object(
+            osm, "urlopen", side_effect=[response(b" "), response(b"[]")]) as send:
+        assert osm.search("test") == osm.search("test") == []
+        assert send.call_count == 2
+
+
 def check_gateway(tmp):
     def error(code):
         return osm.HTTPError("https://example.invalid",code,"Unavailable",{},None)
@@ -73,6 +110,7 @@ def check(tmp):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        check_invalid_json(Path(tmp))
         check_gateway(Path(tmp))
         check(Path(tmp))
     print("OSM fixture verified")
