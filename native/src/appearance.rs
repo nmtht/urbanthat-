@@ -3,7 +3,7 @@ use bevy_egui::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 use std::{io::ErrorKind, path::PathBuf};
 
-const DEFAULT_ACCENT: [u8; 3] = [39, 196, 168];
+const DEFAULT_ACCENT: [u8; 3] = [105, 105, 255];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -22,6 +22,8 @@ struct Preferences {
     float_properties: bool,
     theme: Theme,
     accent: [u8; 3],
+    #[serde(default)]
+    palette_version: u8,
 }
 
 impl Default for Preferences {
@@ -33,6 +35,7 @@ impl Default for Preferences {
             float_properties: false,
             theme: Theme::Light,
             accent: DEFAULT_ACCENT,
+            palette_version: 1,
         }
     }
 }
@@ -55,6 +58,17 @@ fn preferences_path() -> PathBuf {
         .join("interface.json")
 }
 
+impl Preferences {
+    fn upgraded(mut self) -> Self {
+        if self.palette_version == 0 {
+            if self.accent == [39, 196, 168] {
+                self.accent = DEFAULT_ACCENT;
+            }
+            self.palette_version = 1;
+        }
+        self
+    }
+}
 impl Appearance {
     pub fn position(&self, index: usize) -> Option<egui::Pos2> {
         self.preferences.positions[index].map(|[x, y]| egui::pos2(x as f32, y as f32))
@@ -90,68 +104,49 @@ impl Appearance {
             }
         };
         Self {
-            preferences,
+            preferences: preferences.upgraded(),
             ..Self::default()
         }
     }
 
     pub fn apply(&self, ctx: &egui::Context) {
-        let (theme, mut visuals, background, text, selection_base) = match self.preferences.theme {
-            Theme::Dark => (
-                egui::Theme::Dark,
-                egui::Visuals::dark(),
-                Color32::from_rgb(24, 31, 39),
-                Color32::from_rgb(229, 237, 244),
-                48,
-            ),
-            Theme::Light => (
-                egui::Theme::Light,
-                egui::Visuals::light(),
-                Color32::from_rgb(249, 248, 244),
-                Color32::from_rgb(37, 45, 50),
-                208,
-            ),
+        let dark = self.preferences.theme == Theme::Dark;
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        let mut visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
         };
-        ctx.set_theme(theme);
+        let neutral = |light, dark_value| Color32::from_gray(if dark { dark_value } else { light });
+        let background = neutral(255, 32);
+        let text = neutral(32, 255);
+        let [r, g, b] = self.preferences.accent;
+        let accent = Color32::from_rgb(r, g, b);
         visuals.override_text_color = Some(text);
         visuals.panel_fill = background;
         visuals.window_fill = background;
-        let dark = theme == egui::Theme::Dark;
-        visuals.extreme_bg_color = if dark {
-            Color32::from_rgb(14, 20, 27)
-        } else {
-            Color32::WHITE
-        };
-        visuals.widgets.inactive.bg_fill = if dark {
-            Color32::from_rgb(40, 51, 63)
-        } else {
-            Color32::from_rgb(235, 235, 229)
-        };
+        visuals.extreme_bg_color = neutral(246, 24);
+        visuals.faint_bg_color = neutral(249, 38);
+        visuals.code_bg_color = neutral(246, 40);
+        visuals.widgets.inactive.bg_fill = neutral(244, 47);
         visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
-        visuals.widgets.hovered.weak_bg_fill = if dark {
-            Color32::from_rgb(53, 72, 85)
-        } else {
-            Color32::from_rgb(217, 229, 224)
-        };
-        if !dark {
-            visuals.window_fill = Color32::from_rgb(255, 254, 250);
-            visuals.widgets.noninteractive.bg_stroke =
-                egui::Stroke::new(1_f32, Color32::from_rgb(214, 216, 210));
-            visuals.window_stroke = visuals.widgets.noninteractive.bg_stroke;
-            visuals.hyperlink_color = Color32::from_rgb(16, 101, 110);
-            visuals.widgets.active.bg_fill = Color32::from_rgb(194, 221, 210);
-        }
+        visuals.widgets.hovered.bg_fill = neutral(232, 58);
+        visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1_f32, neutral(225, 63));
+        visuals.window_stroke = visuals.widgets.noninteractive.bg_stroke;
         visuals.window_rounding = egui::Rounding::same(10.);
-        visuals.faint_bg_color =
-            Color32::from_gray(if theme == egui::Theme::Dark { 15 } else { 243 });
-        // Tint the selection so the theme's text stays legible at either end of the RGB range.
-        let [r, g, b] = self
-            .preferences
-            .accent
-            .map(|channel| ((2 * selection_base + u16::from(channel)) / 3) as u8);
-        visuals.selection.bg_fill = Color32::from_rgb(r, g, b);
-        visuals.selection.stroke = egui::Stroke::new(1.0_f32, text);
-
+        // Keep labels neutral and use the exact accent on marks and outlines.
+        let tint = |channel: u8| ((u16::from(channel) + 4 * u16::from(background.r())) / 5) as u8;
+        visuals.selection.bg_fill = Color32::from_rgb(tint(r), tint(g), tint(b));
+        visuals.selection.stroke = egui::Stroke::new(1.5_f32, accent);
+        visuals.widgets.active.bg_fill = visuals.selection.bg_fill;
+        visuals.widgets.active.weak_bg_fill = visuals.selection.bg_fill;
+        visuals.widgets.active.bg_stroke = visuals.selection.stroke;
+        visuals.hyperlink_color = neutral(48, 240);
         let mut style = (*ctx.style()).clone();
         visuals.numeric_color_space = style.visuals.numeric_color_space;
         style.visuals = visuals;
@@ -182,8 +177,8 @@ impl Appearance {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Theme");
-                        ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Dark");
-                        ui.selectable_value(&mut self.preferences.theme, Theme::Light, "Paper");
+                        ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Graphite");
+                        ui.selectable_value(&mut self.preferences.theme, Theme::Light, "White");
                     });
                     ui.separator();
                     ui.strong("Panel layout");
@@ -230,5 +225,41 @@ impl Appearance {
                 .map(|error| format!("Could not save interface settings: {error}"));
             ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn surfaces_and_accent() {
+        let ctx = egui::Context::default();
+        let mut app = Appearance::default();
+        for (theme, byte) in [(Theme::Light, 255), (Theme::Dark, 32)] {
+            app.preferences.theme = theme;
+            app.apply(&ctx);
+            let style = ctx.style();
+            assert_eq!(style.visuals.panel_fill, Color32::from_gray(byte));
+            assert_eq!(style.visuals.window_fill, style.visuals.panel_fill);
+            assert_eq!(
+                style.visuals.selection.stroke.color,
+                Color32::from_rgb(105, 105, 255)
+            );
+        }
+    }
+    #[test]
+    fn legacy_default_and_custom_preferences() {
+        let read = |s: &str| {
+            serde_json::from_str::<Preferences>(s)
+                .unwrap()
+                .upgraded()
+                .accent
+        };
+        assert_eq!(read(r#"{"accent":[39,196,168]}"#), DEFAULT_ACCENT);
+        assert_eq!(read(r#"{"accent":[47,17,18]}"#), [47, 17, 18]);
+        assert_eq!(
+            read(r#"{"accent":[39,196,168],"palette_version":1}"#),
+            [39, 196, 168]
+        );
     }
 }

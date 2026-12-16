@@ -310,26 +310,10 @@ pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
         );
     }
     let color = ui.visuals().text_color();
-    let icon = if let Go(d) = cmd.0 {
-        if ui.visuals().dark_mode {
-            [
-                Ink::from_rgb(99, 216, 185),
-                Ink::LIGHT_BLUE,
-                Ink::GOLD,
-                Ink::LIGHT_RED,
-                Ink::from_rgb(193, 165, 248),
-                Ink::from_rgb(94, 198, 214),
-            ][d as usize]
-        } else {
-            [
-                Ink::from_rgb(29, 107, 79),
-                Ink::from_rgb(47, 97, 163),
-                Ink::from_rgb(149, 88, 9),
-                Ink::from_rgb(158, 46, 87),
-                Ink::from_rgb(93, 62, 151),
-                Ink::from_rgb(20, 103, 127),
-            ][d as usize]
-        }
+    let icon = if selected {
+        let mark = Rect::from_min_size(r.left_top() + vec2(0., 4.), vec2(3., r.height() - 8.));
+        p.rect_filled(mark, 1.5, accent(ui));
+        accent(ui)
     } else {
         color
     };
@@ -499,11 +483,7 @@ pub fn panel(
 }
 
 fn accent(ui: &Ui) -> Ink {
-    if ui.visuals().dark_mode {
-        Ink::from_rgb(99, 216, 185)
-    } else {
-        Ink::from_rgb(12, 111, 98)
-    }
+    ui.visuals().selection.stroke.color
 }
 fn card(ui: &mut Ui, w: f32, h: f32, on: bool, label: &str) -> (Rect, bool) {
     let (r, response) = ui.allocate_exact_size(vec2(w, h), Sense::click());

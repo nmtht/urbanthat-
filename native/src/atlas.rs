@@ -53,7 +53,7 @@ pub struct Massing;
 #[derive(Component)]
 pub struct StreetDetail;
 
-const PAPER: Ink = Ink::from_rgb(251, 250, 246);
+const PAPER: Ink = Ink::WHITE;
 const INK: Ink = Ink::from_rgb(56, 53, 88);
 const ACCENT: Ink = Ink::from_rgb(199, 40, 112);
 const USES: [(LandUse, Ink); 6] = [
