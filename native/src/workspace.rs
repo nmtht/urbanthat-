@@ -100,7 +100,7 @@ impl Planning {
         ui.add_space(10.);
         ui.separator();
         ui.small("PROJECT TOTALS");
-        ui.label(egui::RichText::new(value).size(23.).strong());
+        ui.label(egui::RichText::new(value).font(crate::appearance::medium(24.)));
         ui.small(sub);
         if ui
             .selectable_label(self.stats_open, "Charts & breakdown")
@@ -277,7 +277,7 @@ impl Planning {
                             .circle_filled(r.center(), 3.5, COLORS[[2, 3, 4, 0][i]]);
                         ui.small(label);
                     });
-                    ui.label(egui::RichText::new(value).size(19.).strong());
+                    ui.label(egui::RichText::new(value).font(crate::appearance::medium(19.)));
                 });
         }
     }
@@ -315,6 +315,8 @@ mod tests {
     #[test]
     fn reports_render_with_empty_and_nonempty_data() {
         let ctx = egui::Context::default();
+        crate::editor::configure_workspace_fonts(&ctx);
+        Appearance::default().apply(&ctx);
         let mut p = Planning::default();
         let streets = StreetEditor::default();
         for n in [0., 100.] {

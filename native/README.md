@@ -140,9 +140,9 @@ This is the foundation pass, not a completed P0 architecture. Persistent domain 
 
 ## Offline visual starter and workspace refresh
 
-Default builds omit the legacy tree and scanned photo pack. Build with `--features photo-starter` to embed and install it, then choose Photo materials and enable tree models. The sources remain in Git for compatibility. The default executable includes the two interface fonts. Distribute the release executable and licensing notices without the starter data or the Cargo target directory. No photo download is required.
+Default builds omit the legacy tree and scanned photo pack. Build with `--features photo-starter` to embed and install it, then choose Photo materials and enable tree models. The sources remain in Git for compatibility. The default executable includes the interface fonts and logo typeface. Distribute the release executable and licensing notices without the starter data or the Cargo target directory. No photo download is required.
 
-Open the italic urban that! logo to access New, Open, Save, Save As, Recover, Import, Undo/Redo and preferences. Only transient path/confirmation dialogs remain. The UI uses Manrope and KaTeX Main Italic (Computer Modern style) for the logo.
+Open the italic urban that! logo to access New, Open, Save, Save As, Recover, Import, Undo/Redo and preferences. Only transient path/confirmation dialogs remain. Main labels use IBM Plex Sans, measurements use IBM Plex Mono, and the UI retains KaTeX Main Italic (Computer Modern style) for the logo.
 
 Run normally:
 ```sh
@@ -161,4 +161,4 @@ Normal launches still begin empty. The visual test disables recovery autosave. T
 ### Starter credits
 - Photographic texture source: Poly Haven, CC0 1.0, https://polyhaven.com/license. Asphalt 02, Brick Wall 001, White Stucco and Concrete Wall 008 are re-encoded copies documented in https://github.com/roszhan2684/california-drive/blob/main/ASSET_LICENSES.md . Aerial Grass Rock and Concrete Floor Worn 001 maps are copies from https://github.com/OmniTender-Systems/game-visual-assets/tree/main/vendor/polyhaven .
 - Optimized tree geometry and foliage atlas: Poly Haven Tree Small 02, converted and released CC0 by Heaven3D, https://github.com/lolgg313/Heaven3D/blob/main/packages/tropical_islands/ASSETS_LICENSE.md . The embedded NPZ is converted to ordinary glTF; the alpha atlas is reconstructed from binary parts.
-- Typography: Manrope and EB Garamond (SIL OFL 1.1); KaTeX Main Italic (see bundled licenses).
+- Typography: IBM Plex Sans, IBM Plex Mono and EB Garamond (SIL OFL 1.1); KaTeX Main Italic (see bundled licenses).

@@ -205,7 +205,7 @@ pub fn diagram(ui:&mut egui::Ui,p:&mut Profile)->bool{
         ui.painter().rect_filled(r.shrink(0.5),2.,fill);
         if r.width()>36.{
             let ink=if matches!(span.kind,BandKind::Sidewalk|BandKind::Rail|BandKind::Tram){egui::Color32::BLACK}else{egui::Color32::WHITE};
-            ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,format!("{:.2}",band.width),egui::FontId::proportional(11.),ink);
+            ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,format!("{:.2}",band.width),egui::FontId::monospace(11.),ink);
         }
         if hit.hovered()||hit.dragged(){
             hint=Some(format!("{} · {:.2} m",span.kind.label(),band.width));
@@ -264,14 +264,29 @@ pub fn initialize_workspace_style(
     }
 }
 
-fn configure_workspace_fonts(ctx:&egui::Context){
-    let mut fonts=egui::FontDefinitions::default();
-    fonts.font_data.insert("manrope".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/Manrope.ttf")).into());
-    fonts.font_data.insert("computer-modern".into(),egui::FontData::from_static(include_bytes!("../assets/starter/fonts/ComputerModern-Italic.ttf")).into());
-    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0,"manrope".into());
-    fonts.families.insert(egui::FontFamily::Name("brand".into()),vec!["computer-modern".into(),"manrope".into()]);
+pub(crate) fn configure_workspace_fonts(ctx: &egui::Context) {
+    use egui::FontFamily::{Monospace, Name, Proportional};
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, data) in [
+        ("plex", include_bytes!("../assets/starter/fonts/IBMPlexSans-Regular.ttf").as_slice()),
+        ("medium", include_bytes!("../assets/starter/fonts/IBMPlexSans-Medium.ttf").as_slice()),
+        ("semibold", include_bytes!("../assets/starter/fonts/IBMPlexSans-SemiBold.ttf").as_slice()),
+        ("mono", include_bytes!("../assets/starter/fonts/IBMPlexMono-Regular.ttf").as_slice()),
+        ("computer-modern", include_bytes!("../assets/starter/fonts/ComputerModern-Italic.ttf").as_slice()),
+    ] {
+        fonts.font_data.insert(name.into(), egui::FontData::from_static(data).into());
+    }
+    // Preserve egui's symbol coverage for shortcuts, arrows and technical units.
+    fonts.families.entry(Proportional).or_default().insert(0, "plex".into());
+    fonts.families.entry(Monospace).or_default().splice(0..0, ["mono".into(), "plex".into()]);
+    for (family, face) in [("medium","medium"), ("semibold","semibold"), ("brand","computer-modern")] {
+        let mut stack = fonts.families[&Proportional].clone();
+        stack.insert(0, face.into());
+        fonts.families.insert(Name(family.into()), stack);
+    }
     ctx.set_fonts(fonts);
 }
+
 pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>){
     let ctx=contexts.ctx_mut();
     poll_terrain(&mut state,&mut orbit);
@@ -512,7 +527,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
             ui.heading(if selected.is_some(){"Street inspector"}else{"New street"});
             let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("{len:.1} m centerline"));streets.streets[i].profile.clone()}else{ui.small("Default profile for drawing tools");streets.default_profile.clone()};
-            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).size(30.).strong());ui.small("Total right-of-way");let resized=diagram(ui,&mut profile);
+            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).font(crate::appearance::medium(30.)));ui.small("Total right-of-way");let resized=diagram(ui,&mut profile);
             if street_profile_ui(ui,&mut profile)||resized{if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
             if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}
         });

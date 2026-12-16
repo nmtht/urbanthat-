@@ -69,6 +69,10 @@ impl Preferences {
         self
     }
 }
+pub fn medium(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("medium".into()))
+}
+
 impl Appearance {
     pub fn position(&self, index: usize) -> Option<egui::Pos2> {
         self.preferences.positions[index].map(|[x, y]| egui::pos2(x as f32, y as f32))
@@ -153,16 +157,17 @@ impl Appearance {
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.spacing.button_padding = egui::vec2(9.0, 6.0);
         style.spacing.interact_size.y = 28.0;
-        for (text_style, size) in [
-            (egui::TextStyle::Body, 13.0),
-            (egui::TextStyle::Button, 13.0),
-            (egui::TextStyle::Small, 11.0),
-            (egui::TextStyle::Heading, 19.0),
-        ] {
-            style
-                .text_styles
-                .insert(text_style, egui::FontId::proportional(size));
-        }
+        use egui::{FontId, TextStyle};
+        style.text_styles.extend([
+            (TextStyle::Body, FontId::proportional(14.)),
+            (TextStyle::Button, medium(14.)),
+            (TextStyle::Small, FontId::proportional(12.)),
+            (TextStyle::Monospace, FontId::monospace(13.)),
+            (
+                TextStyle::Heading,
+                FontId::new(19., egui::FontFamily::Name("semibold".into())),
+            ),
+        ]);
         ctx.set_style(style);
     }
 

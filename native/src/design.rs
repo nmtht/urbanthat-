@@ -331,7 +331,7 @@ pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
         r.left_center() + vec2(34., 0.),
         Align2::LEFT_CENTER,
         cmd.1,
-        FontId::proportional(13.),
+        crate::appearance::medium(14.),
         color,
     );
     res.on_hover_text(cmd.1)
