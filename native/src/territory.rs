@@ -1,3 +1,4 @@
+mod cartography;
 use crate::Orbit;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32 as Ink};
@@ -16,6 +17,8 @@ struct Style {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct View {
+    #[serde(default, skip_serializing_if = "cartography::Options::empty")]
+    map: cartography::Options,
     name: String,
     target: [f32; 2],
     distance: f32,
@@ -23,6 +26,8 @@ struct View {
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "cartography::Options::empty")]
+    map: cartography::Options,
     path: String,
     styles: Vec<Style>,
     views: Vec<View>,
@@ -52,6 +57,7 @@ struct Catalog {
 }
 #[derive(Default)]
 pub struct Browser {
+    vectors: cartography::Map,
     wizard: crate::osm::Wizard,
     path: String,
     loaded: String,
@@ -92,6 +98,18 @@ impl Catalog {
     }
 }
 impl Browser {
+    pub fn legend(&self, link: &Link) -> Vec<(&str, Ink)> {
+        if !link.map.legend || link.path.is_empty() {
+            return vec![];
+        }
+        self.vectors
+            .legend
+            .iter()
+            .rev()
+            .take(12)
+            .map(|(n, c)| (n.as_str(), *c))
+            .collect()
+    }
     pub fn open(&mut self, path: String, state: &mut crate::ImportState, o: &mut Orbit) {
         self.path = path.clone();
         match Catalog::read(&path) {
@@ -110,6 +128,7 @@ impl Browser {
                     state.link.path = path.clone();
                 } else {
                     state.link = Link {
+                        map: default(),
                         path: path.clone(),
                         views: vec![],
                         styles: c
@@ -120,13 +139,14 @@ impl Browser {
                                 id,
                                 visible: true,
                                 color: if l.raster { [255; 3] } else { palette[id % 4] },
-                                opacity: if l.raster { 85 } else { 168 },
+                                opacity: if l.raster { 85 } else { 245 },
                             })
                             .collect(),
                     };
                 }
                 state.origin = Some(c.origin);
                 c.overview(o);
+                self.vectors = cartography::Map::load(&path, &c);
                 self.loaded = path;
                 self.catalog = Some(c);
                 self.textures.clear();
@@ -174,6 +194,7 @@ impl Browser {
             .clicked()
         {
             link.views.push(View {
+                map: link.map.clone(),
                 name: std::mem::take(&mut self.title),
                 target: o.target.xz().to_array(),
                 distance: o.distance,
@@ -184,6 +205,7 @@ impl Browser {
             ui.horizontal(|ui| {
                 if ui.button(&v.name).clicked() {
                     go(o, v.target.into(), v.distance);
+                    link.map = v.map.clone();
                     link.styles = v.styles.clone()
                 }
                 !ui.small_button("×").clicked()
@@ -213,7 +235,10 @@ impl Browser {
             c.layers.len(),
             c.places.len()
         ));
+        self.vectors.controls(ui, link, c, o);
+        ui.separator();
         ui.small("Layers · top first");
+        let mut custom = None;
         let mut swap = None;
         let len = link.styles.len();
         for (i, s) in link.styles.iter_mut().enumerate().rev() {
@@ -223,7 +248,25 @@ impl Browser {
             ui.push_id(s.id, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.visible, "");
-                    ui.color_edit_button_srgb(&mut s.color);
+                    if self.vectors.has(s.id) {
+                        let mut rgb = link
+                            .map
+                            .paint(
+                                &Style {
+                                    opacity: 255,
+                                    ..s.clone()
+                                },
+                                cartography::kind(&l.name),
+                            )
+                            .to_array()[..3]
+                            .try_into()
+                            .unwrap();
+                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                            custom = Some((s.id, rgb));
+                        }
+                    } else {
+                        ui.color_edit_button_srgb(&mut s.color);
+                    }
                     ui.label(&l.name)
                         .on_hover_text(format!("{} records", l.count));
                 });
@@ -250,8 +293,30 @@ impl Browser {
                             .text("Opacity"),
                     );
                 });
+                if self.vectors.has(s.id) {
+                    link.map.layer(ui, s.id, cartography::kind(&l.name));
+                } else {
+                    ui.small("Tiles");
+                }
                 ui.separator();
             });
+        }
+        if let Some((id, rgb)) = custom {
+            for s in &mut link.styles {
+                if s.id == id {
+                    s.color = rgb;
+                } else if self.vectors.has(s.id) {
+                    let tint = link.map.paint(
+                        &Style {
+                            opacity: 255,
+                            ..s.clone()
+                        },
+                        cartography::kind(&c.layers[s.id].name),
+                    );
+                    s.color = [tint.r(), tint.g(), tint.b()];
+                }
+            }
+            link.map.theme = 6;
         }
         if let Some((a, b)) = swap {
             link.styles.swap(a, b)
@@ -285,17 +350,23 @@ impl Browser {
         origin: Option<[f64; 2]>,
         px: f32,
         project: impl Fn(Vec2) -> egui::Pos2,
+        overlays: &[egui::Rect],
+        active: bool,
     ) {
         if self.loaded != link.path {
             self.loaded = link.path.clone();
             self.path = self.loaded.clone();
             self.textures.clear();
             self.error.clear();
+            self.vectors = default();
             self.catalog = if self.path.is_empty() {
                 None
             } else {
                 match Catalog::read(&self.path) {
-                    Ok(c) => Some(c),
+                    Ok(c) => {
+                        self.vectors = cartography::Map::load(&self.path, &c);
+                        Some(c)
+                    }
                     Err(e) => {
                         self.error = e;
                         None
@@ -327,11 +398,24 @@ impl Browser {
         }
         let step = c.size / n as f32;
         let mut visible = HashSet::new();
+        let mut frame = self.vectors.begin(p, px, overlays, active);
         let mut budget = 8;
         for s in link.styles.iter().filter(|s| s.visible) {
             let Some(l) = c.layers.get(s.id) else {
                 continue;
             };
+            if s.opacity == 0 {
+                continue;
+            }
+            if self.vectors.has(s.id) {
+                self.vectors
+                    .draw(&mut frame, p, &project, px, s, l, &link.map);
+                continue;
+            }
+            self.vectors.legend.push((
+                l.name.clone(),
+                Ink::from_rgb(s.color[0], s.color[1], s.color[2]),
+            ));
             let [r, g, b] = s.color;
             let tint = Ink::from_rgba_unmultiplied(r, g, b, s.opacity);
             for y in 0..n {
@@ -386,8 +470,32 @@ impl Browser {
             }
         }
         self.textures.retain(|k, _| visible.contains(k));
+        if active {
+            let height = 70.
+                + if link.map.legend {
+                    self.vectors.legend.len().min(12) as f32 * 20.
+                } else {
+                    0.
+                };
+            frame.reserved.push(crate::design::free_corner(
+                p.clip_rect(),
+                egui::vec2(150., height),
+                overlays,
+                false,
+            ));
+            frame.reserved.push(crate::design::free_corner(
+                p.clip_rect(),
+                egui::vec2(40., 40.),
+                &frame.reserved,
+                true,
+            ));
+        }
+        self.vectors.finish(frame, p);
         let mut occupied = Vec::new();
         for place in &c.places {
+            if self.vectors.has(place.layer) || !link.map.labels {
+                continue;
+            }
             let pt = project(local(c.origin, place.xy));
             if !p.clip_rect().contains(pt) {
                 continue;
@@ -426,6 +534,7 @@ fn municipal_coordinates_and_views() {
     assert!((point.x - 66.99).abs() < 0.1 && (point.y + 111.132).abs() < 0.01);
     let mut link = Link::default();
     link.views.push(View {
+        map: default(),
         name: "Центр".into(),
         target: point.to_array(),
         distance: 55000.,

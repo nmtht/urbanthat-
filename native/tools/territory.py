@@ -15,7 +15,7 @@ ogr.UseExceptions()
 gdal.SetCacheMax(128 << 20)
 
 
-def build(root, paths, fallback):
+def build(root, paths, fallback, *, osm_sources=False):
     layers, places, sources = [], [], []
     db = ogr.GetDriverByName("GPKG").CreateDataSource(str(root / "data.gpkg"))
     geo = osr.SpatialReference()
@@ -69,6 +69,17 @@ def build(root, paths, fallback):
             out.CommitTransaction()
             if not out.GetFeatureCount():
                 raise ValueError(f"{path}: empty layer {layer.GetName()}")
+            # Portable WGS84 geometry for the native renderer. OSM packages
+            # already carry normalized GeoJSON, so avoid duplicating them.
+            if not osm_sources:
+                out.ResetReading()
+                with (root/f"vector-{idx}.geojson").open("w",encoding="utf8") as stream:
+                    stream.write('{"type":"FeatureCollection","features":[')
+                    for j,feature in enumerate(out):
+                        if j:
+                            stream.write(',')
+                        stream.write(feature.ExportToJson())
+                    stream.write(']}')
             sources.append((out, None))
             layers.append(dict(source=str(Path(src).relative_to(root)),name=layer.GetName(),bounds=out.GetExtent(),raster=False,
                                count=out.GetFeatureCount(),crs=ref.ExportToWkt()))

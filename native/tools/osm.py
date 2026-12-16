@@ -355,7 +355,7 @@ def create(spec):
         print("Building offline atlas",flush=True)
         root = tmp/"package"
         root.mkdir()
-        build(root,inputs,None)
+        build(root,inputs,None,osm_sources=True)
         (root/"region.geojson").write_text(region.ExportToJson())
         (root/"OSM.txt").write_text("© OpenStreetMap contributors · ODbL 1.0\nhttps://www.openstreetmap.org/copyright\n"+
             time.strftime("%Y-%m-%d")+"\n"+("OSM map" if spec.get("site_map") else "Overpass")+"\n"+str(spec["layers"])+"\nEmpty: "+str(empty),encoding="utf8")

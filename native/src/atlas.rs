@@ -214,7 +214,7 @@ impl Atlas {
             let v = (p - orbit.target.xz()) * px;
             screen.center() + egui::vec2(v.x, v.y)
         };
-        self.browser.paint(&paint,&import.link,import.origin,px,project);
+        self.browser.paint(&paint,&import.link,import.origin,px,project,overlays,self.desk==Desk::Territory);
         let theme = self.style.theme;
         let analysis = matches!(theme, Theme::Density | Theme::Green);
         let visible = |bit| plan.layer_mask & bit != 0;
@@ -385,7 +385,7 @@ impl Atlas {
                 },
             ));
         }
-        if self.desk==Desk::Territory {rows.clear();}
+        if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);}
         let panel = crate::design::free_corner(
             clip,
             egui::vec2(150., 70. + rows.len() as f32 * 20.),

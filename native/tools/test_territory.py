@@ -40,6 +40,11 @@ def check(folder):
     meta = json.loads((root/"manifest.json").read_text())
     assert meta["places"][0]["attrs"]["name"] == "Лесное"
     assert all(l["tiles"] for l in meta["layers"])
+    def vector(idx):
+        return json.loads((root/f"vector-{idx}.geojson").read_text())["features"]
+    assert abs(vector(2)[0]["geometry"]["coordinates"][1][0]-47.14)<1e-8
+    assert len(vector(1)[0]["geometry"]["coordinates"])==2
+    assert vector(3)[0]["properties"]["name"]=="Лесное"
     db = ogr.Open(str(root/"data.gpkg"))
     assert db.GetLayerByName("layer_3").GetNextFeature()["population"] == "400"
     f = db.GetLayerByName("layer_2").GetNextFeature()
