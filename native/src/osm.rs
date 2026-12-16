@@ -31,8 +31,56 @@ pub struct Wizard {
     path: String,
     status: String,
     job: Option<Job>,
+    started: Option<std::time::Instant>,
     searching: bool,
     progress: Arc<Mutex<String>>,
+}
+fn interpreter() -> Result<String, String> {
+    let explicit = std::env::var("URBANTHAT_PYTHON")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let mut candidates = vec!["python3".to_owned()];
+    if let Ok(home) = std::env::var("HOME") {
+        for base in ["miniforge3", "miniconda3", "anaconda3", ".conda"] {
+            candidates.push(format!("{home}/{base}/envs/urban-gis/bin/python"));
+        }
+    }
+    for path in [
+        "/opt/homebrew/Caskroom/miniforge/base/envs/urban-gis/bin/python",
+        "/opt/anaconda3/envs/urban-gis/bin/python",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/usr/bin/python3",
+    ] {
+        candidates.push(path.into());
+    }
+    if let Some(path) = explicit {
+        candidates = vec![path];
+    }
+    for path in candidates {
+        if Command::new(&path)
+            .args(["-c", "import numpy; from osgeo import ogr, gdal, osr"])
+            .output()
+            .is_ok_and(|r| r.status.success())
+        {
+            return Ok(path);
+        }
+    }
+    Err("Python with GDAL and NumPy was not found. Activate urban-gis and set URBANTHAT_PYTHON to its Python executable before launch.".into())
+}
+fn failure(msg: &str) -> String {
+    let detail = msg
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .last()
+        .unwrap_or("Import worker exited without a result");
+    if detail.contains("403") {
+        format!("Network access denied. Check proxy or network settings. {detail}")
+    } else if detail.contains("429") {
+        format!("Server request limit reached. Retry later using the same path. {detail}")
+    } else {
+        detail.to_owned()
+    }
 }
 fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
     let base = include_str!("../tools/territory.py")
@@ -40,7 +88,8 @@ fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
         .next()
         .unwrap();
     let script = format!("{base}\n{}", include_str!("../tools/osm.py"));
-    let python = std::env::var("URBANTHAT_PYTHON").unwrap_or_else(|_| "python3".into());
+    let python = interpreter()?;
+    *progress.lock().unwrap() = "Starting GIS worker…".into();
     let mut child = Command::new(python)
         .args(["-c", &script])
         .stdin(Stdio::piped())
@@ -70,7 +119,7 @@ fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
     let exit = child.wait().map_err(|e| e.to_string())?;
     let msg = errors.join().unwrap_or_default();
     if !exit.success() {
-        return Err(msg.lines().last().unwrap_or("Import failed").to_string());
+        return Err(failure(&msg));
     }
     serde_json::from_str(&last).map_err(|e| e.to_string())
 }
@@ -119,20 +168,45 @@ fn parse_box(text: &str) -> Option<[f64; 4]> {
     (w >= -180. && w < e && e <= 180. && s >= -89. && s < n && n <= 89.).then_some(b)
 }
 impl Wizard {
-    pub fn message(&self, ui: &mut egui::Ui) {
-        if !self.status.is_empty() {
-            ui.label(&self.status);
+    pub fn banner(&mut self, ctx: &egui::Context) {
+        if self.job.is_none() && self.status.is_empty() {
+            return;
+        }
+        egui::TopBottomPanel::top("territory_progress").show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Territory");
+                if self.job.is_some() {
+                    ui.spinner();
+                    ui.label(self.progress.lock().unwrap().as_str());
+                    ui.label(format!(
+                        "{} s",
+                        self.started.map_or(0, |t| t.elapsed().as_secs())
+                    ));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                } else {
+                    ui.label(&self.status);
+                    if ui.small_button("Copy").clicked() {
+                        ui.ctx().copy_text(self.status.clone());
+                    }
+                    if ui.small_button("Dismiss").clicked() {
+                        self.status.clear();
+                    }
+                }
+            });
+        });
+    }
+    pub fn open_result(&mut self, error: &str, path: &str) {
+        if !error.is_empty() {
+            self.status = format!("Saved {path}. {error}");
+        } else {
+            self.status = format!("Opened {path}  {}", self.status);
         }
     }
     fn start(&mut self, spec: Value) {
         self.searching = spec.get("query").is_some();
         self.status.clear();
-        *self.progress.lock().unwrap() = if self.searching {
-            "Searching…"
-        } else {
-            "Preparing…"
-        }
-        .into();
+        self.started = Some(std::time::Instant::now());
+        *self.progress.lock().unwrap() = "Checking Python, GDAL and NumPy…".into();
         let p = self.progress.clone();
         self.job = Some(std::thread::spawn(move || run(spec, p)));
     }
@@ -145,7 +219,12 @@ impl Wizard {
                 .join()
                 .unwrap_or_else(|_| Err("Worker stopped".into()))
             {
-                Err(msg) => self.status = msg,
+                Err(msg) => {
+                    self.status = format!(
+                        "{} failed · {msg}",
+                        if self.searching { "Search" } else { "Creation" }
+                    )
+                }
                 Ok(value) if self.searching => {
                     self.results = value.as_array().cloned().unwrap_or_default();
                     self.choice = 0;
@@ -179,8 +258,14 @@ impl Wizard {
                 .request_repaint_after(std::time::Duration::from_millis(300));
             return;
         }
-        ui.label(&self.status);
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Municipality, region"));
+        if ui
+            .add(egui::TextEdit::singleline(&mut self.query).hint_text("Municipality, region"))
+            .changed()
+            && parse_box(&self.query).is_some()
+        {
+            self.manual = std::mem::take(&mut self.query);
+            self.area = None;
+        }
         if ui
             .add_enabled(
                 !self.query.trim().is_empty(),
@@ -189,6 +274,7 @@ impl Wizard {
             .clicked()
         {
             self.start(json!({"query":self.query.trim()}));
+            ui.ctx().request_repaint();
             return;
         }
         for (i, v) in self.results.iter().enumerate() {
@@ -322,6 +408,13 @@ impl Wizard {
         }
         ui.label("New package path");
         ui.text_edit_singleline(&mut self.path);
+        if extent.is_none() {
+            ui.label("Select a boundary or enter four coordinates above.");
+        } else if size > 277. {
+            ui.label("Reduce the longest side to 277 km or less.");
+        } else if self.path.trim().is_empty() {
+            ui.label("Enter a new package path.");
+        }
         if ui
             .add_enabled(
                 extent.is_some() && size <= 277. && !self.path.trim().is_empty(),
@@ -337,6 +430,7 @@ impl Wizard {
                 .collect::<Vec<_>>());
             spec["path"] = json!(self.path.trim());
             self.start(spec);
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -347,4 +441,19 @@ fn municipal_extent() {
     assert!(parse_box("47,53,48,91").is_none());
     let g = json!({"type":"MultiPolygon","coordinates":[[[[47,53],[48,53],[48,54],[47,53]]]]});
     assert_eq!(bounds(&rings(&g)), parse_box("47, 53,48,54").unwrap());
+}
+
+#[test]
+fn territory_failure_remains_visible() {
+    let mut wizard = Wizard::default();
+    wizard.job = Some(std::thread::spawn(|| {
+        Err(failure("Tunnel connection failed: 403 Forbidden"))
+    }));
+    while !wizard.job.as_ref().unwrap().is_finished() {
+        std::thread::yield_now();
+    }
+    assert!(wizard.poll().is_none());
+    assert!(wizard.status.contains("403"));
+    wizard.poll();
+    assert!(wizard.status.contains("Creation failed"));
 }

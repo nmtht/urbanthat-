@@ -135,14 +135,20 @@ impl Browser {
             Err(e) => self.error = e,
         }
     }
-    pub fn tools(&mut self, ui: &mut egui::Ui, state: &mut crate::ImportState, o: &mut Orbit) {
+    pub fn update_wizard(
+        &mut self,
+        ctx: &egui::Context,
+        state: &mut crate::ImportState,
+        o: &mut Orbit,
+    ) {
         if let Some(path) = self.wizard.poll() {
-            self.open(path, state, o)
+            self.open(path.clone(), state, o);
+            self.wizard.open_result(&self.error, &path);
         }
+        self.wizard.banner(ctx);
+    }
+    pub fn tools(&mut self, ui: &mut egui::Ui, state: &mut crate::ImportState, o: &mut Orbit) {
         ui.toggle_value(&mut self.wizard.show, "Create territory from map");
-        if !self.wizard.show {
-            self.wizard.message(ui);
-        }
         ui.separator();
         ui.strong("Offline atlas");
         ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Path to .utproject"));

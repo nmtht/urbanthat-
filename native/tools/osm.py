@@ -164,8 +164,10 @@ def feature(item,layer,region):
 
 def create(spec):
     out = Path(spec["path"]).expanduser().resolve()
-    if out.exists() or not out.parent.is_dir():
-        raise ValueError("Choose a new package in an existing folder")
+    if out.exists():
+        raise ValueError(f"Package already exists. Choose a different name: {out}")
+    if not out.parent.is_dir():
+        raise ValueError(f"Folder not found: {out.parent}")
     region = (rectangle(spec["box"]) if "box" in spec else
               ogr.CreateGeometryFromJson(json.dumps(spec["geometry"])))
     if "box" in spec and "geometry" in spec:

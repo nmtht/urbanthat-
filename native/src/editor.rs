@@ -362,6 +362,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.small("© OpenStreetMap contributors");
         });
     });
+    if atlas.desk==Desk::Territory{atlas.browser.update_wizard(ctx,&mut state,&mut orbit);}
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
