@@ -291,6 +291,7 @@ pub(crate) fn configure_workspace_fonts(ctx: &egui::Context) {
 pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>)){
     let ctx=contexts.ctx_mut();
     poll_terrain(&mut state,&mut orbit);
+    atlas.browser.sync(&state.link);
     use crate::design::{self,Action};
     if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::K)){appearance.palette.start();}
     let mut searching=appearance.palette.open;
@@ -391,6 +392,13 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if state.link.attached(){
+            if desk==Desk::Territory && ui.button("Open site here").clicked(){command=Some(Action::Go(Desk::Site));}
+            if desk==Desk::Site{
+                if ui.button("Back to Territory").clicked(){command=Some(Action::Go(Desk::Territory));}
+                ui.checkbox(&mut atlas.browser.hide_reference,"Hide GIS outlines");
+            }
+        }
         if desk==Desk::Territory{atlas.browser.tools(ui,&mut state,&mut orbit);return}
         if desk==Desk::Analytics{
             section(ui,"REPORT");
@@ -436,6 +444,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         use Action::*;
         let next=action.target(atlas.desk);
             if next!=atlas.desk{
+                if state.link.attached(){
+                    if atlas.desk==Desk::Territory && next==Desk::Site{atlas.browser.to_site(&state,&mut orbit);}
+                    if next==Desk::Territory{atlas.browser.return_to_map(&state,&mut orbit);}
+                }
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
                 if matches!(next,Desk::Map|Desk::Territory){atlas.locked=Some(Scale::Plan);}

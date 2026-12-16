@@ -32,6 +32,9 @@ const COLORS: [[u32; 8]; 6] = [
 ];
 pub(super) fn kind(name: &str) -> usize {
     let n = name.to_lowercase();
+    if n == "farmland" {
+        return 8;
+    }
     [
         "road|дорог",
         "street|улиц",
@@ -69,6 +72,9 @@ impl Pen {
 #[serde(default)]
 pub(super) struct Options {
     pub theme: usize,
+    pub relief: crate::terrain::relief::Mode,
+    pub intensity: u8,
+    pub interval: u16,
 
     pens: BTreeMap<usize, Pen>,
     offset: BTreeMap<usize, [f32; 2]>,
@@ -82,6 +88,9 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             theme: 0,
+            relief: default(),
+            intensity: 175,
+            interval: 0,
 
             pens: default(),
             offset: default(),
@@ -99,7 +108,12 @@ impl Options {
     }
     pub fn paint(&self, s: &Style, k: usize) -> Ink {
         let [r, g, b] = if let Some(row) = COLORS.get(self.theme) {
-            let [_, r, g, b] = row[k].to_be_bytes();
+            let rgb = if k == 8 {
+                [0xd7b56e, 0xecc298, 0xd7d168, 0xbfbfbf, 0xd8bc80, 0xeaeaea][self.theme]
+            } else {
+                row[k]
+            };
+            let [_, r, g, b] = rgb.to_be_bytes();
             [r, g, b]
         } else {
             s.color
@@ -381,6 +395,10 @@ impl Map {
                 .insert(id, (start..map.objects.len()).collect());
         }
         map
+    }
+    pub fn target(&self) -> Option<Vec2> {
+        let f = self.objects.get(self.selected?)?;
+        Some((f.min + f.max) * 0.5)
     }
     pub fn has(&self, id: usize) -> bool {
         self.by_layer.contains_key(&id)
@@ -931,5 +949,97 @@ mod tests {
         let restored: Options =
             serde_json::from_slice(&serde_json::to_vec(&opts).unwrap()).unwrap();
         assert!(opts == restored);
+    }
+}
+
+impl Map {
+    // Reference strokes only. These objects must never enter street quantities or history.
+    pub fn site_reference(
+        &self,
+        c: &Catalog,
+        state: &crate::ImportState,
+        orbit: &Orbit,
+        gizmos: &mut Gizmos,
+    ) {
+        let center = orbit.target.xz();
+        let radius = (orbit.distance * 1.6).clamp(120., 3000.);
+        let window = Rect::from_center_size(
+            egui::pos2(center.x, center.y),
+            vec2(radius * 2., radius * 2.),
+        );
+        let height = |p: Vec2| {
+            state
+                .terrain
+                .height(p, state.origin)
+                .map(|h| Vec3::new(p.x, h + 0.35, p.y))
+        };
+        let opt = &state.link.map;
+        let filter = opt.filter.trim().to_lowercase();
+        let mut budget = 20000;
+        for style in state
+            .link
+            .styles
+            .iter()
+            .filter(|s| s.visible && s.opacity > 0)
+        {
+            let Some(ids) = self.by_layer.get(&style.id) else {
+                continue;
+            };
+            let k = kind(&c.layers[style.id].name);
+            let ink = opt.paint(style, k);
+            let [r, g, b, a] = ink.to_srgba_unmultiplied();
+            let color = Color::srgba_u8(r, g, b, a);
+            for &id in ids {
+                let obj = &self.objects[id];
+                if (center - center.clamp(obj.min, obj.max))
+                    .abs()
+                    .max_element()
+                    > radius
+                    || !obj.index.contains(&filter)
+                {
+                    continue;
+                }
+                for part in &obj.parts {
+                    for line in &part.paths {
+                        if part.points {
+                            if let Some(q) = height(line[0]) {
+                                gizmos.line(q, q + Vec3::Y * 8., color);
+                                budget -= 1;
+                                if budget == 0 {
+                                    return;
+                                }
+                            }
+                        }
+                        for w in line.windows(2) {
+                            let Some([a, b]) = clipped(
+                                egui::pos2(w[0].x, w[0].y),
+                                egui::pos2(w[1].x, w[1].y),
+                                window,
+                            ) else {
+                                continue;
+                            };
+                            let (a, b) = (Vec2::new(a.x, a.y), Vec2::new(b.x, b.y));
+                            let steps = if state.terrain.has_grid() {
+                                (a.distance(b) / 5.).ceil().max(1.) as usize
+                            } else {
+                                1
+                            };
+                            let mut prev = height(a);
+                            for i in 1..=steps {
+                                let next = height(a.lerp(b, i as f32 / steps as f32));
+                                if let (Some(u), Some(v)) = (prev, next) {
+                                    gizmos.line(u, v, color);
+                                }
+                                prev = next;
+                                budget -= 1;
+                                if budget == 0 {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

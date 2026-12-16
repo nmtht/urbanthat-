@@ -61,7 +61,7 @@ def check_site_map(tmp):
         assert len(meta["layers"])==4 and len(meta["places"])==1
         assert req.call_count==1 and req.call_args.args[0].startswith("https://api.openstreetmap.org/")
         site = osm.SiteMap(tmp/"site.utproject.cache",spec["box"])
-        assert [len(list(site.fetch(None,name,None))) for name in osm.FILTERS]==[1,1,0,0,1,1,0]
+        assert [len(list(site.fetch(None,name,None))) for name in osm.FILTERS]==[0,0,0,1,1,0,0,1,1,0]
         assert req.call_count==1
         try:
             osm.SiteMap(tmp,[47,53,48,54])

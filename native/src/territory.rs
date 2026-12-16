@@ -57,6 +57,8 @@ struct Catalog {
 }
 #[derive(Default)]
 pub struct Browser {
+    pub hide_reference: bool,
+    back: Option<(String, Vec3, f32, bool)>,
     vectors: cartography::Map,
     wizard: crate::osm::Wizard,
     path: String,
@@ -97,7 +99,57 @@ impl Catalog {
         go(o, Vec2::ZERO, self.size * 1.55)
     }
 }
+impl Link {
+    pub fn attached(&self) -> bool {
+        !self.path.is_empty()
+    }
+    pub fn relief(&self) -> (crate::terrain::relief::Mode, u8, u16) {
+        (self.map.relief, self.map.intensity, self.map.interval)
+    }
+}
 impl Browser {
+    pub fn sync(&mut self, link: &Link) {
+        if self.loaded != link.path {
+            self.back = None;
+            self.loaded = link.path.clone();
+            self.path = self.loaded.clone();
+            self.textures.clear();
+            self.error.clear();
+            self.vectors = default();
+            self.catalog = if self.path.is_empty() {
+                None
+            } else {
+                match Catalog::read(&self.path) {
+                    Ok(c) => {
+                        self.vectors = cartography::Map::load(&self.path, &c);
+                        Some(c)
+                    }
+                    Err(e) => {
+                        self.error = e;
+                        None
+                    }
+                }
+            };
+        }
+    }
+
+    pub fn to_site(&mut self, state: &crate::ImportState, o: &mut Orbit) {
+        self.back = Some((state.link.path.clone(), o.target, o.distance, o.top));
+        let q = self.vectors.target().unwrap_or(o.target.xz());
+        go(o, q, o.distance.clamp(80., 600.));
+        o.top = false;
+        o.target.y = state.terrain.height(q, state.origin).unwrap_or_default();
+    }
+    pub fn return_to_map(&mut self, state: &crate::ImportState, o: &mut Orbit) {
+        if let Some((path, target, distance, top)) = self.back.take() {
+            if path == state.link.path {
+                o.target = target;
+                o.distance = distance;
+                o.top = top;
+            }
+        }
+    }
+
     pub fn legend(&self, link: &Link) -> Vec<(&str, Ink)> {
         if !link.map.legend || link.path.is_empty() {
             return vec![];
@@ -118,6 +170,18 @@ impl Browser {
                     self.error = "Different project origin. Open a new project first.".into();
                     return;
                 }
+                let dem = Path::new(&path).join("terrain.tif");
+                let mut note = String::new();
+                if dem.is_file() {
+                    if state.terrain.has_grid() {
+                        note = "Existing terrain retained. Use Site to replace it.".into();
+                    } else if let Err(e) = state.terrain.package_dem(&dem.to_string_lossy()) {
+                        self.error = e;
+                        return;
+                    }
+                }
+                self.back = None;
+                state.terrain_revision = state.terrain_revision.wrapping_add(1);
                 let palette = [
                     [101, 158, 138],
                     [105, 105, 255],
@@ -150,7 +214,7 @@ impl Browser {
                 self.loaded = path;
                 self.catalog = Some(c);
                 self.textures.clear();
-                self.error.clear();
+                self.error = note;
             }
             Err(e) => self.error = e,
         }
@@ -183,6 +247,45 @@ impl Browser {
             c.overview(o)
         }
         ui.separator();
+        if let Some((low, high)) = state.terrain.elevation_range() {
+            use crate::terrain::relief::Mode::*;
+            let map = &mut state.link.map;
+            ui.strong("Relief");
+            ui.small(format!("{low:.0} – {high:.0} m"));
+            ui.horizontal_wrapped(|ui| {
+                for mode in [Off, Height, Slope, Aspect, Shade] {
+                    ui.selectable_value(&mut map.relief, mode, format!("{mode:?}"));
+                }
+            });
+            if map.relief != Off {
+                ui.small(match map.relief {
+                    Height => "Low · teal → high · brown",
+                    Slope => "0° · green → 30°+ · red",
+                    Aspect => "N blue · E gold · S red · W green",
+                    _ => "Light from NW",
+                });
+                ui.add(
+                    egui::Slider::new(&mut map.intensity, 0..=255)
+                        .show_value(false)
+                        .text("Tint"),
+                );
+            }
+            ui.small("Contour interval · m");
+            ui.horizontal_wrapped(|ui| {
+                for (v, title) in [
+                    (0, "Auto"),
+                    (2, "2"),
+                    (5, "5"),
+                    (10, "10"),
+                    (20, "20"),
+                    (50, "50"),
+                    (u16::MAX, "Off"),
+                ] {
+                    ui.selectable_value(&mut map.interval, v, title);
+                }
+            });
+            ui.separator();
+        }
         ui.strong("Saved views");
         ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("View name"));
         let link = &mut state.link;
@@ -353,27 +456,7 @@ impl Browser {
         overlays: &[egui::Rect],
         active: bool,
     ) {
-        if self.loaded != link.path {
-            self.loaded = link.path.clone();
-            self.path = self.loaded.clone();
-            self.textures.clear();
-            self.error.clear();
-            self.vectors = default();
-            self.catalog = if self.path.is_empty() {
-                None
-            } else {
-                match Catalog::read(&self.path) {
-                    Ok(c) => {
-                        self.vectors = cartography::Map::load(&self.path, &c);
-                        Some(c)
-                    }
-                    Err(e) => {
-                        self.error = e;
-                        None
-                    }
-                }
-            };
-        }
+        self.sync(link);
         let Some(c) = &self.catalog else { return };
         if origin != Some(c.origin) {
             self.error = "Project origin changed".into();
@@ -550,4 +633,46 @@ fn municipal_coordinates_and_views() {
     assert_eq!(loaded.views[0].target, point.to_array());
     assert_eq!(loaded.views[0].styles[0].opacity, 88);
     assert_eq!(loaded.views[0].name, "Центр");
+}
+
+pub fn site_reference(
+    atlas: Res<crate::Atlas>,
+    state: Res<crate::ImportState>,
+    orbit: Res<Orbit>,
+    mut gizmos: Gizmos,
+) {
+    let b = &atlas.browser;
+    if atlas.desk != crate::Desk::Site || b.hide_reference || b.loaded != state.link.path {
+        return;
+    }
+    if let Some(c) = b
+        .catalog
+        .as_ref()
+        .filter(|c| Some(c.origin) == state.origin)
+    {
+        b.vectors.site_reference(c, &state, &orbit, &mut gizmos);
+    }
+}
+#[test]
+fn territory_site_return() {
+    let mut state = crate::ImportState::default();
+    state.link.path = "district".into();
+    state.terrain = crate::TerrainProject::demo();
+    let mut o = Orbit {
+        target: Vec3::new(25., 0., 32.),
+        distance: 32000.,
+        top: true,
+        pitch: 0.8,
+        yaw: 0.,
+    };
+    let mut b = Browser::default();
+    let old = o.target;
+    b.to_site(&state, &mut o);
+    assert_eq!(o.target.xz(), old.xz());
+    assert!(!o.top);
+    assert_eq!(o.target.y, state.terrain.height(old.xz(), None).unwrap());
+    b.return_to_map(&state, &mut o);
+    assert_eq!(o.target, old);
+    assert_eq!(o.distance, 32000.);
+    assert!(o.top);
 }

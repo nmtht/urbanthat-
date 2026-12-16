@@ -47,7 +47,8 @@ pub struct Atlas {
     cache: Vec<AreaFill>,
     anchors: Vec<(usize, Vec2, f64)>,
     contours: Vec<[Vec2; 2]>,
-    contour_key: Option<(u64, Option<[f64; 2]>)>,
+    contour_key: Option<(u64, Option<[f64; 2]>,u16)>,
+    relief:crate::terrain::relief::Relief,
 }
 #[derive(Component)]
 pub struct Massing;
@@ -214,16 +215,18 @@ impl Atlas {
             let v = (p - orbit.target.xz()) * px;
             screen.center() + egui::vec2(v.x, v.y)
         };
+        let (mode,opacity,interval)=import.link.relief();
+        self.relief.draw(&paint,import,mode,opacity,project);
         self.browser.paint(&paint,&import.link,import.origin,px,project,overlays,self.desk==Desk::Territory);
         let theme = self.style.theme;
         let analysis = matches!(theme, Theme::Density | Theme::Green);
         let visible = |bit| plan.layer_mask & bit != 0;
-        let key = (import.terrain_revision, import.origin);
+        let key = (import.terrain_revision, import.origin, interval);
         if self.contour_key != Some(key) {
-            self.contours = import.terrain.contours(import.origin);
+            self.contours = import.terrain.contours_at(import.origin,interval);
             self.contour_key = Some(key);
         }
-        if visible(8) {
+        if visible(8) && interval!=u16::MAX {
             for pair in &self.contours {
                 let segment = pair.map(project);
                 if egui::Rect::from_two_pos(segment[0], segment[1]).intersects(clip) {

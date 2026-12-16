@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, io::BufReader, sync::{mpsc, Mutex}};
 use tiff::{decoder::{Decoder, DecodingResult}, tags::Tag, ColorType};
 
+#[path="relief.rs"]
+pub mod relief;
 const MAX_SIDE: usize = 257;
 const EARTH: f64 = 6_378_137.0;
 
@@ -537,10 +539,12 @@ pub fn update_terrain_surface(
     if current.as_ref()==Some(&key){return;}
     let Ok((entity,mut mesh,mut transform))=surfaces.get_single_mut() else{return;};
     commands.entity(entity).remove::<bevy::render::primitives::Aabb>();
+    transform.scale=Vec3::ONE;
     if let Some(grid)=&import.terrain.grid {
         mesh.0=meshes.add(grid.mesh(import.origin));
         transform.translation=Vec3::ZERO;
     }else{
+        if import.link.attached(){transform.scale=Vec3::new(155.,1.,155.);}
         mesh.0=meshes.add(ground_mesh());
         transform.translation=Vec3::new(0.,-0.25,0.);
     }
@@ -613,12 +617,14 @@ mod tests {
 
 impl TerrainProject {
     // Match the exact diagonal and missing-cell rule of HeightGrid::mesh.
-    pub fn contours(&self,origin:Option<[f64;2]>)->Vec<[Vec2;2]>{
+    #[cfg(test)]
+    pub fn contours(&self,origin:Option<[f64;2]>)->Vec<[Vec2;2]>{self.contours_at(origin,0)}
+    pub fn contours_at(&self,origin:Option<[f64;2]>,interval:u16)->Vec<[Vec2;2]>{
         let mut lines=Vec::new();
         let Some(grid)=&self.grid else{return lines};
         let [w,h]=grid.size;
         let (lo,hi)=grid.samples.iter().flatten().fold((f32::INFINITY,f32::NEG_INFINITY),|(a,b),&v|(a.min(v),b.max(v)));
-        let step=5.*((hi-lo)/120.).ceil().max(1.);
+        let step=if interval==u16::MAX{return lines;}else if interval==0{5.*((hi-lo)/120.).ceil().max(1.)}else{(interval as f32).max(((hi-lo)/350.).ceil())};
         for y in 0..h-1{for x in 0..w-1{
             let i=y*w+x;
             let [Some(a),Some(b),Some(c),Some(d)]=[grid.samples[i],grid.samples[i+1],grid.samples[i+w],grid.samples[i+w+1]] else{continue};

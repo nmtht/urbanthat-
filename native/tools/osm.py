@@ -16,8 +16,14 @@ from urllib.error import HTTPError, URLError
 if __name__ != "__main__" or "build" not in globals():
     from territory import build, ogr
 
+if "pbf_layers" not in globals():
+    from geography import pbf_layers, prepare_landscape
+
 AGENT = "urbanthat-territory/0.1 (+https://github.com/nmtht/urbanthat-)"
 FILTERS = {
+    "Forests": 'way["landuse"="forest"]',
+    "Water": 'way["natural"="water"]',
+    "Farmland": 'way["landuse"~"^(farmland|farmyard|meadow|orchard|vineyard)$"]',
     "Places": 'node["place"~"^(city|town|village|hamlet|isolated_dwelling)$"]',
     "Main roads": 'way["highway"~"^(motorway|trunk|primary|secondary|tertiary)(_link)?$"]',
     "Rail": 'way["railway"="rail"]',
@@ -281,7 +287,7 @@ def feature(item,layer,region):
         pts = [[p["lon"],p["lat"]] for p in item["geometry"]]
         if len(pts)<2:
             return
-        if layer=="Buildings":
+        if layer in ("Buildings","Water","Forests","Farmland"):
             if pts[0]!=pts[-1] or len(pts)<4:
                 return
             geometry = dict(type="Polygon",coordinates=[pts])
@@ -315,15 +321,17 @@ def create(spec):
     size = max((e-w)*111.32*math.cos(math.radians((s+n)/2)),(n-s)*111.132)
     if not (-180<=w<e<=180 and -89<=s<n<=89 and size<=277):
         raise ValueError("Check coordinates or reduce extent to 277 km")
-    for layer,limit in [("Buildings",25),("Local streets",65)]:
+    pbf=spec.get("pbf")
+    for layer,limit in [] if pbf else [("Buildings",25),("Local streets",65)]:
         if layer in spec["layers"] and size>limit:
             raise ValueError(f"{layer}: select a smaller area (up to {limit} km)")
     cache = out.with_name(out.name+".cache")
     cache.mkdir(exist_ok=True)
-    job = (SiteMap(cache,(w,s,e,n)) if spec.get("site_map") and spec["layers"] else Download(cache))
+    job = (SiteMap(cache,(w,s,e,n)) if not pbf and spec.get("site_map") and spec["layers"] else Download(cache))
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tmp = Path(tmp)
-        inputs = []
+        prepare_landscape(spec,(w,s,e,n),tmp)
+        inputs = [tmp/"Orthophoto.tif"] if spec.get("imagery") else []
         def write(name,features):
             path = tmp/(name+".geojson")
             path.write_text(json.dumps(dict(type="FeatureCollection",name=name,
@@ -332,7 +340,11 @@ def create(spec):
         write("Boundary",[dict(type="Feature",properties={"name":spec.get("name","Area")},
                                geometry=json.loads(region.Boundary().ExportToJson()))])
         empty = []
-        for layer in spec["layers"]:
+        if pbf:
+            print("Reading local OSM extract",flush=True)
+            files,empty=pbf_layers(pbf,region,spec["layers"],tmp)
+            inputs.extend(files)
+        for layer in [] if pbf else spec["layers"]:
             print(layer,flush=True)
             seen = set()
             rows = []
@@ -356,9 +368,13 @@ def create(spec):
         root = tmp/"package"
         root.mkdir()
         build(root,inputs,None,osm_sources=True)
+        if (tmp/"terrain.tif").exists():
+            (tmp/"terrain.tif").rename(root/"terrain.tif")
+            source=Path(spec["dem"]).name if spec.get("dem") else "Copernicus DEM GLO-30 · derived from Copernicus WorldDEM-30 © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+            (root/"terrain.txt").write_text(source,encoding="utf8")
         (root/"region.geojson").write_text(region.ExportToJson())
         (root/"OSM.txt").write_text("© OpenStreetMap contributors · ODbL 1.0\nhttps://www.openstreetmap.org/copyright\n"+
-            time.strftime("%Y-%m-%d")+"\n"+("OSM map" if spec.get("site_map") else "Overpass")+"\n"+str(spec["layers"])+"\nEmpty: "+str(empty),encoding="utf8")
+            time.strftime("%Y-%m-%d")+"\n"+(Path(pbf).name if pbf else "OSM map" if spec.get("site_map") else "Overpass")+"\n"+str(spec["layers"])+"\nEmpty: "+str(empty),encoding="utf8")
         root.rename(out)
         return {"path":str(out),"empty":empty}
 

@@ -8,7 +8,7 @@ use std::{
     thread::JoinHandle,
 };
 
-const LAYERS: [&str; 7] = [
+const LAYERS: [&str; 10] = [
     "Places",
     "Main roads",
     "Rail",
@@ -16,6 +16,9 @@ const LAYERS: [&str; 7] = [
     "Local streets",
     "Buildings",
     "Services",
+    "Forests",
+    "Water",
+    "Farmland",
 ];
 type Job = JoinHandle<Result<Value, String>>;
 
@@ -27,9 +30,14 @@ pub struct Wizard {
     choice: usize,
     manual: String,
     site_map: bool,
+    offline: bool,
+    pbf: String,
+    dem: String,
+    imagery: String,
+    copernicus: bool,
     area: Option<[f64; 4]>,
     drag: Option<Pos2>,
-    selected: Option<[bool; 7]>,
+    selected: Option<[bool; 10]>,
     path: String,
     status: String,
     job: Option<Job>,
@@ -90,7 +98,11 @@ fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
         .split("if __name__ ==")
         .next()
         .unwrap();
-    let script = format!("{base}\n{}", include_str!("../tools/osm.py"));
+    let script = format!(
+        "{base}\n{}\n{}",
+        include_str!("../tools/geography.py"),
+        include_str!("../tools/osm.py")
+    );
     let python = interpreter()?;
     *progress.lock().unwrap() = "Starting GIS worker…".into();
     let mut child = Command::new(python)
@@ -321,10 +333,13 @@ impl Wizard {
         if ui.button("Pilot · Nikolayevka, Ulyanovsk · 4 km").clicked() {
             self.manual = PILOT.into();
             self.site_map = true;
+            self.offline = false;
             self.area = None;
             self.query.clear();
             self.results.clear();
-            self.selected = Some([true, true, false, false, true, false, false]);
+            self.selected = Some([
+                true, true, false, false, true, false, false, false, false, false,
+            ]);
             self.path = new_package("Nikolayevka");
             self.status.clear();
         }
@@ -461,21 +476,41 @@ impl Wizard {
             }
         }
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.site_map, false, "Overpass");
-            ui.selectable_value(&mut self.site_map, true, "OSM map");
+            if ui
+                .selectable_label(!self.offline && !self.site_map, "Overpass")
+                .clicked()
+            {
+                self.offline = false;
+                self.site_map = false;
+            }
+            if ui
+                .selectable_label(!self.offline && self.site_map, "OSM map")
+                .clicked()
+            {
+                self.offline = false;
+                self.site_map = true;
+            }
+            if ui.selectable_label(self.offline, "Local PBF").clicked() {
+                self.offline = true;
+                self.site_map = false;
+            }
         });
-        if self.site_map {
+        if self.offline {
+            ui.add(egui::TextEdit::singleline(&mut self.pbf).hint_text("Path to .osm.pbf or .osm"));
+            ui.small("Clip a local extract to the current boundary");
+        } else if self.site_map {
             ui.small("One site up to 4.1 km · downloads a full map extract, then filters locally.");
             if size > 4.1 {
                 ui.label("Reduce the area or choose Overpass.");
             }
         }
         ui.label("Boundary included");
-        let selected = self
-            .selected
-            .get_or_insert([true, true, false, false, false, false, false]);
+        let selected = self.selected.get_or_insert([
+            true, true, false, false, false, false, false, false, false, false,
+        ]);
         for (i, name) in LAYERS.iter().enumerate() {
             let limit = match i {
+                _ if self.offline => 277.,
                 4 => 65.,
                 5 => 25.,
                 _ => 277.,
@@ -487,7 +522,7 @@ impl Wizard {
                 size <= limit,
                 egui::Checkbox::new(
                     &mut selected[i],
-                    if i == 4 || i == 5 {
+                    if !self.offline && (i == 4 || i == 5) {
                         format!("{name} · ≤ {limit} km")
                     } else {
                         name.to_string()
@@ -495,6 +530,19 @@ impl Wizard {
                 ),
             );
         }
+        ui.separator();
+        ui.strong("Landscape");
+        ui.checkbox(&mut self.copernicus, "Download Copernicus GLO-30");
+        if !self.copernicus {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.dem)
+                    .hint_text("Optional DEM · GeoTIFF in metres"),
+            );
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.imagery)
+                .hint_text("Optional orthophoto · GeoTIFF"),
+        );
         if self.path.is_empty() {
             self.path = new_package("Territory");
         }
@@ -512,6 +560,7 @@ impl Wizard {
                 extent.is_some()
                     && size <= 277.
                     && (!self.site_map || size <= 4.1)
+                    && (!self.offline || !self.pbf.trim().is_empty())
                     && !self.path.trim().is_empty(),
                 egui::Button::new("Create territory"),
             )
@@ -523,6 +572,17 @@ impl Wizard {
                 .filter(|(i, _)| selected[*i])
                 .map(|(_, n)| n)
                 .collect::<Vec<_>>());
+            if self.offline {
+                spec["pbf"] = json!(self.pbf.trim());
+            }
+            if self.copernicus {
+                spec["copernicus"] = json!(true)
+            } else if !self.dem.trim().is_empty() {
+                spec["dem"] = json!(self.dem.trim())
+            }
+            if !self.imagery.trim().is_empty() {
+                spec["imagery"] = json!(self.imagery.trim());
+            }
             spec["site_map"] = json!(self.site_map);
             spec["path"] = json!(self.path.trim());
             self.start(spec);
