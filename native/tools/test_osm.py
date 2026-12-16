@@ -7,6 +7,37 @@ from urllib.parse import parse_qs
 import osm
 
 
+def check_gateway(tmp):
+    def error(code):
+        return osm.HTTPError("https://example.invalid",code,"Unavailable",{},None)
+
+    # A gateway failure should affect only the current fragment.
+    ok = {"elements":[]}
+    with patch.object(osm.time,"sleep"), patch.object(osm,"request",
+            side_effect=[error(502),ok,ok,error(502),error(502),ok]) as send:
+        job = osm.Download(tmp)
+        job.get("one")
+        job.get("two")
+        job.get("one")
+        assert send.call_count==3
+        assert osm.SERVERS[0] in send.call_args_list[0].args[0]
+        assert osm.SERVERS[1] in send.call_args_list[1].args[0]
+        assert send.call_args_list[1].args[0]==send.call_args_list[2].args[0]
+        job.get("three")
+        assert send.call_count==6 and "?data=three" in send.call_args.args[0]
+    for code in (429,502):
+        with patch.object(osm.time,"sleep"), patch.object(osm,"request",side_effect=error(code)) as send:
+            try:
+                osm.Download(tmp).get("unavailable")
+            except ValueError as exc:
+                assert str(code) in str(exc) and "cached" in str(exc)
+            else:
+                raise AssertionError("Gateway error was swallowed")
+            assert send.call_count==3
+            if code==429:
+                assert all(osm.SERVERS[0] in c.args[0] for c in send.call_args_list)
+
+
 def check(tmp):
     spec = dict(path=str(tmp/"demo.utproject"),box=[47.,53.,47.2,53.1],
                 layers=["Places","Main roads"])
@@ -42,5 +73,6 @@ def check(tmp):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        check_gateway(Path(tmp))
         check(Path(tmp))
     print("OSM fixture verified")

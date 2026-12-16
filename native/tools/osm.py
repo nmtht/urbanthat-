@@ -66,10 +66,14 @@ def halves(box):
     return (w,s,e,(n+s)/2), (w,(n+s)/2,e,n)
 
 
+SERVERS = ("overpass-api.de", "overpass.private.coffee")
+
+
 class Download:
     def __init__(self, cache):
         self.cache = cache
         self.layer = "OSM"
+        self.server = 0
         self.calls = self.next = 0
 
     def get(self, query):
@@ -79,16 +83,19 @@ class Download:
             raise Split("Previously oversized fragment")
         if key.exists() and time.time()-key.stat().st_mtime < 86400:
             return json.loads(key.read_text())
+        data = urlencode({"data":query})
+        use_get = False
         for attempt in range(3):
             if self.calls >= 120:
                 raise ValueError("120 requests reached. Resume later or reduce the area")
             time.sleep(max(0, self.next-time.monotonic()))
             self.calls += 1
-            print(f"{self.layer} · request {self.calls}/120", flush=True)
+            host = SERVERS[self.server]
+            url = f"https://{host}/api/interpreter"
+            print(f"{self.layer} · {host} · request {self.calls}/120", flush=True)
             self.next = time.monotonic()+2
             try:
-                reply = request("https://overpass-api.de/api/interpreter",
-                                urlencode({"data":query}).encode())
+                reply = request(url+"?"+data) if use_get else request(url,data.encode())
                 if reply.get("remark"):
                     raise Split(reply["remark"])
                 elements = reply["elements"]
@@ -105,12 +112,19 @@ class Download:
                 if exc.code in (504,413):
                     split.touch()
                     raise Split(str(exc))
-                if exc.code not in (429,502,503) or attempt==2:
+                if exc.code not in (429,502,503):
                     raise
-                delay = exc.headers.get("Retry-After","")
-                if delay.isdigit() and int(delay)>120:
-                    raise
-                time.sleep(max(10*(attempt+1),int(delay) if delay.isdigit() else 0))
+                delay = (exc.headers or {}).get("Retry-After","")
+                if attempt==2 or (delay and (not delay.isdigit() or int(delay)>120)):
+                    raise ValueError(f"{self.layer} · {host} · HTTP {exc.code}. Retry later with the same area and path to reuse cached fragments.") from exc
+                if exc.code in (502,503):
+                    if attempt==0:
+                        self.server = 1-self.server
+                    else:
+                        use_get = True
+                pause = max(10*(attempt+1),int(delay or 0))
+                print(f"{self.layer} · HTTP {exc.code} · retry on {SERVERS[self.server]} in {pause}s",flush=True)
+                time.sleep(pause)
             except (TimeoutError,URLError):
                 if attempt==2:
                     raise
