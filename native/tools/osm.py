@@ -1,0 +1,230 @@
+"""OSM worker embedded by the Territory editor."""
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+import time
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+
+if __name__ != "__main__" or "build" not in globals():
+    from territory import build, ogr
+
+AGENT = "urbanthat-territory/0.1 (+https://github.com/nmtht/urbanthat-)"
+FILTERS = {
+    "Places": 'node["place"~"^(city|town|village|hamlet|isolated_dwelling)$"]',
+    "Main roads": 'way["highway"~"^(motorway|trunk|primary|secondary|tertiary)(_link)?$"]',
+    "Rail": 'way["railway"="rail"]',
+    "Rivers": 'way["waterway"~"^(river|canal|stream)$"]',
+    "Local streets": 'way["highway"~"^(residential|unclassified|living_street|service)$"]',
+    "Buildings": 'way["building"]["building"!="no"]',
+    "Services": 'nwr["amenity"~"^(hospital|clinic|school|kindergarten|college|university|library|community_centre)$"]',
+}
+
+
+class Split(Exception):
+    pass
+
+
+def request(url, data=None):
+    req = Request(url, data, {"User-Agent": AGENT})
+    with urlopen(req, timeout=55) as response:
+        raw = response.read(8*1024*1024+1)
+        if len(raw) > 8*1024*1024:
+            raise Split("Response exceeds 8 MiB")
+        return json.loads(raw)
+
+
+def search(query):
+    params = urlencode(dict(q=query, format="jsonv2", limit=6, polygon_geojson=1,
+                            addressdetails=1))
+    cache = Path.home()/".urbanthat"/"boundaries"
+    cache.mkdir(parents=True,exist_ok=True)
+    file = cache/hashlib.sha256(params.encode()).hexdigest()
+    if file.exists() and time.time()-file.stat().st_mtime<86400:
+        hits = json.loads(file.read_text())
+    else:
+        time.sleep(1.1)
+        hits = request("https://nominatim.openstreetmap.org/search?"+params)
+        file.write_text(json.dumps(hits))
+    return [dict(name=h["display_name"], geometry=h["geojson"])
+            for h in hits if h["geojson"]["type"] in ("Polygon", "MultiPolygon")]
+
+
+def rectangle(box):
+    w,s,e,n = box
+    return ogr.CreateGeometryFromWkt(f"POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))")
+
+
+def halves(box):
+    w,s,e,n = box
+    if (e-w)*math.cos(math.radians((s+n)/2)) > n-s:
+        return (w,s,(w+e)/2,n), ((w+e)/2,s,e,n)
+    return (w,s,e,(n+s)/2), (w,(n+s)/2,e,n)
+
+
+class Download:
+    def __init__(self, cache):
+        self.cache = cache
+        self.layer = "OSM"
+        self.calls = self.next = 0
+
+    def get(self, query):
+        key = self.cache / hashlib.sha256(query.encode()).hexdigest()
+        split = key.with_suffix(".split")
+        if split.exists() and time.time()-split.stat().st_mtime < 86400:
+            raise Split("Previously oversized fragment")
+        if key.exists() and time.time()-key.stat().st_mtime < 86400:
+            return json.loads(key.read_text())
+        for attempt in range(3):
+            if self.calls >= 120:
+                raise ValueError("120 requests reached. Resume later or reduce the area")
+            time.sleep(max(0, self.next-time.monotonic()))
+            self.calls += 1
+            print(f"{self.layer} · request {self.calls}/120", flush=True)
+            self.next = time.monotonic()+2
+            try:
+                reply = request("https://overpass-api.de/api/interpreter",
+                                urlencode({"data":query}).encode())
+                if reply.get("remark"):
+                    raise Split(reply["remark"])
+                elements = reply["elements"]
+                if not isinstance(elements,list):
+                    raise ValueError("Invalid Overpass response")
+                temp = key.with_suffix(".part")
+                temp.write_text(json.dumps(elements,ensure_ascii=False),encoding="utf8")
+                temp.replace(key)
+                return elements
+            except Split:
+                split.touch()
+                raise
+            except HTTPError as exc:
+                if exc.code in (504,413):
+                    split.touch()
+                    raise Split(str(exc))
+                if exc.code not in (429,502,503) or attempt==2:
+                    raise
+                delay = exc.headers.get("Retry-After","")
+                if delay.isdigit() and int(delay)>120:
+                    raise
+                time.sleep(max(10*(attempt+1),int(delay) if delay.isdigit() else 0))
+            except (TimeoutError,URLError):
+                if attempt==2:
+                    raise
+                time.sleep(3*(attempt+1))
+
+    def fetch(self, region, layer, box, depth=0):
+        self.layer = layer
+        w,s,e,n = box
+        if not region.Intersects(rectangle(box)):
+            return
+        km = max((e-w)*111*math.cos(math.radians((s+n)/2)), (n-s)*111)
+        limit = {"Buildings":6,"Local streets":12,"Rivers":25}.get(layer,45)
+        if km <= limit:
+            mode = "center" if layer=="Services" else "geom"
+            query = f"[out:json][timeout:35];{FILTERS[layer]}({s},{w},{n},{e});out body {mode};"
+            try:
+                yield from self.get(query)
+                return
+            except Split as exc:
+                if km<1 or depth>=16:
+                    raise ValueError(f"{layer}: reduce extent. {exc}")
+        for sub in halves(box):
+            yield from self.fetch(region,layer,sub,depth+1)
+
+
+def feature(item,layer,region):
+    point = item.get("center",item)
+    if "lon" in point:
+        geometry = dict(type="Point",coordinates=[point["lon"],point["lat"]])
+    else:
+        pts = [[p["lon"],p["lat"]] for p in item["geometry"]]
+        if len(pts)<2:
+            return
+        if layer=="Buildings":
+            if pts[0]!=pts[-1] or len(pts)<4:
+                return
+            geometry = dict(type="Polygon",coordinates=[pts])
+        else:
+            geometry = dict(type="LineString",coordinates=pts)
+    g = ogr.CreateGeometryFromJson(json.dumps(geometry))
+    if not g.IsValid():
+        g = g.MakeValid()
+    clipped = g.Intersection(region)
+    if clipped.IsEmpty() or clipped.GetDimension()!=g.GetDimension():
+        return
+    return dict(type="Feature",geometry=json.loads(clipped.ExportToJson()),
+                properties=dict(osm_id=str(item["id"]),osm_type=item["type"],
+                                name=item.get("tags",{}).get("name",""),
+                                tags=json.dumps(item.get("tags",{}),ensure_ascii=False)))
+
+
+def create(spec):
+    out = Path(spec["path"]).expanduser().resolve()
+    if out.exists() or not out.parent.is_dir():
+        raise ValueError("Choose a new package in an existing folder")
+    region = (rectangle(spec["box"]) if "box" in spec else
+              ogr.CreateGeometryFromJson(json.dumps(spec["geometry"])))
+    if "box" in spec and "geometry" in spec:
+        region = region.Intersection(ogr.CreateGeometryFromJson(json.dumps(spec["geometry"])))
+    if not region or region.GetDimension()!=2 or region.IsEmpty() or not region.IsValid():
+        raise ValueError("Invalid boundary")
+    w,e,s,n = region.GetEnvelope()
+    size = max((e-w)*111.32*math.cos(math.radians((s+n)/2)),(n-s)*111.132)
+    if not (-180<=w<e<=180 and -89<=s<n<=89 and size<=277):
+        raise ValueError("Check coordinates or reduce extent to 277 km")
+    for layer,limit in [("Buildings",25),("Local streets",65)]:
+        if layer in spec["layers"] and size>limit:
+            raise ValueError(f"{layer}: select a smaller area (up to {limit} km)")
+    cache = out.with_name(out.name+".cache")
+    cache.mkdir(exist_ok=True)
+    job = Download(cache)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        tmp = Path(tmp)
+        inputs = []
+        def write(name,features):
+            path = tmp/(name+".geojson")
+            path.write_text(json.dumps(dict(type="FeatureCollection",name=name,
+                features=features),ensure_ascii=False),encoding="utf8")
+            inputs.append(path)
+        write("Boundary",[dict(type="Feature",properties={"name":spec.get("name","Area")},
+                               geometry=json.loads(region.Boundary().ExportToJson()))])
+        empty = []
+        for layer in spec["layers"]:
+            print(layer,flush=True)
+            seen = set()
+            rows = []
+            for item in job.fetch(region,layer,(w,s,e,n)):
+                key = item["type"],item["id"]
+                if key in seen:
+                    continue
+                seen.add(key)
+                row = feature(item,layer,region)
+                if row:
+                    rows.append(row)
+                if len(seen)>100000:
+                    raise ValueError(f"{layer}: over 100,000 objects. Reduce extent")
+            if rows:
+                write(layer,rows)
+            else:
+                empty.append(layer)
+        print("Building offline atlas",flush=True)
+        root = tmp/"package"
+        root.mkdir()
+        build(root,inputs,None)
+        (root/"region.geojson").write_text(region.ExportToJson())
+        (root/"OSM.txt").write_text("© OpenStreetMap contributors · ODbL 1.0\nhttps://www.openstreetmap.org/copyright\n"+
+            time.strftime("%Y-%m-%d")+"\n"+str(spec["layers"])+"\nEmpty: "+str(empty),encoding="utf8")
+        root.rename(out)
+        return {"path":str(out),"empty":empty}
+
+
+if __name__ == "__main__":
+    try:
+        spec = json.load(sys.stdin)
+        print(json.dumps(search(spec["query"]) if "query" in spec else create(spec)))
+    except Exception as error:
+        sys.exit(str(error))

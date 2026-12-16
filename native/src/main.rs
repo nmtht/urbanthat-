@@ -9,6 +9,7 @@ mod appearance;
 use appearance::Appearance;
 mod design;
 mod territory;
+mod osm;
 mod editor;
 use editor::*;
 mod junction;

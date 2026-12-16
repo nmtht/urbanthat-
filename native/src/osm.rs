@@ -1,0 +1,350 @@
+use bevy_egui::egui::{self, Color32, Pos2, Rect};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+};
+
+const LAYERS: [&str; 7] = [
+    "Places",
+    "Main roads",
+    "Rail",
+    "Rivers",
+    "Local streets",
+    "Buildings",
+    "Services",
+];
+type Job = JoinHandle<Result<Value, String>>;
+
+#[derive(Default)]
+pub struct Wizard {
+    pub show: bool,
+    query: String,
+    results: Vec<Value>,
+    choice: usize,
+    manual: String,
+    area: Option<[f64; 4]>,
+    drag: Option<Pos2>,
+    selected: Option<[bool; 7]>,
+    path: String,
+    status: String,
+    job: Option<Job>,
+    searching: bool,
+    progress: Arc<Mutex<String>>,
+}
+fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
+    let base = include_str!("../tools/territory.py")
+        .split("if __name__ ==")
+        .next()
+        .unwrap();
+    let script = format!("{base}\n{}", include_str!("../tools/osm.py"));
+    let python = std::env::var("URBANTHAT_PYTHON").unwrap_or_else(|_| "python3".into());
+    let mut child = Command::new(python)
+        .args(["-c", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Python + GDAL required · {e}"))?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(spec.to_string().as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut err = child.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut msg = String::new();
+        let _ = err.read_to_string(&mut msg);
+        msg
+    });
+    let mut last = String::new();
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        last = line.map_err(|e| e.to_string())?;
+        if last.len() < 100 && !last.starts_with(['[', '{']) {
+            *progress.lock().unwrap() = last.clone()
+        }
+    }
+    let exit = child.wait().map_err(|e| e.to_string())?;
+    let msg = errors.join().unwrap_or_default();
+    if !exit.success() {
+        return Err(msg.lines().last().unwrap_or("Import failed").to_string());
+    }
+    serde_json::from_str(&last).map_err(|e| e.to_string())
+}
+fn rings(g: &Value) -> Vec<Vec<[f64; 2]>> {
+    let mut result = vec![];
+    if let Some(items) = g["coordinates"].as_array() {
+        for part in items {
+            if g["type"] == "Polygon" {
+                if let Ok(points) = serde_json::from_value(part.clone()) {
+                    result.push(points)
+                }
+            } else if let Some(rings) = part.as_array() {
+                for ring in rings {
+                    if let Ok(points) = serde_json::from_value(ring.clone()) {
+                        result.push(points)
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+fn bounds(lines: &[Vec<[f64; 2]>]) -> [f64; 4] {
+    lines
+        .iter()
+        .flatten()
+        .fold([180., 90., -180., -90.], |[w, s, e, n], &[x, y]| {
+            [w.min(x), s.min(y), e.max(x), n.max(y)]
+        })
+}
+fn sizes([w, s, e, n]: [f64; 4]) -> [f64; 2] {
+    [
+        (e - w) * 111.32 * ((s + n) / 2.).to_radians().cos(),
+        (n - s) * 111.132,
+    ]
+}
+fn parse_box(text: &str) -> Option<[f64; 4]> {
+    let b: [f64; 4] = text
+        .split(',')
+        .map(|x| x.trim().parse::<f64>())
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?
+        .try_into()
+        .ok()?;
+    let [w, s, e, n] = b;
+    (w >= -180. && w < e && e <= 180. && s >= -89. && s < n && n <= 89.).then_some(b)
+}
+impl Wizard {
+    pub fn message(&self, ui: &mut egui::Ui) {
+        if !self.status.is_empty() {
+            ui.label(&self.status);
+        }
+    }
+    fn start(&mut self, spec: Value) {
+        self.searching = spec.get("query").is_some();
+        self.status.clear();
+        *self.progress.lock().unwrap() = if self.searching {
+            "Searching…"
+        } else {
+            "Preparing…"
+        }
+        .into();
+        let p = self.progress.clone();
+        self.job = Some(std::thread::spawn(move || run(spec, p)));
+    }
+    pub fn poll(&mut self) -> Option<String> {
+        if self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            match self
+                .job
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err("Worker stopped".into()))
+            {
+                Err(msg) => self.status = msg,
+                Ok(value) if self.searching => {
+                    self.results = value.as_array().cloned().unwrap_or_default();
+                    self.choice = 0;
+                    self.area = None;
+                    self.manual.clear();
+                    if self.results.is_empty() {
+                        self.status = "No polygon found. Try a municipality or coordinates.".into()
+                    }
+                }
+                Ok(value) => {
+                    self.show = false;
+                    if let Some(empty) = value["empty"].as_array().filter(|v| !v.is_empty()) {
+                        self.status = format!("No features · {}", json!(empty))
+                    }
+                    return value["path"].as_str().map(str::to_owned);
+                }
+            }
+        }
+        None
+    }
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Create territory from map");
+        ui.hyperlink_to(
+            "© OpenStreetMap contributors",
+            "https://www.openstreetmap.org/copyright",
+        );
+        if self.job.is_some() {
+            ui.spinner();
+            ui.label(self.progress.lock().unwrap().as_str());
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(300));
+            return;
+        }
+        ui.label(&self.status);
+        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Municipality, region"));
+        if ui
+            .add_enabled(
+                !self.query.trim().is_empty(),
+                egui::Button::new("Search boundaries"),
+            )
+            .clicked()
+        {
+            self.start(json!({"query":self.query.trim()}));
+            return;
+        }
+        for (i, v) in self.results.iter().enumerate() {
+            if ui
+                .selectable_label(
+                    i == self.choice && self.manual.is_empty(),
+                    v["name"].as_str().unwrap_or("Area"),
+                )
+                .clicked()
+            {
+                self.choice = i;
+                self.area = None;
+                self.manual.clear()
+            }
+        }
+        ui.small("Or enter west, south, east, north · WGS 84");
+        if ui.text_edit_singleline(&mut self.manual).changed() {
+            self.area = None
+        }
+        let mut spec = self
+            .results
+            .get(self.choice)
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let mut extent = None;
+        if !self.manual.is_empty() {
+            extent = parse_box(&self.manual);
+            if extent.is_none() {
+                ui.label("Check coordinates");
+            }
+            spec = json!({"box":extent});
+        } else if let Some(g) = spec.get("geometry") {
+            let lines = rings(g);
+            let bbox = bounds(&lines);
+            let [w, s, e, n] = bbox;
+            let [dx, dy] = sizes(bbox);
+            if dx > 0. && dy > 0. {
+                let scale = (ui.available_width() as f64 / dx).min(168. / dy);
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2((dx * scale) as f32, (dy * scale) as f32),
+                    egui::Sense::drag(),
+                );
+                let point = |[x, y]: [f64; 2]| {
+                    egui::pos2(
+                        rect.left() + rect.width() * ((x - w) / (e - w)) as f32,
+                        rect.bottom() - rect.height() * ((y - s) / (n - s)) as f32,
+                    )
+                };
+                let inverse = |p: Pos2| {
+                    [
+                        w + (e - w) * ((p.x - rect.left()) / rect.width()) as f64,
+                        n - (n - s) * ((p.y - rect.top()) / rect.height()) as f64,
+                    ]
+                };
+                let accent = Color32::from_rgb(105, 105, 255);
+                for line in lines {
+                    ui.painter().add(egui::Shape::line(
+                        line.into_iter().map(point).collect(),
+                        (1.4, accent),
+                    ));
+                }
+                if response.drag_started() {
+                    self.drag = ui.input(|i| i.pointer.press_origin())
+                }
+                if let (Some(a), Some(b)) = (self.drag, response.interact_pointer_pos()) {
+                    let r = Rect::from_two_pos(rect.clamp(a), rect.clamp(b));
+                    if r.width() > 4. && r.height() > 4. {
+                        let [l, b] = inverse(r.left_bottom());
+                        let [r, t] = inverse(r.right_top());
+                        self.area = Some([l, b, r, t])
+                    }
+                }
+                if response.drag_stopped() {
+                    self.drag = None
+                }
+                if let Some([l, b, r, t]) = self.area {
+                    ui.painter().rect_filled(
+                        Rect::from_two_pos(point([l, b]), point([r, t])),
+                        0.,
+                        accent.gamma_multiply(0.25),
+                    );
+                    if ui.small_button("Reset to full boundary").clicked() {
+                        self.area = None
+                    }
+                } else {
+                    ui.small("Drag to select a smaller area");
+                }
+                if let Some(area) = self.area {
+                    spec["box"] = json!(area)
+                }
+                extent = Some(self.area.unwrap_or(bbox));
+            }
+        }
+        ui.separator();
+        let [x, y] = extent.map(sizes).unwrap_or_default();
+        let size = x.max(y);
+        if extent.is_some() {
+            ui.strong(format!("{x:.1} × {y:.1} km"));
+            if size > 277. {
+                ui.label("Select up to 277 km");
+            }
+        }
+        ui.label("Boundary included");
+        let selected = self
+            .selected
+            .get_or_insert([true, true, false, false, false, false, false]);
+        for (i, name) in LAYERS.iter().enumerate() {
+            let limit = match i {
+                4 => 65.,
+                5 => 25.,
+                _ => 277.,
+            };
+            if size > limit {
+                selected[i] = false
+            }
+            ui.add_enabled(
+                size <= limit,
+                egui::Checkbox::new(
+                    &mut selected[i],
+                    if i == 4 || i == 5 {
+                        format!("{name} · ≤ {limit} km")
+                    } else {
+                        name.to_string()
+                    },
+                ),
+            );
+        }
+        if self.path.is_empty() {
+            self.path =
+                std::env::var("HOME").unwrap_or_else(|_| ".".into()) + "/Territory.utproject";
+        }
+        ui.label("New package path");
+        ui.text_edit_singleline(&mut self.path);
+        if ui
+            .add_enabled(
+                extent.is_some() && size <= 277. && !self.path.trim().is_empty(),
+                egui::Button::new("Create territory"),
+            )
+            .clicked()
+        {
+            spec["layers"] = json!(LAYERS
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| selected[*i])
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>());
+            spec["path"] = json!(self.path.trim());
+            self.start(spec);
+        }
+    }
+}
+
+#[test]
+fn municipal_extent() {
+    assert!(parse_box("47,53,46,54").is_none());
+    assert!(parse_box("47,53,48,91").is_none());
+    let g = json!({"type":"MultiPolygon","coordinates":[[[[47,53],[48,53],[48,54],[47,53]]]]});
+    assert_eq!(bounds(&rings(&g)), parse_box("47, 53,48,54").unwrap());
+}

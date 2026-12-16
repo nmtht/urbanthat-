@@ -52,6 +52,7 @@ struct Catalog {
 }
 #[derive(Default)]
 pub struct Browser {
+    wizard: crate::osm::Wizard,
     path: String,
     loaded: String,
     catalog: Option<Catalog>,
@@ -135,6 +136,14 @@ impl Browser {
         }
     }
     pub fn tools(&mut self, ui: &mut egui::Ui, state: &mut crate::ImportState, o: &mut Orbit) {
+        if let Some(path) = self.wizard.poll() {
+            self.open(path, state, o)
+        }
+        ui.toggle_value(&mut self.wizard.show, "Create territory from map");
+        if !self.wizard.show {
+            self.wizard.message(ui);
+        }
+        ui.separator();
         ui.strong("Offline atlas");
         ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Path to .utproject"));
         if ui.button("Open package").clicked() {
@@ -177,6 +186,10 @@ impl Browser {
         });
     }
     pub fn inspector(&mut self, ui: &mut egui::Ui, link: &mut Link, o: &mut Orbit) {
+        if self.wizard.show {
+            self.wizard.ui(ui);
+            return;
+        }
         let Some(c) = &self.catalog else {
             ui.label("Prepare GeoPackage, GeoJSON, CSV or GeoTIFF with tools/territory.py, then open the package folder.");
             return;
