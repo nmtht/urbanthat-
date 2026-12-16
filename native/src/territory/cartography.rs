@@ -1,3 +1,4 @@
+mod sites;
 use super::*;
 use egui::{vec2, Pos2, Rect, Shape, Stroke};
 use serde_json::Value;
@@ -135,6 +136,7 @@ impl Options {
     }
 }
 struct Object {
+    key: u64,
     layer: usize,
     name: String,
     attrs: BTreeMap<String, String>,
@@ -297,6 +299,7 @@ impl Object {
             return None;
         }
         Some(Self {
+            key: sites::geometry_key(&items),
             layer,
             name,
             attrs,
@@ -677,8 +680,9 @@ impl Map {
         px: f32,
         s: &Style,
         l: &Layer,
-        opt: &Options,
+        link: &Link,
     ) {
+        let opt = &link.map;
         let k = kind(&l.name);
         let color = opt.paint(s, k);
         let pen = opt.pens.get(&s.id).cloned().unwrap_or_else(|| Pen::new(k));
@@ -687,6 +691,9 @@ impl Map {
         let mut drawn = false;
         for &id in &self.by_layer[&s.id] {
             let f = &self.objects[id];
+            if link.sources.contains_key(&f.key) {
+                continue;
+            }
             let bounds = Rect::from_two_pos(project(f.min), project(f.max));
             if !bounds.expand(10.).intersects(p.clip_rect())
                 || !f.index.contains(&filter)
@@ -991,6 +998,9 @@ impl Map {
             let color = Color::srgba_u8(r, g, b, a);
             for &id in ids {
                 let obj = &self.objects[id];
+                if state.link.sources.contains_key(&obj.key) {
+                    continue;
+                }
                 if (center - center.clamp(obj.min, obj.max))
                     .abs()
                     .max_element()

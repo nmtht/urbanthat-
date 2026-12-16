@@ -242,7 +242,7 @@ fn poly(p:&[Vec2])->Polygon<f64>{let mut c=p.iter().map(|p|GCoord{x:p.x as f64,y
 fn rect(a:Vec2,b:Vec2)->Polygon<f64>{poly(&[a,Vec2::new(b.x,a.y),b,Vec2::new(a.x,b.y)])}
 fn circle(p:Vec2,r:f32)->Polygon<f64>{poly(&(0..32).map(|i|{let a=i as f32*std::f32::consts::TAU/32.;p+Vec2::new(a.cos(),a.sin())*r}).collect::<Vec<_>>())}
 fn corridor(a:Vec2,b:Vec2,r:f32)->Polygon<f64>{let d=(b-a).normalize_or_zero();let n=Vec2::new(-d.y,d.x)*r;poly(&[a-d*r-n,b+d*r-n,b+d*r+n,a-d*r+n])}
-fn valid(p:&[Vec2])->bool{
+pub(crate) fn valid(p:&[Vec2])->bool{
     if p.len()<3||!p.iter().all(|p|p.is_finite())||poly(p).unsigned_area()<4.{return false}
     for i in 0..p.len(){for j in i+1..p.len(){if j==i+1||(i==0&&j==p.len()-1){continue}if super::streets::crossing(p[i],p[(i+1)%p.len()],p[j],p[(j+1)%p.len()]).is_some(){return false}}}true
 }

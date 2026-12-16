@@ -218,6 +218,7 @@ impl Atlas {
         let (mode,opacity,interval)=import.link.relief();
         self.relief.draw(&paint,import,mode,opacity,project);
         self.browser.paint(&paint,&import.link,import.origin,px,project,overlays,self.desk==Desk::Territory);
+        if self.desk==Desk::Territory{self.browser.draw_sites(&paint,&import.link,orbit,project);}
         let theme = self.style.theme;
         let analysis = matches!(theme, Theme::Density | Theme::Green);
         let visible = |bit| plan.layer_mask & bit != 0;
@@ -300,6 +301,7 @@ impl Atlas {
             path(&plan.boundary, 1.8, ACCENT, true);
         }
         if visible(1) {
+            let existing_ids=import.link.existing_ids();
             // Draw casings before centre lines, in order of importance.
             for (class, weight, ink) in [
                 (RoadClass::Access, 0.8, Ink::from_gray(181)),
@@ -324,6 +326,8 @@ impl Atlas {
                                 Ink::from_gray(211)
                             } else if analysis {
                                 Ink::from_gray(160)
+                            } else if self.desk==Desk::Territory && !existing_ids.contains(&road.id){
+                                Ink::from_rgb(105,105,255)
                             } else if road.profile.rail > 0 {
                                 ACCENT
                             } else {

@@ -26,6 +26,10 @@ struct View {
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    areas: Vec<Area>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sources: BTreeMap<u64, Vec<u64>>,
     #[serde(default, skip_serializing_if = "cartography::Options::empty")]
     map: cartography::Options,
     path: String,
@@ -55,8 +59,19 @@ struct Catalog {
     layers: Vec<Layer>,
     places: Vec<Place>,
 }
+#[derive(Serialize, Deserialize, Clone)]
+struct Area {
+    name: String,
+    center: Vec2,
+    side: f32,
+}
 #[derive(Default)]
 pub struct Browser {
+    draft_area: String,
+    side: f32,
+    preview: bool,
+    transfer_note: String,
+    jump: Option<(Vec2, f32)>,
     pub hide_reference: bool,
     back: Option<(String, Vec3, f32, bool)>,
     vectors: cartography::Map,
@@ -110,6 +125,9 @@ impl Link {
 impl Browser {
     pub fn sync(&mut self, link: &Link) {
         if self.loaded != link.path {
+            self.jump = None;
+            self.preview = false;
+            self.transfer_note.clear();
             self.back = None;
             self.loaded = link.path.clone();
             self.path = self.loaded.clone();
@@ -136,7 +154,8 @@ impl Browser {
     pub fn to_site(&mut self, state: &crate::ImportState, o: &mut Orbit) {
         self.back = Some((state.link.path.clone(), o.target, o.distance, o.top));
         let q = self.vectors.target().unwrap_or(o.target.xz());
-        go(o, q, o.distance.clamp(80., 600.));
+        let (q, d) = self.jump.take().unwrap_or((q, o.distance.clamp(80., 600.)));
+        go(o, q, d);
         o.top = false;
         o.target.y = state.terrain.height(q, state.origin).unwrap_or_default();
     }
@@ -192,6 +211,8 @@ impl Browser {
                     state.link.path = path.clone();
                 } else {
                     state.link = Link {
+                        areas: std::mem::take(&mut state.link.areas),
+                        sources: std::mem::take(&mut state.link.sources),
                         map: default(),
                         path: path.clone(),
                         views: vec![],
@@ -491,8 +512,7 @@ impl Browser {
                 continue;
             }
             if self.vectors.has(s.id) {
-                self.vectors
-                    .draw(&mut frame, p, &project, px, s, l, &link.map);
+                self.vectors.draw(&mut frame, p, &project, px, s, l, link);
                 continue;
             }
             self.vectors.legend.push((
