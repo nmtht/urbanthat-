@@ -1,3 +1,4 @@
+use bevy::prelude::{ButtonInput, KeyCode};
 use bevy_egui::egui::{self, Color32, Pos2, Rect};
 use serde_json::{json, Value};
 use std::{
@@ -41,6 +42,7 @@ fn interpreter() -> Result<String, String> {
         .filter(|s| !s.trim().is_empty());
     let mut candidates = vec!["python3".to_owned()];
     if let Ok(home) = std::env::var("HOME") {
+        candidates.push(format!("{home}/.urbanthat/urban-gis/bin/python"));
         for base in ["miniforge3", "miniconda3", "anaconda3", ".conda"] {
             candidates.push(format!("{home}/{base}/envs/urban-gis/bin/python"));
         }
@@ -55,7 +57,7 @@ fn interpreter() -> Result<String, String> {
         candidates.push(path.into());
     }
     if let Some(path) = explicit {
-        candidates = vec![path];
+        candidates.insert(0, path);
     }
     for path in candidates {
         if Command::new(&path)
@@ -66,7 +68,7 @@ fn interpreter() -> Result<String, String> {
             return Ok(path);
         }
     }
-    Err("Python with GDAL and NumPy was not found. Activate urban-gis and set URBANTHAT_PYTHON to its Python executable before launch.".into())
+    Err("Python with GDAL and NumPy was not found. From the native folder run bash tools/start-territory.sh".into())
 }
 fn failure(msg: &str) -> String {
     let detail = msg
@@ -158,7 +160,8 @@ fn sizes([w, s, e, n]: [f64; 4]) -> [f64; 2] {
 }
 fn parse_box(text: &str) -> Option<[f64; 4]> {
     let b: [f64; 4] = text
-        .split(',')
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
         .map(|x| x.trim().parse::<f64>())
         .collect::<Result<Vec<_>, _>>()
         .ok()?
@@ -245,7 +248,12 @@ impl Wizard {
         }
         None
     }
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        clipboard: &mut bevy_egui::EguiClipboard,
+        keys: &ButtonInput<KeyCode>,
+    ) {
         ui.heading("Create territory from map");
         ui.hyperlink_to(
             "© OpenStreetMap contributors",
@@ -291,8 +299,43 @@ impl Wizard {
             }
         }
         ui.small("Or enter west, south, east, north · WGS 84");
-        if ui.text_edit_singleline(&mut self.manual).changed() {
-            self.area = None
+        let mut paste = false;
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.manual)
+                    .desired_width(228.)
+                    .id_salt("territory_bbox"),
+            );
+            if field.changed() {
+                self.area = None;
+            }
+            let command = if cfg!(target_os = "macos") {
+                keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+            } else {
+                keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+            };
+            paste = ui.button("Paste").clicked()
+                || (field.has_focus() && command && keys.just_pressed(KeyCode::KeyV));
+        });
+        if paste {
+            let text = clipboard.get_contents();
+            #[cfg(target_os = "macos")]
+            let text = if text.as_deref().unwrap_or("").trim().is_empty() {
+                Command::new("/usr/bin/pbpaste")
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+            } else {
+                text
+            };
+            if let Some([w, s, e, n]) = text.as_deref().and_then(parse_box) {
+                self.manual = format!("{w}, {s}, {e}, {n}");
+                self.area = None;
+                self.status.clear();
+            } else {
+                self.status = "Paste four coordinates in order: west, south, east, north.".into();
+            }
         }
         let mut spec = self
             .results
@@ -456,4 +499,12 @@ fn territory_failure_remains_visible() {
     assert!(wizard.status.contains("403"));
     wizard.poll();
     assert!(wizard.status.contains("Creation failed"));
+}
+
+#[test]
+fn pasted_coordinates_with_line_breaks() {
+    let bbox = Some([47.195, 53.575, 47.215, 53.585]);
+    assert_eq!(parse_box("47.195, 53.575, 47.215, 53.585\r\n"), bbox);
+    assert_eq!(parse_box("47.195\t53.575\n47.215;53.585"), bbox);
+    assert_eq!(parse_box("47.195 53.575 47.215 53.585 0"), None);
 }

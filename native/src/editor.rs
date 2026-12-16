@@ -288,7 +288,7 @@ pub(crate) fn configure_workspace_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>)){
     let ctx=contexts.ctx_mut();
     poll_terrain(&mut state,&mut orbit);
     use crate::design::{self,Action};
@@ -495,7 +495,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         ui.add_space(8.);
         ui.heading(desk.title());
         ui.separator();
-        if desk==Desk::Territory{egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit));return}
+        if desk==Desk::Territory{egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
         if !report && !atlas.access.open && desk!=Desk::Site {
             ui.horizontal(|ui|{
                 ui.selectable_value(&mut plan.stats_open,false,"Properties");

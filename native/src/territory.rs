@@ -191,9 +191,16 @@ impl Browser {
             .inner
         });
     }
-    pub fn inspector(&mut self, ui: &mut egui::Ui, link: &mut Link, o: &mut Orbit) {
+    pub fn inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        link: &mut Link,
+        o: &mut Orbit,
+        clipboard: &mut bevy_egui::EguiClipboard,
+        keys: &ButtonInput<KeyCode>,
+    ) {
         if self.wizard.show {
-            self.wizard.ui(ui);
+            self.wizard.ui(ui, clipboard, keys);
             return;
         }
         let Some(c) = &self.catalog else {
