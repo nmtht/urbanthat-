@@ -28,8 +28,7 @@ impl Area {
             vec2(self.side, self.side),
         )
     }
-    fn hits(&self, obj: &Object) -> bool {
-        let r = self.rect();
+    fn hits(r: Rect, obj: &Object) -> bool {
         let pos = |v: Vec2| egui::pos2(v.x, v.y);
         if !r.intersects(Rect::from_two_pos(pos(obj.min), pos(obj.max))) {
             return false;
@@ -227,6 +226,27 @@ impl Browser {
         let link = &mut state.link;
         let mut open = false;
         ui.separator();
+        let mut batch = None;
+        if let Some(rect) = self.viewport {
+            ui.strong("Transfer current view");
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("Streets")
+                    .on_hover_text("Whole axes crossing the view")
+                    .clicked()
+                {
+                    batch = Some((rect, true));
+                }
+                if ui
+                    .small_button("Buildings")
+                    .on_hover_text("Buildings centred in view")
+                    .clicked()
+                {
+                    batch = Some((rect, false));
+                }
+            });
+        }
+        ui.separator();
         ui.strong("Design areas");
         ui.toggle_value(&mut self.preview, "+ Frame at map centre");
         if self.preview {
@@ -253,7 +273,7 @@ impl Browser {
             }
         }
         let mut remove = None;
-        let mut batch = None;
+
         for (i, a) in link.areas.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 if ui.button(&a.name).on_hover_text("Open in Site").clicked() {
@@ -274,19 +294,19 @@ impl Browser {
                     .on_hover_text("Transfer whole visible axes crossing frame")
                     .clicked()
                 {
-                    batch = Some((i, true))
+                    batch = Some((a.rect(), true))
                 }
                 if ui
                     .small_button("Buildings")
                     .on_hover_text("Transfer visible buildings by centre")
                     .clicked()
                 {
-                    batch = Some((i, false))
+                    batch = Some((a.rect(), false))
                 }
             });
         }
         let mut ids = vec![];
-        if let Some((i, roads)) = batch {
+        if let Some((rect, roads)) = batch {
             let filter = link.map.filter.trim().to_lowercase();
             for (id, f) in self.vectors.objects.iter().enumerate() {
                 let k = kind(&c.layers[f.layer].name);
@@ -297,7 +317,7 @@ impl Browser {
                         .iter()
                         .any(|s| s.id == f.layer && s.visible && s.opacity > 0)
                     && f.index.contains(&filter)
-                    && link.areas[i].hits(f)
+                    && Area::hits(rect, f)
                 {
                     ids.push(id)
                 }
@@ -367,7 +387,7 @@ mod tests {
                 side: 100.,
                 center: Vec2::new(x, 0.),
             };
-            assert!(a.hits(&f));
+            assert!(Area::hits(a.rect(), &f));
             link.areas.push(a);
             assert_eq!(f.transfer(0, &mut link, &mut streets, &mut plan), x == 0.);
         }

@@ -520,7 +520,7 @@ struct Label {
 pub(super) struct Frame {
     labels: Vec<Label>,
     hit: Option<usize>,
-    click: Option<Pos2>,
+    pub click: Option<Pos2>,
     pub reserved: Vec<Rect>,
 }
 fn segment_distance(a: Pos2, b: Pos2, x: Pos2) -> f32 {

@@ -68,12 +68,14 @@ struct Area {
 #[derive(Default)]
 pub struct Browser {
     range_revision: Option<u64>,
-    range: Option<(f32,f32)>,
+    range: Option<(f32, f32)>,
     draft_area: String,
     side: f32,
     preview: bool,
     transfer_note: String,
     jump: Option<(Vec2, f32)>,
+    picking_site: bool,
+    viewport: Option<egui::Rect>,
     pub hide_reference: bool,
     back: Option<(String, Vec3, f32, bool)>,
     vectors: cartography::Map,
@@ -127,10 +129,12 @@ impl Link {
 impl Browser {
     pub fn sync(&mut self, link: &Link) {
         if self.loaded != link.path {
-            self.jump = None;
             self.preview = false;
             self.transfer_note.clear();
             self.back = None;
+            self.picking_site = false;
+            self.viewport = None;
+            self.jump = None;
             self.loaded = link.path.clone();
             self.path = self.loaded.clone();
             self.textures.clear();
@@ -155,20 +159,51 @@ impl Browser {
 
     pub fn to_site(&mut self, state: &crate::ImportState, o: &mut Orbit) {
         self.back = Some((state.link.path.clone(), o.target, o.distance, o.top));
-        let q = self.vectors.target().unwrap_or(o.target.xz());
-        let (q, d) = self.jump.take().unwrap_or((q, o.distance.clamp(80., 600.)));
-        go(o, q, d);
+        self.picking_site = false;
+        if let Some((point, distance)) = self.jump.take() {
+            go(o, point, distance);
+        }
         o.top = false;
-        o.target.y = state.terrain.height(q, state.origin).unwrap_or_default();
+        o.target.y = state.elevation(o.target.xz());
     }
-    pub fn return_to_map(&mut self, state: &crate::ImportState, o: &mut Orbit) {
-        if let Some((path, target, distance, top)) = self.back.take() {
-            if path == state.link.path {
+
+    pub fn site_navigation(&mut self, ui: &mut egui::Ui, o: &mut Orbit) -> bool {
+        if ui.button("Open current view in 3D").clicked() {
+            return true;
+        }
+        ui.toggle_value(&mut self.picking_site, "Pick a point for 3D");
+        if self.picking_site {
+            ui.small("Click anywhere on the map · Esc to cancel");
+        }
+        if let Some(point) = self.vectors.target() {
+            if ui.button("Focus selection in 3D").clicked() {
+                self.jump = Some((point, o.distance.clamp(80., 600.)));
+                return true;
+            }
+        }
+        if self.back.is_some() && ui.button("Previous map view").clicked() {
+            if let Some((_, target, distance, top)) = self.back.take() {
                 o.target = target;
                 o.distance = distance;
                 o.top = top;
             }
         }
+        false
+    }
+
+    pub fn pending_site(&mut self, ctx: &egui::Context) -> bool {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.picking_site = false;
+            self.jump = None;
+        }
+        self.jump.is_some()
+    }
+
+    pub fn return_to_map(&mut self, o: &mut Orbit) {
+        o.top = true;
+        o.target.y = 0.;
+        self.picking_site = false;
+        self.jump = None;
     }
 
     pub fn legend(&self, link: &Link) -> Vec<(&str, Ink)> {
@@ -202,6 +237,9 @@ impl Browser {
                     }
                 }
                 self.back = None;
+                self.picking_site = false;
+                self.viewport = None;
+                self.jump = None;
                 state.terrain_revision = state.terrain_revision.wrapping_add(1);
                 let palette = [
                     [101, 158, 138],
@@ -509,6 +547,25 @@ impl Browser {
         let step = c.size / n as f32;
         let mut visible = HashSet::new();
         let mut frame = self.vectors.begin(p, px, overlays, active);
+        if active {
+            let origin = project(Vec2::ZERO);
+            let world = |q: egui::Pos2| {
+                let v = (q - origin) / px;
+                egui::pos2(v.x, v.y)
+            };
+            self.viewport = Some(egui::Rect::from_two_pos(
+                world(p.clip_rect().min),
+                world(p.clip_rect().max),
+            ));
+            if self.picking_site {
+                p.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                if let Some(click) = frame.click.take() {
+                    let q = world(click);
+                    self.jump = Some((Vec2::new(q.x, q.y), 350.));
+                    self.picking_site = false;
+                }
+            }
+        }
         let mut budget = 8;
         for s in link.styles.iter().filter(|s| s.visible) {
             let Some(l) = c.layers.get(s.id) else {
@@ -668,7 +725,11 @@ pub fn site_reference(
     mut gizmos: Gizmos,
 ) {
     let b = &atlas.browser;
-    if atlas.desk != crate::Desk::Site || b.hide_reference || b.loaded != state.link.path {
+    if atlas.map()
+        || matches!(atlas.desk, crate::Desk::Analytics | crate::Desk::Territory)
+        || b.hide_reference
+        || b.loaded != state.link.path
+    {
         return;
     }
     if let Some(c) = b
@@ -697,8 +758,16 @@ fn territory_site_return() {
     assert_eq!(o.target.xz(), old.xz());
     assert!(!o.top);
     assert_eq!(o.target.y, state.terrain.height(old.xz(), None).unwrap());
-    b.return_to_map(&state, &mut o);
-    assert_eq!(o.target, old);
     assert_eq!(o.distance, 32000.);
+    o.target.x += 1300.;
+    o.distance = 740.;
+    b.return_to_map(&mut o);
+    assert_eq!(o.target, old + Vec3::X * 1300.);
+    assert_eq!(o.distance, 740.);
+    b.jump = Some((Vec2::new(24000., -12000.), 350.));
+    b.to_site(&state, &mut o);
+    assert_eq!(o.target.xz(), Vec2::new(24000., -12000.));
+    assert_eq!(o.distance, 350.);
+    b.return_to_map(&mut o);
     assert!(o.top);
 }

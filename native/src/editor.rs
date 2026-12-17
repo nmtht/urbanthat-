@@ -332,6 +332,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let mut searching=appearance.palette.open;
     let (mirror,float_tools,float_props)=appearance.layout();
     let mut overlays=Vec::new();
+    let mut show_territory=false;
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
             let logo = egui::RichText::new("urban that!")
@@ -365,6 +366,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.separator();
             atlas.controls(ui);
             studio.controls(ui,&mut orbit,&mut atlas);
+            if state.link.attached() && atlas.desk!=Desk::Territory {
+                show_territory=ui.button("Territory").on_hover_text("Map at current position").clicked();
+            }
             if atlas.locked!=Some(Scale::Plan){atlas.access.open=false;}
             if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
@@ -419,6 +423,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     }
     searching|=appearance.palette.open;
     let mut command=appearance.palette.show(ctx);
+    if show_territory { command=Some(Action::Go(Desk::Territory)); }
+    if atlas.desk==Desk::Territory && state.link.attached() &&
+        (!atlas.map() || atlas.browser.pending_site(ctx)) {
+        command=Some(Action::Go(Desk::Site));
+    }
     if command.is_some(){*focus=false;}
     if !*focus{
     let nav=|ui:&mut egui::Ui|{
@@ -429,7 +438,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if state.link.attached(){
-            if desk==Desk::Territory && ui.button("Open site here").clicked(){command=Some(Action::Go(Desk::Site));}
+            if desk==Desk::Territory && atlas.browser.site_navigation(ui,&mut orbit){command=Some(Action::Go(Desk::Site));}
             if desk==Desk::Site{
                 if ui.button("Back to Territory").clicked(){command=Some(Action::Go(Desk::Territory));}
                 ui.checkbox(&mut atlas.browser.hide_reference,"Hide GIS outlines");
@@ -481,8 +490,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         let next=action.target(atlas.desk);
             if next!=atlas.desk{
                 if state.link.attached(){
-                    if atlas.desk==Desk::Territory && next==Desk::Site{atlas.browser.to_site(&state,&mut orbit);}
-                    if next==Desk::Territory{atlas.browser.return_to_map(&state,&mut orbit);}
+                    if atlas.desk==Desk::Territory && matches!(next,Desk::Site|Desk::Streets|Desk::Zones|Desk::Architecture){
+                        atlas.browser.to_site(&state,&mut orbit);
+                    }
+                    if next==Desk::Territory{atlas.browser.return_to_map(&mut orbit);}
                 }
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
@@ -490,6 +501,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 else if next==Desk::Architecture && atlas.locked==Some(Scale::District){atlas.locked=Some(Scale::Street);}
                 else if next!=Desk::Analytics && (atlas.map()||atlas.locked==Some(Scale::Plan)){
                     atlas.locked=Some(if next==Desk::Architecture{Scale::Street}else{Scale::District});
+                }
+                if state.link.attached() && (next==Desk::Territory || atlas.desk==Desk::Territory) {
+                    if let Some(scale)=atlas.locked { atlas.scale=scale; }
                 }
                 if !matches!(next,Desk::Map|Desk::Analytics|Desk::Territory){atlas.previous=next;}
                 let tab=plan.stats_tab;

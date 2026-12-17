@@ -245,6 +245,8 @@ fn camera(studio:Res<rendering::Studio>,atlas:Res<Atlas>,mut orbit:ResMut<Orbit>
     let option=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
     if !import.map_open&&!streets.keyboard_blocked&&keys.just_pressed(KeyCode::KeyT){orbit.top=!orbit.top;}
     let top=orbit.top||atlas.map();
+    let max_distance=if top || import.link.attached(){600000.}else{30000.};
+    let previous_center=orbit.target.xz();
     let yaw=if top{0.}else{orbit.yaw};
     let right=Vec3::new(yaw.cos(),0.,-yaw.sin());
     let back=Vec3::new(yaw.sin(),0.,yaw.cos());
@@ -253,14 +255,19 @@ fn camera(studio:Res<rendering::Studio>,atlas:Res<Atlas>,mut orbit:ResMut<Orbit>
         if import.map_open||streets.ui_blocked{continue}
         let r=buttons.pressed(MouseButton::Right);let mid=buttons.pressed(MouseButton::Middle);
         if !top&&((r&&(!shift&&!command||shift&&command))||(mid&&option)){orbit.yaw-=e.delta.x*0.003;orbit.pitch=(orbit.pitch+e.delta.y*0.003).clamp(0.035,1.56);}
-        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,if top{600000.}else{30000.});}
+        else if r&&command&&!shift{orbit.distance=(orbit.distance*(e.delta.y*0.003).exp()).clamp(4.,max_distance);}
         else if mid||r&&(shift||top){let scale=orbit.distance*0.0014;orbit.target+=(-right*e.delta.x+up*e.delta.y)*scale;}
     }
-    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,if top{600000.}else{30000.});}}
+    for e in scroll.read(){if !import.map_open&&!streets.ui_blocked{let delta=match e.unit{MouseScrollUnit::Line=>e.y*0.10,MouseScrollUnit::Pixel=>e.y*0.0018};orbit.distance=(orbit.distance*(-delta).exp()).clamp(4.,max_distance);}}
     if !import.map_open&&!streets.keyboard_blocked&&!command{
         let mut v=Vec3::ZERO;
         if keys.pressed(KeyCode::KeyW){v-=back;}if keys.pressed(KeyCode::KeyS){v+=back;}if keys.pressed(KeyCode::KeyA){v-=right;}if keys.pressed(KeyCode::KeyD){v+=right;}
         let speed=(orbit.distance*0.7).clamp(8.,350.)*if shift{2.5}else{1.};orbit.target+=v.normalize_or_zero()*speed*time.delta_secs().min(0.1);
+    }
+    if import.link.attached() && !atlas.map() && previous_center!=orbit.target.xz(){
+        if let Some(height)=import.terrain.height(orbit.target.xz(),import.origin){
+            orbit.target.y=height;
+        }
     }
     for (mut t,mut projection) in &mut q {
         if top || studio.parallel {
@@ -280,7 +287,11 @@ fn camera(studio:Res<rendering::Studio>,atlas:Res<Atlas>,mut orbit:ResMut<Orbit>
             });
             continue
         }
-        if !matches!(&*projection,Projection::Perspective(_)){*projection=Projection::Perspective(PerspectiveProjection{far:80000.,..default()});}
+        let far=(orbit.distance*2.5).max(80000.);
+        match &mut *projection {
+            Projection::Perspective(lens)=>lens.far=far,
+            _=>*projection=Projection::Perspective(PerspectiveProjection{far,..default()}),
+        }
         let offset=Vec3::new(orbit.yaw.sin()*orbit.pitch.cos(),orbit.pitch.sin(),orbit.yaw.cos()*orbit.pitch.cos())*orbit.distance;*t=Transform::from_translation(orbit.target+offset).looking_at(orbit.target,Vec3::Y);}
 }
 #[cfg(test)]
