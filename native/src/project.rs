@@ -73,7 +73,32 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
         }
     });p.open=open&&!close;
 }
-pub fn project_tick(atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
+#[derive(Default)]
+pub(crate) struct SnapshotCache {
+    previous: Option<(TerrainProject, Vec<u8>)>,
+}
+
+impl SnapshotCache {
+    // Comparing the grid directly avoids formatting every elevation on each
+    // mouse release. Always keep complete, independently loadable undo records.
+    fn changed(&mut self, mut data: ProjectData) -> serde_json::Result<Option<Vec<u8>>> {
+        if !data.terrain.has_grid() {
+            self.previous = None;
+            return serde_json::to_vec(&data).map(Some);
+        }
+        let terrain = std::mem::take(&mut data.terrain);
+        let model = serde_json::to_vec(&data)?;
+        if self.previous.as_ref().is_some_and(|(old, bytes)| bytes == &model && old == &terrain) {
+            return Ok(None);
+        }
+        data.terrain = terrain;
+        let full = serde_json::to_vec(&data)?;
+        self.previous = Some((data.terrain, model));
+        Ok(Some(full))
+    }
+}
+
+pub fn project_tick(mut cache: Local<SnapshotCache>,atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
     let now=time.elapsed_secs();let recovery_result=session.recovery_worker.as_ref().and_then(|job|{match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Recovery writer disconnected".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None}});if let Some(result)=recovery_result{if let Some(job)=session.recovery_worker.take(){match result{Ok(())=>session.last_recovery=Some(job.bytes),Err(e)=>session.message=format!("Autosave failed: {e}")}}}
     if !streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
@@ -85,9 +110,15 @@ pub fn project_tick(atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut stre
     if streets.ui_dragging&&session.request.is_none(){return}
     if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
         session.check_at=now+0.35;
-        match serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){Ok(bytes)=>{if session.current.is_none(){session.reset_history(bytes,true);}else{session.observe(bytes);}},Err(e)=>session.message=format!("Snapshot failed: {e}")}
+        match cache.changed(ProjectData::capture(&streets,&plan,&env,&import)) {
+            Ok(Some(bytes)) if session.current.is_none() => session.reset_history(bytes,true),
+            Ok(Some(bytes)) => session.observe(bytes),
+            Ok(None) => (),
+            Err(e) => session.message=format!("Snapshot failed: {e}"),
+        }
     }
     if let Some(action)=session.request.take(){
+        cache.previous = None;
         if matches!(action,ProjectAction::New|ProjectAction::Open|ProjectAction::Recover)&&session.dirty{session.confirm=Some(action);session.open=true;return}
         match action{
             ProjectAction::Save=>{if let Some(bytes)=session.current.clone(){let requested=session.pending_path.take().unwrap_or_else(||session.path.clone());let path=PathBuf::from(requested.trim());match atomic_save(&path,&bytes){Ok(())=>{session.path=path.to_string_lossy().into_owned();session.saved=Some(bytes);session.dirty=false;session.confirm=None;session.message=format!("Saved {}",path.display());},Err(e)=>{session.message=format!("Save failed: {e}");session.dialog_action=ProjectAction::Save;session.open=true;}}}},
@@ -106,6 +137,25 @@ pub fn project_tick(atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut stre
     if session.autosave&&now>=session.autosave_at&&session.recovery_worker.is_none(){session.autosave_at=now+30.;if session.dirty&&session.current!=session.last_recovery{if let Some(bytes)=session.current.clone(){let (tx,rx)=std::sync::mpsc::channel();let data=bytes.clone();std::thread::spawn(move||{let _=tx.send(atomic_save(&recovery_path(),&data));});session.recovery_worker=Some(RecoveryWorker{bytes,rx:std::sync::Mutex::new(rx)});}}}
 }
 #[cfg(test)]mod tests{use super::*;
+#[test]
+fn cached_snapshot_detects_terrain_and_model_edits() {
+    let mut import=ImportState::default();
+    import.terrain=TerrainProject::demo();
+    let mut streets=StreetEditor::default();
+    let plan=Planning::default();
+    let env=Environment::default();
+    let mut cache=SnapshotCache::default();
+    let snapshot=|s:&StreetEditor,i:&ImportState| ProjectData::capture(s,&plan,&env,i);
+    let initial=cache.changed(snapshot(&streets,&import)).unwrap().unwrap();
+    assert!(ProjectData::decode(&initial).unwrap().terrain.has_grid());
+    assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_none());
+    streets.hour+=1.;
+    assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
+    import.terrain=TerrainProject::default();
+    assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
+    import.terrain=TerrainProject::demo();
+    assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
+}
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
 #[test]fn history_roundtrip(){let mut s=ProjectSession::default();s.reset_history(vec![1],true);s.observe(vec![2]);assert_eq!(s.undo.pop_back(),Some(vec![1]));assert!(s.dirty);}
 #[test]fn project_roundtrip(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let b=serde_json::to_vec(&ProjectData::capture(&s,&p,&e,&i)).unwrap();assert!(ProjectData::decode(&b).is_ok());}

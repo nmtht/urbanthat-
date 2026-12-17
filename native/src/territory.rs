@@ -67,6 +67,8 @@ struct Area {
 }
 #[derive(Default)]
 pub struct Browser {
+    range_revision: Option<u64>,
+    range: Option<(f32,f32)>,
     draft_area: String,
     side: f32,
     preview: bool,
@@ -268,7 +270,11 @@ impl Browser {
             c.overview(o)
         }
         ui.separator();
-        if let Some((low, high)) = state.terrain.elevation_range() {
+        if self.range_revision != Some(state.terrain_revision) {
+            self.range = state.terrain.elevation_range();
+            self.range_revision = Some(state.terrain_revision);
+        }
+        if let Some((low, high)) = self.range {
             use crate::terrain::relief::Mode::*;
             let map = &mut state.link.map;
             ui.strong("Relief");

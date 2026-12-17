@@ -280,7 +280,7 @@ impl Batch{
     fn tri(&mut self,a:Vec3,b:Vec3,c:Vec3){let mut b=b;let mut c=c;if (b-a).cross(c-a).y<0.{std::mem::swap(&mut b,&mut c);}let n=(b-a).cross(c-a).normalize_or_zero();if n.length_squared()<0.1{return}let k=self.p.len() as u32;self.p.extend([a.to_array(),b.to_array(),c.to_array()]);self.n.extend([n.to_array();3]);self.idx.extend([k,k+1,k+2]);}
     fn quad(&mut self,a:Vec2,b:Vec2,c:Vec2,d:Vec2,y:f32){let p=|v:Vec2|Vec3::new(v.x,y,v.y);self.tri(p(a),p(b),p(c));self.tri(p(a),p(c),p(d));}
     fn polygon(&mut self,p:&[Vec2],y:f32){if p.len()<3{return}let xy:Vec<f64>=p.iter().flat_map(|v|[v.x as f64,v.y as f64]).collect();if let Ok(indices)=earcutr::earcut(&xy,&[],2){let v=|i:usize|Vec3::new(p[i].x,y,p[i].y);for t in indices.chunks_exact(3){self.tri(v(t[0]),v(t[1]),v(t[2]));}}}
-    fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}let uv=self.p.iter().zip(&self.n).map(|(p,n)|if n[1].abs()>0.5{[p[0]/4.,p[2]/4.]}else if n[0].abs()>n[2].abs(){[p[2]/4.,p[1]/4.]}else{[p[0]/4.,p[1]/4.]}).collect::<Vec<_>>();let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.idx));let _=mesh.generate_tangents();Some(mesh)}
+    fn mesh(self)->Option<Mesh>{if self.idx.is_empty(){return None}let uv=self.p.iter().zip(&self.n).map(|(p,n)|if n[1].abs()>0.5{[p[0]/4.,p[2]/4.]}else if n[0].abs()>n[2].abs(){[p[2]/4.,p[1]/4.]}else{[p[0]/4.,p[1]/4.]}).collect::<Vec<_>>();let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,self.p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,self.n).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(self.idx));Some(mesh)}
 }
 #[derive(Clone,Copy)]struct Segment{street:usize,a:Vec2,b:Vec2,offset:f32,len:f32}
 #[derive(Clone)]
@@ -969,7 +969,11 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
             }
         }
     }
-    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if state.quality==0&&matches!(idx,5|9){continue}if let Some(mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mat=library.material(&env.visual,role,state.quality,rgb,0.92);materials.add(mat)}else{material(&mut materials,if env.visual.drawing()==Style::White{[0.87;3]}else{rgb},if idx==9{0.38}else{0.92})};let mut entity=c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if matches!(idx,5|9){entity.insert(StreetDetail);}}}
+    for (idx,(batch,rgb)) in batches.into_iter().zip([[0.16,0.17,0.18],[0.61,0.59,0.55],[0.30,0.43,0.23],[0.24,0.25,0.25],[0.49,0.20,0.16],[0.92,0.90,0.80],[0.12,0.40,0.65],[0.20,0.43,0.32],[0.36,0.35,0.32],[0.66,0.69,0.70],[0.59,0.31,0.20]]).enumerate(){if state.quality==0&&matches!(idx,5|9){continue}if let Some(mut mesh)=batch.mesh(){let rgb=if idx==2&&state.season==3{[0.76,0.80,0.81]}else if idx==2&&state.season==2{[0.43,0.38,0.23]}else{rgb};let mat=if matches!(idx,0|1|2|3|8)&&!(idx==2&&state.season==3){let role=match idx{0|3=>0,1=>1,2=>2,_=>6};let mat=library.material(&env.visual,role,state.quality,rgb,0.92);materials.add(mat)}else{material(&mut materials,if env.visual.drawing()==Style::White{[0.87;3]}else{rgb},if idx==9{0.38}else{0.92})};
+        if materials.get(&mat).is_some_and(|m|m.normal_map_texture.is_some()) {
+            let _=mesh.generate_tangents();
+        }
+        let mut entity=c.spawn((StreetMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if matches!(idx,5|9){entity.insert(StreetDetail);}}}
 }
 fn draw_cross_section(
     batches: &mut [Batch; 11],

@@ -288,8 +288,43 @@ pub(crate) fn configure_workspace_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>)){
+#[derive(Default)]
+pub struct Performance {
+    open: bool,
+    previous: Option<std::time::Instant>,
+    pending: Option<std::time::Instant>,
+    switch_ms: f32,
+    frames: std::collections::VecDeque<f32>,
+}
+impl Performance {
+    fn tick(&mut self) {
+        let now = std::time::Instant::now();
+        if let Some(start) = self.pending.take() {
+            self.switch_ms = now.duration_since(start).as_secs_f32() * 1000.;
+        }
+        if let Some(last) = self.previous.replace(now) {
+            if self.frames.len() == 60 { self.frames.pop_front(); }
+            self.frames.push_back(now.duration_since(last).as_secs_f32() * 1000.);
+        }
+    }
+
+    fn show(&mut self, ctx: &egui::Context) {
+        if !self.open || self.frames.is_empty() {return}
+        let mean = self.frames.iter().sum::<f32>() / self.frames.len() as f32;
+        let worst = self.frames.iter().copied().fold(0.,f32::max);
+        egui::Window::new("Performance").open(&mut self.open).resizable(false).show(ctx,|ui|{
+            ui.monospace(format!("{:.1} FPS   {:.1} ms/frame",1000./mean,mean));
+            ui.small(format!("Peak over {} frames   {:.1} ms",self.frames.len(),worst));
+            if self.switch_ms > 0. {
+                ui.label(format!("Workspace → next UI tick   {:.1} ms",self.switch_ms));
+            }
+        });
+    }
+}
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>)){
     let ctx=contexts.ctx_mut();
+    perf.tick();
+    let previous_desk = atlas.desk;
     poll_terrain(&mut state,&mut orbit);
     atlas.browser.sync(&state.link);
     use crate::design::{self,Action};
@@ -316,6 +351,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.separator();ui.small("PREFERENCES");
                 if ui.button("Interface…").clicked(){appearance.open=true;ui.close_menu();}
                 ui.checkbox(&mut project.autosave,"Recovery autosave");
+                ui.checkbox(&mut perf.open,"Performance");
                 let quality=streets.quality;ui.menu_button(format!("Graphics · {}",["Low","Medium","High"][quality as usize]),|ui|{for (i,label) in ["Low","Medium","High"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
                 if ui.button("Materials & visual assets").clicked(){env.materials_open=true;ui.close_menu();}
                 if ui.button("Environment settings").clicked(){env.open=true;ui.close_menu();}
@@ -572,6 +608,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     }
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
+    if previous_desk != atlas.desk {perf.pending=perf.previous;}
+    perf.show(ctx);
     appearance.show(ctx);
     streets.ui_blocked=searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=searching||state.map_open||ctx.wants_keyboard_input();

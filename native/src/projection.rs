@@ -27,6 +27,7 @@ pub fn project_city(
     mut commands: Commands,
     import: Res<ImportState>,
     mut assets: ResMut<Assets<Mesh>>,
+    mut rows: Local<crate::terrain::SurfaceRows>,
     mut last: Local<Option<(u64, Option<[f64; 2]>)>>,
     mut objects: Query<
         (
@@ -44,6 +45,10 @@ pub fn project_city(
     let key = (import.terrain_revision, import.origin);
     let changed = *last != Some(key);
     *last = Some(key);
+    if changed {
+        rows.prepare(&import.terrain, import.origin);
+    }
+    let height = |p| rows.height(&import.terrain, p);
     let active = import.terrain.has_grid();
     if !active && !changed {
         return;
@@ -81,10 +86,10 @@ pub fn project_city(
                 {
                     let mut start = 0;
                     for &(count, center) in &spans.0 {
-                        let offset = import.elevation(center);
+                        let offset = height(center);
                         for vertex in &mut vertices[start..start + count] {
                             let level = if plinth && vertex[1] < 0. {
-                                offset.min(import.elevation(Vec2::new(vertex[0], vertex[2])))
+                                offset.min(height(Vec2::new(vertex[0], vertex[2])))
                             } else {
                                 offset
                             };
@@ -95,7 +100,7 @@ pub fn project_city(
                     debug_assert_eq!(start, vertices.len());
                 }
             } else {
-                drape(&mut projected, |p| import.elevation(p));
+                drape(&mut projected, rows.edge, height);
             }
             handle.0 = assets.add(projected);
             commands
@@ -103,7 +108,7 @@ pub fn project_city(
                 .remove::<bevy::render::primitives::Aabb>();
         } else {
             let anchor = tree.map_or(base.translation.xz(), |s| s.0);
-            transform.translation.y = base.translation.y + import.elevation(anchor);
+            transform.translation.y = base.translation.y + height(anchor);
         }
         if source.is_none() {
             commands.entity(entity).insert(Source {
@@ -116,7 +121,7 @@ pub fn project_city(
 
 // Bisect long triangles in plan view. Reuse shared midpoints and interpolate UVs
 // before applying elevation, otherwise a straight road can span an entire hill.
-fn drape(mesh: &mut Mesh, height: impl Fn(Vec2) -> f32) {
+fn drape(mesh: &mut Mesh, edge: f32, height: impl Fn(Vec2) -> f32) {
     let Some(VertexAttributeValues::Float32x3(raw)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
     else {
         return;
@@ -141,7 +146,9 @@ fn drape(mesh: &mut Mesh, height: impl Fn(Vec2) -> f32) {
                         points[*i].xz().distance_squared(points[*j].xz()).to_bits()
                     })
                     .unwrap();
-                if points.len() < limit && points[i].xz().distance_squared(points[j].xz()) > 16. {
+                if points.len() < limit
+                    && points[i].xz().distance_squared(points[j].xz()) > edge * edge
+                {
                     let mid = *edges.entry((i.min(j), i.max(j))).or_insert_with(|| {
                         points.push((points[i] + points[j]) * 0.5);
                         uv.push(((Vec2::from(uv[i]) + Vec2::from(uv[j])) * 0.5).to_array());
@@ -179,7 +186,7 @@ fn road_crosses_crest() {
         vec![[-10., 0.2, 0.], [0., 0.2, 1.], [10., 0.2, 0.]],
     )
     .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
-    drape(&mut mesh, |p| 10. - p.x.abs());
+    drape(&mut mesh, 4., |p| 10. - p.x.abs());
     assert!(mesh.count_vertices() > 3);
     let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
         panic!()

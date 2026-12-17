@@ -12,7 +12,7 @@ const EARTH: f64 = 6_378_137.0;
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Coordinates { Local, Geographic, Mercator }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeightGrid {
     label: String,
     size: [usize;2],
@@ -68,9 +68,14 @@ impl HeightGrid {
         let row=a;
         let ya=self.world(0,row,origin).y;
         let yb=self.world(0,row+1,origin).y;
-        let u=(x-col as f32).clamp(0.,1.);
-        let v=((p.y-ya)/(yb-ya)).clamp(0.,1.);
-        let i=row*columns+col;
+        self.interpolate(col,row,x-col as f32,(p.y-ya)/(yb-ya))
+    }
+
+    fn interpolate(&self,col:usize,row:usize,u:f32,v:f32)->Option<f32>{
+        let u=u.clamp(0.,1.);
+        let v=v.clamp(0.,1.);
+        let i=row*self.size[0]+col;
+        let columns=self.size[0];
         let [a,b,c,d]=[self.samples[i]?,self.samples[i+1]?,self.samples[i+columns]?,self.samples[i+columns+1]?];
         Some(if u+v<=1. {a+(b-a)*u+(c-a)*v} else {d+(c-d)*(1.-u)+(b-d)*(1.-v)})
     }
@@ -117,16 +122,48 @@ impl HeightGrid {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct GradePoint { fraction:f32, height:f32 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TerrainProject {
     #[serde(default)] reference:Option<f32>,
     grid: Option<HeightGrid>,
     grades: BTreeMap<u64,Vec<GradePoint>>,
 }
 
+// Cache projected row boundaries for bulk mesh sampling. Mercator rows
+// have unequal spacing, so keep the same triangle rule as HeightGrid::sample.
+#[derive(Default)]
+pub(crate) struct SurfaceRows {
+    rows: Vec<f32>,
+    left: f32,
+    right: f32,
+    pub edge: f32,
+}
+impl SurfaceRows {
+    pub fn prepare(&mut self, terrain: &TerrainProject, origin: Option<[f64;2]>) {
+        self.rows.clear();
+        let Some(grid)=&terrain.grid else {return};
+        let [cols,rows]=grid.size;
+        self.left=grid.world(0,0,origin).x;
+        self.right=grid.world(cols-1,0,origin).x;
+        self.rows.extend((0..rows).map(|i|grid.world(0,i,origin).y));
+        let spacing=self.rows.windows(2).map(|w|w[1]-w[0])
+            .fold((self.right-self.left)/(cols-1) as f32,f32::min);
+        self.edge=(spacing*0.5).clamp(4.,12.);
+    }
+    pub fn height(&self, terrain:&TerrainProject,p:Vec2)->f32 {
+        let Some(grid)=&terrain.grid else {return 0.};
+        let [cols,rows]=grid.size;
+        if p.x<self.left || p.x>self.right || p.y<self.rows[0] || p.y>self.rows[rows-1] {return 0.}
+        let x=(p.x-self.left)/(self.right-self.left)*(cols-1) as f32;
+        let col=(x.floor() as usize).min(cols-2);
+        let row=self.rows.partition_point(|&y|y<=p.y).saturating_sub(1).min(rows-2);
+        let v=(p.y-self.rows[row])/(self.rows[row+1]-self.rows[row]);
+        grid.interpolate(col,row,x-col as f32,v).unwrap_or_default()
+    }
+}
 impl TerrainProject {
     pub fn has_grid(&self)->bool{ self.grid.is_some() }
     pub fn demo()->Self {Self{reference:None,grid:Some(HeightGrid::demo()),grades:Default::default()}}

@@ -138,8 +138,11 @@ pub fn spawn_tree(c:&mut Commands,library:&VisualLibrary,settings:&VisualSetting
     c.entity(root).add_children(&[a,b]);
     if let Some((model,cost))=model{c.entity(root).insert(TreeAnchor{center:pos,scale,rotation:hash*std::f32::consts::PI,model,cost:cost.max(1),proxies:[a,b],detail:None});}
 }
-pub fn update_tree_models(mut c:Commands,server:Res<AssetServer>,orbit:Res<Orbit>,streets:Res<StreetEditor>,env:Res<Environment>,cam:Query<&Transform,With<Camera3d>>,mut trees:Query<(Entity,&Visibility,&mut TreeAnchor)>,scene_children:Query<&Children,With<SceneRoot>>,mut proxies:Query<&mut Visibility,(Without<TreeAnchor>,Without<StreetMesh>,Without<PlanMesh>)>){
+pub fn update_tree_models(atlas:Res<Atlas>,mut c:Commands,server:Res<AssetServer>,orbit:Res<Orbit>,streets:Res<StreetEditor>,env:Res<Environment>,cam:Query<&Transform,With<Camera3d>>,mut trees:Query<(Entity,&Visibility,&mut TreeAnchor)>,scene_children:Query<&Children,With<SceneRoot>>,mut proxies:Query<&mut Visibility,(Without<TreeAnchor>,Without<StreetMesh>,Without<PlanMesh>)>){
     let Ok(cam)=cam.get_single()else{return};
+    // Hidden tree roots retain their bounded set of loaded children during
+    // map visits. Re-evaluate the distance budget on return to 3D.
+    if atlas.map() {return}
     let position=orbit.lod_eye(cam);
     let range=if streets.quality==2{220.}else{145.};let budget=if streets.quality==2{1_500_000}else{350_000};let max_instances=if streets.quality==2{48}else{12};
     let mut candidates=vec![];
