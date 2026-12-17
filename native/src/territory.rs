@@ -55,6 +55,8 @@ struct Place {
 }
 #[derive(Deserialize)]
 struct Catalog {
+    #[serde(default)]
+    scales_km: Vec<u16>,
     version: u32,
     origin: [f64; 2],
     size: f32,
@@ -108,7 +110,9 @@ impl Catalog {
         let data =
             std::fs::read(Path::new(path).join("manifest.json")).map_err(|e| e.to_string())?;
         let c: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-        if c.version != 1
+        if c.scales_km.len() > 8
+            || c.scales_km.iter().any(|k| !(1..=300).contains(k))
+            || c.version != 1
             || !(1.0..=300000.).contains(&c.size)
             || c.layers.is_empty()
             || c.origin[0].abs() > 89.
@@ -319,12 +323,27 @@ impl Browser {
         if ui.button("Open package").clicked() {
             self.open(self.path.trim().to_owned(), state, o)
         }
+        if ui.button("Николаевка · demo").clicked() {
+            self.open(NIKOLAEVKA.into(), state, o);
+        }
         if !self.error.is_empty() {
             ui.colored_label(Ink::from_rgb(205, 81, 75), &self.error);
         }
         let Some(c) = &self.catalog else { return };
         if ui.button("District overview").clicked() {
             c.overview(o)
+        }
+        if !c.scales_km.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for &km in &c.scales_km {
+                    if ui.button(format!("{km} km")).clicked() {
+                        go(o, Vec2::ZERO, f32::from(km) * 1000. / 0.83);
+                    }
+                }
+            });
+        }
+        if self.loaded == NIKOLAEVKA {
+            ui.small("Overview only · Natural Earth / ЦПУР / SRTM30+");
         }
         ui.separator();
         if self.range_revision != Some(state.terrain_revision) {
@@ -782,4 +801,80 @@ fn territory_site_return() {
     assert_eq!(o.distance, 350.);
     b.return_to_map(&mut o);
     assert!(o.top);
+}
+
+const NIKOLAEVKA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../examples/Nikolaevka.utproject"
+);
+
+#[test]
+fn nikolaevka_benchmark() {
+    use std::time::Instant;
+    let start = Instant::now();
+    let path = std::env::var("BENCH_TERRITORY").unwrap_or_else(|_| NIKOLAEVKA.into());
+    let c = Catalog::read(&path).unwrap();
+    let mut map = cartography::Map::load(&path, &c);
+    if path == NIKOLAEVKA {
+        assert_eq!(c.places.len(), 57);
+        assert_eq!(c.scales_km, [60, 10, 2]);
+        let mut state = crate::ImportState::default();
+        state
+            .terrain
+            .package_dem(&format!("{path}/terrain.tif"))
+            .unwrap();
+        assert!(state.terrain.elevation_range().unwrap().1 > 150.);
+    }
+    let link = Link {
+        styles: (0..c.layers.len())
+            .filter(|&id| !c.layers[id].raster)
+            .map(|id| {
+                assert!(map.has(id), "Missing vector layer {id}");
+                Style {
+                    id,
+                    visible: true,
+                    color: [60, 80, 120],
+                    opacity: 245,
+                }
+            })
+            .collect(),
+        ..default()
+    };
+    println!("Load {:?}", start.elapsed());
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.));
+    for km in [60, 10, 2] {
+        let px = 0.9 / km as f32;
+        let mut times = Vec::new();
+        for _ in 0..101 {
+            let start = Instant::now();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..default()
+                },
+                |ctx| {
+                    let p = ctx.layer_painter(egui::LayerId::background());
+                    let mut frame = map.begin(&p, px, &[], true);
+                    for s in &link.styles {
+                        map.draw(
+                            &mut frame,
+                            &p,
+                            &|v| rect.center() + egui::vec2(v.x, v.y) * px,
+                            px,
+                            s,
+                            &c.layers[s.id],
+                            &link,
+                        );
+                    }
+                    map.finish(frame, &p);
+                },
+            );
+            assert!(!ctx.tessellate(out.shapes, out.pixels_per_point).is_empty());
+            times.push(start.elapsed());
+        }
+        times.remove(0);
+        times.sort();
+        println!("{km} km p50 {:?} p95 {:?}", times[49], times[94]);
+    }
 }

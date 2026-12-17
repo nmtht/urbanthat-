@@ -338,7 +338,7 @@ impl Object {
             5 => match self.tag("place") {
                 "city" => true,
                 "town" => m < 350.,
-                "village" => m < 100.,
+                "village" => m < 150.,
                 "hamlet" => m < 35.,
                 _ => m < 18.,
             },
