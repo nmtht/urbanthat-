@@ -437,14 +437,29 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if desk==Desk::Territory {
+            let editing=atlas.browser.editing();
+            ui.horizontal(|ui|{
+                if ui.selectable_label(!editing,"Explore").clicked() && editing {
+                    atlas.browser.set_editing(false);
+                    plan.enter(&mut streets,desk);
+                    plan.clear_selection();
+                }
+                if ui.selectable_label(editing,"Draw & edit").clicked() && !editing {
+                    atlas.browser.set_editing(true);
+                    plan.enter(&mut streets,desk);
+                }
+            });
+            ui.separator();
+        }
         if state.link.attached(){
-            if desk==Desk::Territory && atlas.browser.site_navigation(ui,&mut orbit){command=Some(Action::Go(Desk::Site));}
+            if desk==Desk::Territory && !atlas.browser.editing() && atlas.browser.site_navigation(ui,&mut orbit){command=Some(Action::Go(Desk::Site));}
             if desk==Desk::Site{
                 if ui.button("Back to Territory").clicked(){command=Some(Action::Go(Desk::Territory));}
                 ui.checkbox(&mut atlas.browser.hide_reference,"Hide GIS outlines");
             }
         }
-        if desk==Desk::Territory{if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit);return}
+        if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit);return}
         if desk==Desk::Analytics{
             section(ui,"REPORT");
             for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
@@ -458,7 +473,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if design::button(ui,*cmd,atlas.access.open).clicked(){command=Some(cmd.0);}
             if atlas.access.open{return}
         }
-        if desk!=Desk::Site && !atlas.access.open{plan.summary(ui,desk);}
+        if !matches!(desk,Desk::Site|Desk::Territory) && !atlas.access.open{plan.summary(ui,desk);}
         section(ui,"TOOLS");
         ui.spacing_mut().item_spacing.y=2.;
         for &cmd in design::COMMANDS{
@@ -488,6 +503,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if let Some(action)=command{
         use Action::*;
         let next=action.target(atlas.desk);
+        if atlas.desk==Desk::Territory && action.territory_tool(){
+            atlas.browser.set_editing(true);
+        }
+        if atlas.desk==Desk::Territory && next!=Desk::Territory{
+            atlas.browser.set_editing(false);
+        }
             if next!=atlas.desk{
                 if state.link.attached(){
                     if atlas.desk==Desk::Territory && matches!(next,Desk::Site|Desk::Streets|Desk::Zones|Desk::Architecture){
@@ -557,7 +578,18 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         ui.add_space(8.);
         ui.heading(desk.title());
         ui.separator();
-        if desk==Desk::Territory{egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
+        if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
+        if desk==Desk::Territory {
+            ui.horizontal(|ui|{
+                ui.toggle_value(&mut streets.snap_enabled,"Snap");
+                ui.add_enabled_ui(streets.snap_enabled,|ui|{
+                    ui.checkbox(&mut atlas.browser.snap_gis,"GIS vertices & edges");
+                });
+            });
+            if streets.snap_enabled {
+                ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=30.).suffix(" m").text("Tolerance"));
+            }
+        }
         if !report && !atlas.access.open && desk!=Desk::Site {
             ui.horizontal(|ui|{
                 ui.selectable_value(&mut plan.stats_open,false,"Properties");

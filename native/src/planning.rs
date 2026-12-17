@@ -320,14 +320,14 @@ fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
     }best
 }
 pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
-    if matches!(atlas.desk,Desk::Analytics|Desk::Territory)||(atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click(){return}let plan=&mut *plan;let streets=&mut *streets;
+    if atlas.desk==Desk::Analytics || (atlas.desk==Desk::Territory && !atlas.browser.editing()) ||(atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click(){return}let plan=&mut *plan;let streets=&mut *streets;
     if !streets.keyboard_blocked{
         if keys.just_pressed(KeyCode::KeyV)&&!keys.pressed(KeyCode::SuperLeft)&&!keys.pressed(KeyCode::SuperRight)&&!keys.pressed(KeyCode::ControlLeft)&&!keys.pressed(KeyCode::ControlRight){plan.set_tool(PlanTool::Select);streets.draft.clear();}
         if !matches!(atlas.desk,Desk::Analytics|Desk::Architecture){if keys.just_pressed(KeyCode::KeyM){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}}
         if keys.just_pressed(KeyCode::Escape){plan.pick_parking_entrance=None;plan.draft.clear();streets.draft.clear();plan.set_tool(PlanTool::Select);return}
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
 
-        if !cmd && matches!(atlas.desk,Desk::Site|Desk::Streets){for (k,t) in [(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand)]{if keys.just_pressed(k){plan.stats_open=false;plan.set_tool(PlanTool::None);streets.set_tool(t);}}}
+        if !cmd && matches!(atlas.desk,Desk::Site|Desk::Streets|Desk::Territory){for (k,t) in [(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand)]{if keys.just_pressed(k){plan.stats_open=false;plan.set_tool(PlanTool::None);streets.set_tool(t);}}}
         if plan.kind_matches(atlas.desk)&&plan.tool!=PlanTool::None&&(keys.just_pressed(KeyCode::Delete)||keys.just_pressed(KeyCode::Backspace)){plan.delete(streets);}
         if keys.just_pressed(KeyCode::Enter)&&matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary){complete(plan,streets);}
     }
@@ -336,6 +336,12 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
     let pointer=view_ray.as_ref().and_then(|ray|{atlas.pointer(&import,ray.origin,*ray.direction)});
     if mouse.just_released(MouseButton::Left){if let Some((_,points))=plan.drag.take(){if !streets.ui_blocked{plan.apply_vertices(streets,points);}return}}
     if streets.ui_blocked{plan.hover=None;return}
+    let pointer=pointer.map(|p|{
+        if atlas.desk==Desk::Territory && streets.snap_enabled &&
+            (plan.drag.is_some() || !matches!(plan.tool,PlanTool::Select|PlanTool::Vertex|PlanTool::Stop)){
+            atlas.browser.snap(&import.link,p,streets.snap_radius)
+        }else{p}
+    });
     plan.hover=pointer.and_then(|p|if plan.tool==PlanTool::Stop{stop_location(p,plan.stop_mode,streets).map(|v|v.0)}else{Some(if matches!(plan.tool,PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel){plan.snap_transport(p,streets)}else{streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary))})});
     let Some(p)=pointer else{return};
     if mouse.pressed(MouseButton::Right){return}
@@ -356,13 +362,23 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
     }
     if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){
         if plan.kind_matches(atlas.desk)&&plan.tool==PlanTool::Vertex&&!matches!(plan.selected,Some(Pick::Building(_))){
-            let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<8.{plan.drag=Some((j,points));return}}
+            let points=plan.vertices(streets);if let Some((j,q))=points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))){if q.distance(p)<if atlas.desk==Desk::Territory{atlas.browser.handle_radius()}else{8.}{plan.drag=Some((j,points));return}}
         }
         let picked=match atlas.desk{
             Desk::Zones if plan.layer_mask&2==0=>None,
             Desk::Zones=>plan.zones.iter().rposition(|z|poly(&z.poly).intersects(&geo::Point::new(p.x as f64,p.y as f64))).map(Pick::Zone).or_else(||pick_object(p,plan,streets).filter(|v|matches!(v,Pick::Boundary))),
             Desk::Architecture=>view_ray.as_ref().and_then(|r|pick_building(r.origin,*r.direction,plan,&import)),
             Desk::Streets=>view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan,&import)).or_else(||pick_object(p,plan,streets)).filter(|v|matches!(v,Pick::Street(_)|Pick::Structure(_)|Pick::Parking(_)|Pick::Stop(_))),
+            Desk::Territory=>pick_object(p,plan,streets).or_else(|| {
+                if plan.layer_mask & 1 == 0 {return None}
+                let radius = atlas.browser.handle_radius()*0.625;
+                streets.streets.iter().enumerate().flat_map(|(i,street)| {
+                    street.points.windows(2).map(move |w| {
+                        (i,super::streets::closest(p,w[0],w[1]).distance_squared(p))
+                    })
+                }).filter(|(_,d)| *d<=radius*radius)
+                    .min_by(|a,b|a.1.total_cmp(&b.1)).map(|(i,_)|Pick::Street(i))
+            }),
             _ if atlas.map()=>pick_object(p,plan,streets),
             _=>view_ray.as_ref().and_then(|r|pick_elevated(r.origin,*r.direction,plan,&import).or_else(||pick_building(r.origin,*r.direction,plan,&import))).or_else(||pick_object(p,plan,streets))
         };if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);plan.selected=plan.multi.last().and_then(|&id|plan.pick_id(id,streets));}else{plan.multi.push(id);plan.selected=picked;}}}else{plan.multi.clear();plan.selected=picked;}streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
@@ -1498,7 +1514,7 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             ui.heading("New structure");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:Profile{section:None,..streets.default_profile.clone()},span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
             if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;streets.default_profile=Profile{section:streets.default_profile.section.take(),..s.profile};}
         },
-        PlanTool::Select|PlanTool::Vertex=>{if matches!(desk,Desk::Map|Desk::Site){object_list(ui,plan,streets);}
+        PlanTool::Select|PlanTool::Vertex=>{if matches!(desk,Desk::Map|Desk::Site|Desk::Territory){object_list(ui,plan,streets);}
             else{ui.collapsing("Change object",|ui|plan.browse(ui,desk,streets));}
             plan.selection_ui(ui,streets);ui.separator();if plan.is_locked(streets){ui.label("Locked — unlock to edit properties");return}match plan.selected{
             Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},

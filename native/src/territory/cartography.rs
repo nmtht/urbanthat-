@@ -941,6 +941,39 @@ mod tests {
         assert!((f.length - 111.132).abs() < 0.01);
     }
     #[test]
+    fn editing_snaps_to_visible_reference_geometry_only() {
+        let mut browser = Browser::default();
+        browser.catalog=Some(serde_json::from_value(json!({"version":1,"origin":[0,0],"size":2000,
+            "layers":[{"name":"Main roads","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap());
+        browser.pixels_per_meter = 1.;
+        browser.set_editing(true);
+        browser.snap_gis = true;
+        let f = Object::read(
+            &json!({"geometry":{"type":"LineString","coordinates":[[0,0],[0.001,0]]}}),
+            0,
+            [0., 0.],
+        )
+        .unwrap();
+        let key = f.key;
+        browser.vectors.objects.push(f);
+        browser.vectors.by_layer.insert(0, vec![0]);
+        let mut link = Link::default();
+        link.styles.push(Style {
+            id: 0,
+            visible: true,
+            opacity: 255,
+            color: [0; 3],
+        });
+        let p = Vec2::new(12., 2.);
+        assert!(browser.snap(&link, p, 3.).distance(Vec2::new(12., 0.)) < 0.001);
+        assert_eq!(browser.snap(&link, Vec2::new(-1., 1.), 3.), Vec2::ZERO);
+        link.styles[0].visible = false;
+        assert_eq!(browser.snap(&link, p, 3.), p);
+        link.styles[0].visible = true;
+        link.sources.insert(key, vec![1]);
+        assert_eq!(browser.snap(&link, p, 3.), p);
+    }
+    #[test]
     fn clip_for_extreme_zoom() {
         let r = Rect::from_min_max(Pos2::ZERO, egui::pos2(500., 500.));
         let [a, b] = clipped(egui::pos2(-1e6, 50.), egui::pos2(1e6, 50.), r).unwrap();
@@ -1051,5 +1084,56 @@ impl Map {
                 }
             }
         }
+    }
+}
+
+impl Browser {
+    pub fn handle_radius(&self) -> f32 {
+        (8. / self.pixels_per_meter.max(0.001)).clamp(0.2, 150.)
+    }
+
+    pub fn snap(&self, link: &Link, point: Vec2, tolerance: f32) -> Vec2 {
+        let Some(catalog) = self
+            .catalog
+            .as_ref()
+            .filter(|_| self.snap_gis && self.editing)
+        else {
+            return point;
+        };
+        let filter = link.map.filter.trim().to_lowercase();
+        let mut nearest = point;
+        let mut best = tolerance.min(self.handle_radius()).powi(2);
+        for style in link.styles.iter().filter(|s| s.visible && s.opacity > 0) {
+            let Some(ids) = self.vectors.by_layer.get(&style.id) else {
+                continue;
+            };
+            let k = kind(&catalog.layers[style.id].name);
+            for &id in ids {
+                let f = &self.vectors.objects[id];
+                if point.distance_squared(point.clamp(f.min, f.max)) > best
+                    || link.sources.contains_key(&f.key)
+                    || !f.index.contains(&filter)
+                    || (link.map.auto
+                        && !f.show(1. / self.pixels_per_meter, k)
+                        && self.vectors.selected != Some(id))
+                {
+                    continue;
+                }
+                for path in f.parts.iter().flat_map(|part| &part.paths) {
+                    let vertices = path.iter().copied();
+                    let edges = path
+                        .windows(2)
+                        .map(|w| crate::streets::closest(point, w[0], w[1]));
+                    for candidate in vertices.chain(edges) {
+                        let d = point.distance_squared(candidate);
+                        if d < best {
+                            best = d;
+                            nearest = candidate;
+                        }
+                    }
+                }
+            }
+        }
+        nearest
     }
 }

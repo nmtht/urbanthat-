@@ -75,6 +75,9 @@ pub struct Browser {
     transfer_note: String,
     jump: Option<(Vec2, f32)>,
     picking_site: bool,
+    editing: bool,
+    pub snap_gis: bool,
+    pixels_per_meter: f32,
     viewport: Option<egui::Rect>,
     pub hide_reference: bool,
     back: Option<(String, Vec3, f32, bool)>,
@@ -157,6 +160,14 @@ impl Browser {
         }
     }
 
+    pub fn editing(&self) -> bool {
+        self.editing
+    }
+    pub fn set_editing(&mut self, active: bool) {
+        self.editing = active;
+        self.picking_site = false;
+        self.preview = false;
+    }
     pub fn to_site(&mut self, state: &crate::ImportState, o: &mut Orbit) {
         self.back = Some((state.link.path.clone(), o.target, o.distance, o.top));
         self.picking_site = false;
@@ -546,7 +557,8 @@ impl Browser {
         }
         let step = c.size / n as f32;
         let mut visible = HashSet::new();
-        let mut frame = self.vectors.begin(p, px, overlays, active);
+        self.pixels_per_meter = px;
+        let mut frame = self.vectors.begin(p, px, overlays, active && !self.editing);
         if active {
             let origin = project(Vec2::ZERO);
             let world = |q: egui::Pos2| {

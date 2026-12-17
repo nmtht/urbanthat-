@@ -70,7 +70,7 @@ impl Planning {
     pub fn kind_matches(&self, d: Desk) -> bool {
         matches!(
             (d, self.selected),
-            (Site | Map | Analytics, _)
+            (Site | Map | Analytics | Territory, _)
                 | (
                     Streets,
                     Some(Pick::Street(_) | Pick::Structure(_) | Pick::Stop(_) | Pick::Parking(_))

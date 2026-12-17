@@ -83,7 +83,14 @@ pub const COMMANDS: &[Command] = &[
     Command(Settings, "Interface", "тема панели theme panels layout"),
 ];
 impl Action {
+    pub fn territory_tool(self) -> bool {
+        matches!(self, Road(Tool::Line | Tool::Curve | Tool::Freehand)
+            | Plan(PlanTool::Select | PlanTool::Vertex | PlanTool::Boundary | PlanTool::Zone
+                | PlanTool::Parking | PlanTool::Stop | PlanTool::Bridge | PlanTool::Tunnel | PlanTool::Viaduct)
+            | Remove)
+    }
     pub fn target(self, current: Desk) -> Desk {
+        if current == Territory && self.territory_tool() { return Territory; }
         match self {
             Go(d) => d,
             Import | Grade | Brush(_) => Site,
@@ -795,6 +802,10 @@ mod tests {
         assert!(COMMANDS
             .iter()
             .any(|c| matches_query(c, "МОСТ") && c.0 == Plan(PlanTool::Bridge)));
+        for tool in [Road(Tool::Line),Plan(PlanTool::Zone),Plan(PlanTool::Vertex),Plan(PlanTool::Stop)] {
+            assert!(tool.visible(Territory));
+            assert_eq!(tool.target(Territory),Territory);
+        }
         assert_eq!(Plan(PlanTool::Bridge).target(Map), Streets);
         assert_eq!(Access.target(Architecture), Map);
     }

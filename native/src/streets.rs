@@ -189,7 +189,7 @@ fn ramp_has_extra_crossing(points:&[Vec2],streets:&[Street])->bool {
 }
 
 pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,mut plan:ResMut<Planning>){
-    if (atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click()||plan.tool!=PlanTool::None{return}
+    if (atlas.desk==Desk::Territory && !atlas.browser.editing()) || (atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click()||plan.tool!=PlanTool::None{return}
     if !state.keyboard_blocked{
         for (k,t) in [(KeyCode::KeyV,Tool::Select),(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand),(KeyCode::KeyM,Tool::Vertex)]{if keys.just_pressed(k){state.set_tool(t);}}
         if keys.just_pressed(KeyCode::Delete)||keys.just_pressed(KeyCode::Backspace){state.delete();}
@@ -201,6 +201,11 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
         let (cam,t)=camera.get_single().ok()?;let ray=cam.viewport_to_world(t,p).ok()?;atlas.pointer(&import,ray.origin,*ray.direction)
     });
     let over_ui=state.ui_blocked;
+    let pointer=pointer.map(|p| {
+        if !over_ui && atlas.desk==Desk::Territory && state.snap_enabled {
+            atlas.browser.snap(&import.link,p,state.snap_radius)
+        }else{p}
+    });
     state.hover=if over_ui{None}else{pointer.and_then(|p|{
         if state.tool!=Tool::Ramp {Some(plan.snap_transport(p,&state))}
         else if state.draft.len()==1 {Some(p)}
@@ -211,7 +216,7 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
             if mouse.just_pressed(MouseButton::Left){
                 match state.tool{
                     Tool::Select=>{state.selected=select(p,&state.streets);},
-                    Tool::Line|Tool::Curve=>{let q=state.snap_point(p,None,false);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);plan.adopt_street(&mut state);}},
+                    Tool::Line|Tool::Curve=>{let q=plan.snap_transport(p,&state);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);plan.adopt_street(&mut state);}},
                     Tool::Ramp=>{
                         if state.draft.len()==1 { state.draft.push(p); }
                         else if let Some((id,end))=ramp_endpoint(p,&state.streets,state.snap_radius.max(6.)) {
