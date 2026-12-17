@@ -4902,6 +4902,7 @@ dependencies = [
  "geo",
  "image",
  "md5",
+ "rstar 0.12.2",
  "serde",
  "serde_json",
  "tiff 0.10.3",

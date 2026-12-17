@@ -568,25 +568,9 @@ pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEd
     });
 }
 
-pub fn update_terrain_surface(
-    import:Res<ImportState>,mut current:Local<Option<(u64,Option<[f64;2]>)>>,mut meshes:ResMut<Assets<Mesh>>,
-    mut commands:Commands,mut surfaces:Query<(Entity,&mut Mesh3d,&mut Transform),With<GroundSurface>>,
-){
-    let key=(import.terrain_revision,import.origin);
-    if current.as_ref()==Some(&key){return;}
-    let Ok((entity,mut mesh,mut transform))=surfaces.get_single_mut() else{return;};
-    commands.entity(entity).remove::<bevy::render::primitives::Aabb>();
-    transform.scale=Vec3::ONE;
-    if let Some(grid)=&import.terrain.grid {
-        mesh.0=meshes.add(grid.mesh(import.origin));
-        transform.translation=Vec3::ZERO;
-    }else{
-        if import.link.attached(){transform.scale=Vec3::new(155.,1.,155.);}
-        mesh.0=meshes.add(ground_mesh());
-        transform.translation=Vec3::new(0.,-0.25,0.);
-    }
-    *current=Some(key);
-}
+#[path="terrain_lod.rs"]
+mod terrain_lod;
+pub use terrain_lod::update_terrain_surface;
 
 pub fn preview_grade(import:Res<ImportState>,streets:Res<StreetEditor>,mut gizmos:Gizmos){
     if !import.terrain_editor.open{return;}

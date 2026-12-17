@@ -223,6 +223,10 @@ impl Browser {
         if state.origin != Some(c.origin) {
             return false;
         }
+        if self.stream.loading() {
+            ui.small("Indexing vector layers…");
+            return false;
+        }
         let link = &mut state.link;
         let mut open = false;
         ui.separator();
@@ -308,20 +312,20 @@ impl Browser {
         let mut ids = vec![];
         if let Some((rect, roads)) = batch {
             let filter = link.map.filter.trim().to_lowercase();
-            for (id, f) in self.vectors.objects.iter().enumerate() {
-                let k = kind(&c.layers[f.layer].name);
-                if (if roads { k <= 1 } else { k == 3 })
-                    && !link.sources.contains_key(&f.key)
-                    && link
-                        .styles
-                        .iter()
-                        .any(|s| s.id == f.layer && s.visible && s.opacity > 0)
-                    && f.index.contains(&filter)
-                    && Area::hits(rect, f)
-                {
-                    ids.push(id)
+            for style in link.styles.iter().filter(|s| s.visible && s.opacity > 0) {
+                for &id in self.vectors.candidates(style.id, rect).iter() {
+                    let f = &self.vectors.objects[id];
+                    let k = kind(&c.layers[f.layer].name);
+                    if (if roads { k <= 1 } else { k == 3 })
+                        && !link.sources.contains_key(&f.key)
+                        && f.index.contains(&filter)
+                        && Area::hits(rect, f)
+                    {
+                        ids.push(id)
+                    }
                 }
             }
+            ids.sort_unstable();
             self.transfer_note = "No new matching vectors".into();
         }
         if let Some(i) = remove {

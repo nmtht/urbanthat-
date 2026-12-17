@@ -1,8 +1,10 @@
 mod cartography;
+mod stream;
 use crate::Orbit;
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32 as Ink};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
@@ -85,11 +87,11 @@ pub struct Browser {
     wizard: crate::osm::Wizard,
     path: String,
     loaded: String,
-    catalog: Option<Catalog>,
+    catalog: Option<Arc<Catalog>>,
     error: String,
     query: String,
     title: String,
-    textures: HashMap<String, egui::TextureHandle>,
+    stream: stream::Stream,
 }
 fn local([lat, lon]: [f64; 2], [x, y]: [f64; 2]) -> Vec2 {
     Vec2::new(
@@ -140,7 +142,7 @@ impl Browser {
             self.jump = None;
             self.loaded = link.path.clone();
             self.path = self.loaded.clone();
-            self.textures.clear();
+            self.stream = default();
             self.error.clear();
             self.vectors = default();
             self.catalog = if self.path.is_empty() {
@@ -148,7 +150,8 @@ impl Browser {
             } else {
                 match Catalog::read(&self.path) {
                     Ok(c) => {
-                        self.vectors = cartography::Map::load(&self.path, &c);
+                        let c = Arc::new(c);
+                        self.stream = stream::Stream::start(self.path.clone(), c.clone());
                         Some(c)
                     }
                     Err(e) => {
@@ -157,6 +160,9 @@ impl Browser {
                     }
                 }
             };
+        }
+        if let Some(map) = self.stream.ready() {
+            self.vectors = map;
         }
     }
 
@@ -282,10 +288,12 @@ impl Browser {
                 }
                 state.origin = Some(c.origin);
                 c.overview(o);
-                self.vectors = cartography::Map::load(&path, &c);
+                self.vectors = default();
+                let c = Arc::new(c);
+                self.stream = stream::Stream::start(path.clone(), c.clone());
                 self.loaded = path;
                 self.catalog = Some(c);
-                self.textures.clear();
+
                 self.error = note;
             }
             Err(e) => self.error = e,
@@ -414,7 +422,10 @@ impl Browser {
             c.layers.len(),
             c.places.len()
         ));
-        self.vectors.controls(ui, link, c, o);
+        self.stream.status(ui);
+        if !self.stream.loading() {
+            self.vectors.controls(ui, link, c, o);
+        }
         ui.separator();
         ui.small("Layers · top first");
         let mut custom = None;
@@ -538,7 +549,7 @@ impl Browser {
             self.error = "Project origin changed".into();
             return;
         }
-        let mut n = if c.size * px > 2800. {
+        let mut n: usize = if c.size * px > 2800. {
             16
         } else if c.size * px > 720. {
             4
@@ -546,10 +557,14 @@ impl Browser {
             1
         };
         // Fall back to a coarser level before visible tiles exceed 96 MiB of RGBA.
-        let layers = link.styles.iter().filter(|s| s.visible).count();
+        let layers = link
+            .styles
+            .iter()
+            .filter(|s| s.visible && !self.vectors.has(s.id))
+            .count();
         while n > 1 {
             let span = c.size * px / n as f32;
-            let count = |v: f32| ((v / span).ceil() as usize + 1).min(n as usize);
+            let count = |v: f32| ((v / span).ceil() as usize + 1).min(n);
             if layers * count(p.clip_rect().width()) * count(p.clip_rect().height()) <= 96 {
                 break;
             }
@@ -578,7 +593,7 @@ impl Browser {
                 }
             }
         }
-        let mut budget = 8;
+        self.stream.begin();
         for s in link.styles.iter().filter(|s| s.visible) {
             let Some(l) = c.layers.get(s.id) else {
                 continue;
@@ -612,34 +627,14 @@ impl Browser {
                         continue;
                     }
                     visible.insert(key.clone());
-                    if !self.textures.contains_key(&key) {
-                        if budget == 0 {
-                            p.ctx().request_repaint();
-                            continue;
+                    let Some(texture) = self.stream.tile(&self.loaded, &key) else {
+                        if let Some((parent, uv)) = self.stream.parent(s.id, n, x, y) {
+                            p.image(parent, rect, uv, tint);
                         }
-                        budget -= 1;
-                        let file = Path::new(&self.loaded).join(format!("{key}.png"));
-                        let Ok(img) = image::open(file) else {
-                            self.error = format!("Missing tile {key}");
-                            continue;
-                        };
-                        if img.width() != 512 || img.height() != 512 {
-                            continue;
-                        }
-                        self.textures.insert(
-                            key.clone(),
-                            p.ctx().load_texture(
-                                &key,
-                                egui::ColorImage::from_rgba_unmultiplied(
-                                    [512, 512],
-                                    &img.to_rgba8(),
-                                ),
-                                egui::TextureOptions::LINEAR,
-                            ),
-                        );
-                    }
+                        continue;
+                    };
                     p.image(
-                        self.textures[&key].id(),
+                        texture,
                         rect,
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                         tint,
@@ -647,7 +642,7 @@ impl Browser {
                 }
             }
         }
-        self.textures.retain(|k, _| visible.contains(k));
+        self.stream.finish(p.ctx(), &visible, &mut self.error);
         if active {
             let height = 70.
                 + if link.map.legend {
@@ -731,6 +726,7 @@ fn municipal_coordinates_and_views() {
 }
 
 pub fn site_reference(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     atlas: Res<crate::Atlas>,
     state: Res<crate::ImportState>,
     orbit: Res<Orbit>,
@@ -749,7 +745,11 @@ pub fn site_reference(
         .as_ref()
         .filter(|c| Some(c.origin) == state.origin)
     {
-        b.vectors.site_reference(c, &state, &orbit, &mut gizmos);
+        let height = windows
+            .get_single()
+            .map_or(900., |window| window.height().max(1.));
+        b.vectors
+            .site_reference(c, &state, &orbit, height, &mut gizmos);
     }
 }
 #[test]

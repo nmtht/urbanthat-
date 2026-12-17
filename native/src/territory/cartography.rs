@@ -1,4 +1,9 @@
 mod sites;
+use rstar::{
+    primitives::{GeomWithData, Rectangle},
+    RTree, AABB,
+};
+type SpatialIndex = RTree<GeomWithData<Rectangle<[f32; 2]>, usize>>;
 use super::*;
 use egui::{vec2, Pos2, Rect, Shape, Stroke};
 use serde_json::Value;
@@ -343,6 +348,7 @@ impl Object {
 }
 #[derive(Default)]
 pub(super) struct Map {
+    index: HashMap<usize, SpatialIndex>,
     by_layer: HashMap<usize, Vec<usize>>,
     objects: Vec<Object>,
     selected: Option<usize>,
@@ -394,10 +400,45 @@ impl Map {
             remaining -= meta.len();
             let start = map.objects.len();
             map.objects.extend(items);
+            if map.objects.len() - start >= 128 {
+                let entries = map.objects[start..]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        GeomWithData::new(
+                            Rectangle::from_corners(f.min.to_array(), f.max.to_array()),
+                            start + i,
+                        )
+                    })
+                    .collect();
+                map.index.insert(id, RTree::bulk_load(entries));
+            }
             map.by_layer
                 .insert(id, (start..map.objects.len()).collect());
         }
         map
+    }
+    // Retain original paint order and hit priority after a spatial query.
+    fn candidates(&self, layer: usize, rect: Rect) -> std::borrow::Cow<'_, [usize]> {
+        let all = self
+            .by_layer
+            .get(&layer)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let Some(tree) = self.index.get(&layer) else {
+            return all.into();
+        };
+        let envelope = AABB::from_corners([rect.min.x, rect.min.y], [rect.max.x, rect.max.y]);
+        use rstar::Envelope;
+        if envelope.contains_envelope(&tree.root().envelope()) {
+            return all.into();
+        }
+        let mut ids: Vec<_> = tree
+            .locate_in_envelope_intersecting(&envelope)
+            .map(|item| item.data)
+            .collect();
+        ids.sort_unstable();
+        ids.into()
     }
     pub fn target(&self) -> Option<Vec2> {
         let f = self.objects.get(self.selected?)?;
@@ -689,7 +730,14 @@ impl Map {
         let filter = opt.filter.trim().to_lowercase();
         let highlight = opt.highlight.trim().to_lowercase();
         let mut drawn = false;
-        for &id in &self.by_layer[&s.id] {
+        let origin = project(Vec2::ZERO);
+        let world = |q: Pos2| {
+            let v = (q - origin) / px;
+            egui::pos2(v.x, v.y)
+        };
+        let clip = p.clip_rect().expand(10.);
+        let window = Rect::from_two_pos(world(clip.min), world(clip.max));
+        for &id in self.candidates(s.id, window).iter() {
             let f = &self.objects[id];
             if link.sources.contains_key(&f.key) {
                 continue;
@@ -943,8 +991,8 @@ mod tests {
     #[test]
     fn editing_snaps_to_visible_reference_geometry_only() {
         let mut browser = Browser::default();
-        browser.catalog=Some(serde_json::from_value(json!({"version":1,"origin":[0,0],"size":2000,
-            "layers":[{"name":"Main roads","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap());
+        browser.catalog=Some(Arc::new(serde_json::from_value(json!({"version":1,"origin":[0,0],"size":2000,
+            "layers":[{"name":"Main roads","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap()));
         browser.pixels_per_meter = 1.;
         browser.set_editing(true);
         browser.snap_gis = true;
@@ -974,6 +1022,29 @@ mod tests {
         assert_eq!(browser.snap(&link, p, 3.), p);
     }
     #[test]
+    fn indexed_window_preserves_order_and_crossing_lines() {
+        let mut map = Map::default();
+        let mut entries = Vec::new();
+        for i in 0..10000 {
+            let x = (i % 100) as f32;
+            let y = (i / 100) as f32;
+            entries.push(GeomWithData::new(
+                Rectangle::from_corners([x, y], [x + 0.5, y + 0.5]),
+                i,
+            ));
+        }
+        entries.push(GeomWithData::new(
+            Rectangle::from_corners([-5., 20.2], [150., 20.2]),
+            10000,
+        ));
+        map.index.insert(1, RTree::bulk_load(entries));
+        map.by_layer.insert(1, (0..10001).collect());
+        let window = Rect::from_two_pos(egui::pos2(5.2, 20.1), egui::pos2(6.1, 20.4));
+        assert_eq!(&*map.candidates(1, window), &[2005, 2006, 10000]);
+        assert_eq!(map.candidates(1, Rect::EVERYTHING).len(), 10001);
+        assert!(map.candidates(2, window).is_empty());
+    }
+    #[test]
     fn clip_for_extreme_zoom() {
         let r = Rect::from_min_max(Pos2::ZERO, egui::pos2(500., 500.));
         let [a, b] = clipped(egui::pos2(-1e6, 50.), egui::pos2(1e6, 50.), r).unwrap();
@@ -999,10 +1070,13 @@ impl Map {
         c: &Catalog,
         state: &crate::ImportState,
         orbit: &Orbit,
+        screen_height: f32,
         gizmos: &mut Gizmos,
     ) {
         let center = orbit.target.xz();
-        let radius = (orbit.distance * 1.6).clamp(120., 3000.);
+        let radius = (orbit.distance * 1.6).clamp(120., 300000.);
+        let mpp = orbit.distance * 0.83 / screen_height;
+        let stride = (mpp * 2.).clamp(5., 500.);
         let window = Rect::from_center_size(
             egui::pos2(center.x, center.y),
             vec2(radius * 2., radius * 2.),
@@ -1022,16 +1096,16 @@ impl Map {
             .iter()
             .filter(|s| s.visible && s.opacity > 0)
         {
-            let Some(ids) = self.by_layer.get(&style.id) else {
-                continue;
-            };
+            let ids = self.candidates(style.id, window);
             let k = kind(&c.layers[style.id].name);
             let ink = opt.paint(style, k);
             let [r, g, b, a] = ink.to_srgba_unmultiplied();
             let color = Color::srgba_u8(r, g, b, a);
-            for &id in ids {
+            for &id in ids.iter() {
                 let obj = &self.objects[id];
-                if state.link.sources.contains_key(&obj.key) {
+                if (opt.auto && !obj.show(mpp, k) && self.selected != Some(id))
+                    || state.link.sources.contains_key(&obj.key)
+                {
                     continue;
                 }
                 if (center - center.clamp(obj.min, obj.max))
@@ -1063,7 +1137,7 @@ impl Map {
                             };
                             let (a, b) = (Vec2::new(a.x, a.y), Vec2::new(b.x, b.y));
                             let steps = if state.terrain.has_grid() {
-                                (a.distance(b) / 5.).ceil().max(1.) as usize
+                                (a.distance(b) / stride).ceil().max(1.) as usize
                             } else {
                                 1
                             };
@@ -1104,11 +1178,13 @@ impl Browser {
         let mut nearest = point;
         let mut best = tolerance.min(self.handle_radius()).powi(2);
         for style in link.styles.iter().filter(|s| s.visible && s.opacity > 0) {
-            let Some(ids) = self.vectors.by_layer.get(&style.id) else {
-                continue;
-            };
+            let query = Rect::from_center_size(
+                egui::pos2(point.x, point.y),
+                vec2(2. * tolerance, 2. * tolerance),
+            );
+            let ids = self.vectors.candidates(style.id, query);
             let k = kind(&catalog.layers[style.id].name);
-            for &id in ids {
+            for &id in ids.iter() {
                 let f = &self.vectors.objects[id];
                 if point.distance_squared(point.clamp(f.min, f.max)) > best
                     || link.sources.contains_key(&f.key)
