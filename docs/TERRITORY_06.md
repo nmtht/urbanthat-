@@ -172,15 +172,15 @@ Site показывает справочные линии видимых век�
 
 ### Подробная выгрузка на Mac
 
-Из каталога native в окружении с GDAL и NumPy запустите одну из команд.
+Из каталога native запустите одну из команд. Скрипт найдёт Python с GDAL и NumPy или подготовит окружение через Conda. При отсутствии Conda он попробует установить Miniforge через Homebrew.
 Для 2 км используется один запрос OSM Map API, для остальных охватов Overpass.
 Можно добавить аргумент `--pbf /путь/region.osm.pbf` для локального импорта.
 Папка результата должна быть новой. Проверьте список пустых слоёв в поле empty.
 
 ```bash
-python3 tools/nikolaevka.py 2 "$HOME/Nikolaevka-2.utproject"
-python3 tools/nikolaevka.py 10 "$HOME/Nikolaevka-10.utproject"
-python3 tools/nikolaevka.py 60 "$HOME/Nikolaevka-60.utproject"
+bash tools/start-territory.sh --nikolaevka 2 "$HOME/Nikolaevka-2.utproject"
+bash tools/start-territory.sh --nikolaevka 10 "$HOME/Nikolaevka-10.utproject"
+bash tools/start-territory.sh --nikolaevka 60 "$HOME/Nikolaevka-60.utproject"
 ```
 
 Откройте результат через Open package в новом проекте. На 60 км запрашиваются
