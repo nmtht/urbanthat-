@@ -459,7 +459,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.checkbox(&mut atlas.browser.hide_reference,"Hide GIS outlines");
             }
         }
-        if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit);return}
+        if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit,&mut clipboard,&keys);return}
         if desk==Desk::Analytics{
             section(ui,"REPORT");
             for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}

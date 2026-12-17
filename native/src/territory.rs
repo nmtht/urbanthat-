@@ -315,12 +315,50 @@ impl Browser {
         }
         self.wizard.banner(ctx);
     }
-    pub fn tools(&mut self, ui: &mut egui::Ui, state: &mut crate::ImportState, o: &mut Orbit) {
+    pub fn tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &mut crate::ImportState,
+        o: &mut Orbit,
+        clipboard: &mut bevy_egui::EguiClipboard,
+        keys: &ButtonInput<KeyCode>,
+    ) {
         ui.toggle_value(&mut self.wizard.show, "Create territory from map");
         ui.separator();
         ui.strong("Offline atlas");
-        ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Path to .utproject"));
-        if ui.button("Open package").clicked() {
+        let old_path = self.path.clone();
+        let field =
+            ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Path to .utproject"));
+        let pasted = if field.has_focus() {
+            ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(text) => Some(text.clone()),
+                    _ => None,
+                })
+            })
+        } else {
+            None
+        };
+        let (paste, open) = ui
+            .horizontal_wrapped(|ui| {
+                (
+                    ui.button("Paste").clicked(),
+                    ui.button("Open package").clicked(),
+                )
+            })
+            .inner;
+        if paste || pasted.is_some() || (field.has_focus() && crate::osm::paste_shortcut(keys)) {
+            // Replace the entire path even when egui already inserted the clipboard at the caret.
+            let text = pasted.or_else(|| crate::osm::clipboard_text(clipboard));
+            if let Some(path) = text.as_deref().and_then(package_path) {
+                self.path = path.to_owned();
+                self.error.clear();
+            } else {
+                self.path = old_path;
+                self.error = "Copy a single .utproject folder path and try again.".into();
+            }
+        }
+        if open {
             self.open(self.path.trim().to_owned(), state, o)
         }
         if ui.button("Николаевка · demo").clicked() {
@@ -877,4 +915,27 @@ fn nikolaevka_benchmark() {
         times.sort();
         println!("{km} km p50 {:?} p95 {:?}", times[49], times[94]);
     }
+}
+
+fn package_path(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let path = ['"', '\'']
+        .into_iter()
+        .find_map(|q| text.strip_prefix(q)?.strip_suffix(q))
+        .unwrap_or(text);
+    (!path.is_empty() && !path.contains(['\n', '\r', '\0'])).then_some(path)
+}
+
+#[test]
+fn atlas_clipboard_paths() {
+    assert_eq!(
+        package_path(" \"/Users/dburych/Мой проект.utproject\"\r\n"),
+        Some("/Users/dburych/Мой проект.utproject")
+    );
+    assert_eq!(
+        package_path("'/tmp/test.utproject'"),
+        Some("/tmp/test.utproject")
+    );
+    assert_eq!(package_path("a\nb"), None);
+    assert_eq!(package_path("  "), None);
 }

@@ -354,26 +354,11 @@ impl Wizard {
             if field.changed() {
                 self.area = None;
             }
-            let command = if cfg!(target_os = "macos") {
-                keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
-            } else {
-                keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
-            };
             paste = ui.button("Paste").clicked()
-                || (field.has_focus() && command && keys.just_pressed(KeyCode::KeyV));
+                || (field.has_focus() && paste_shortcut(keys));
         });
         if paste {
-            let text = clipboard.get_contents();
-            #[cfg(target_os = "macos")]
-            let text = if text.as_deref().unwrap_or("").trim().is_empty() {
-                Command::new("/usr/bin/pbpaste")
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-            } else {
-                text
-            };
+            let text = clipboard_text(clipboard);
             if let Some([w, s, e, n]) = text.as_deref().and_then(parse_box) {
                 self.manual = format!("{w}, {s}, {e}, {n}");
                 self.area = None;
@@ -628,4 +613,28 @@ fn pilot_contains_nikolayevka() {
     let [w, s, e, n] = bbox;
     assert!(w < 47.21153 && e > 47.21153 && s < 53.1309 && n > 53.1309);
     assert!(sizes(bbox).iter().all(|d| (3.9..4.1).contains(d)));
+}
+
+pub(crate) fn paste_shortcut(keys: &ButtonInput<KeyCode>) -> bool {
+    let command = if cfg!(target_os = "macos") {
+        keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+    } else {
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    };
+    command && keys.just_pressed(KeyCode::KeyV)
+}
+
+pub(crate) fn clipboard_text(clipboard: &mut bevy_egui::EguiClipboard) -> Option<String> {
+    let text = clipboard.get_contents();
+    #[cfg(target_os = "macos")]
+    let text = if text.as_deref().unwrap_or("").trim().is_empty() {
+        Command::new("/usr/bin/pbpaste")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+    } else {
+        text
+    };
+    text
 }
