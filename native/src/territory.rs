@@ -165,9 +165,7 @@ impl Browser {
                 }
             };
         }
-        if let Some(map) = self.stream.ready() {
-            self.vectors = map;
-        }
+        self.stream.poll(&mut self.vectors);
     }
 
     pub fn editing(&self) -> bool {
@@ -480,9 +478,7 @@ impl Browser {
             c.places.len()
         ));
         self.stream.status(ui);
-        if !self.stream.loading() {
-            self.vectors.controls(ui, link, c, o);
-        }
+        self.vectors.controls(ui, link, c, o);
         ui.separator();
         ui.small("Layers · top first");
         let mut custom = None;
@@ -543,7 +539,13 @@ impl Browser {
                 if self.vectors.has(s.id) {
                     link.map.layer(ui, s.id, cartography::kind(&l.name));
                 } else {
-                    ui.small("Tiles");
+                    ui.small(if !l.tiles.is_empty() {
+                        "Tiles"
+                    } else if self.stream.loading() {
+                        "Indexing…"
+                    } else {
+                        "Unavailable"
+                    });
                 }
                 ui.separator();
             });
@@ -662,6 +664,9 @@ impl Browser {
                 self.vectors.draw(&mut frame, p, &project, px, s, l, link);
                 continue;
             }
+            if l.tiles.is_empty() {
+                continue;
+            }
             self.vectors.legend.push((
                 l.name.clone(),
                 Ink::from_rgb(s.color[0], s.color[1], s.color[2]),
@@ -721,6 +726,9 @@ impl Browser {
             ));
         }
         self.vectors.finish(frame, p);
+        if self.vectors.pending() > 0 || self.stream.loading() {
+            p.ctx().request_repaint();
+        }
         let mut occupied = Vec::new();
         for place in &c.places {
             if self.vectors.has(place.layer) || !link.map.labels {

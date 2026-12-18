@@ -1,3 +1,4 @@
+pub(super) mod paging;
 mod sites;
 use rstar::{
     primitives::{GeomWithData, Rectangle},
@@ -222,7 +223,23 @@ fn parts(g: &Value, origin: [f64; 2], out: &mut Vec<Part>) -> Option<()> {
         if paths.is_empty() {
             return None;
         }
-        let tri = if poly {
+        // A closed, strictly convex quad needs no general ear clipping.
+        let quad = &paths[0];
+        let convex = poly
+            && paths.len() == 1
+            && quad.len() == 5
+            && quad[0] == quad[4]
+            && [1., -1.].into_iter().any(|sign| {
+                (0..4).all(|i| {
+                    let a = quad[i];
+                    let b = quad[(i + 1) % 4];
+                    let c = quad[(i + 2) % 4];
+                    (b - a).as_dvec2().perp_dot((c - b).as_dvec2()) * sign > 0.
+                })
+            });
+        let tri = if convex {
+            vec![0, 1, 2, 0, 2, 3]
+        } else if poly {
             earcutr::earcut(&flat, &holes, 2).ok()?
         } else {
             vec![]
@@ -350,74 +367,15 @@ impl Object {
 pub(super) struct Map {
     index: HashMap<usize, SpatialIndex>,
     by_layer: HashMap<usize, Vec<usize>>,
-    objects: Vec<Object>,
+    objects: Vec<Arc<Object>>,
+    cache: Arc<std::sync::Mutex<paging::Cache>>,
+    errors: Vec<String>,
     selected: Option<usize>,
     search: String,
     pub legend: Vec<(String, Ink)>,
     level: &'static str,
 }
 impl Map {
-    pub fn load(root: &str, c: &Catalog) -> Self {
-        let mut map = Self::default();
-        let mut remaining = 48 * 1024 * 1024;
-        for (id, l) in c.layers.iter().enumerate() {
-            if l.raster {
-                continue;
-            }
-            let mut path = Path::new(root).join(format!("vector-{id}.geojson"));
-            if !path.exists()
-                && Path::new(root).join("OSM.txt").exists()
-                && !l.name.contains(['/', '\\'])
-            {
-                path = Path::new(root)
-                    .join("sources")
-                    .join(id.to_string())
-                    .join(format!("{}.geojson", l.name));
-            }
-            let Ok(meta) = path.metadata() else { continue };
-            if meta.len() > remaining {
-                continue;
-            }
-            let Some(data) = std::fs::read(path)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            else {
-                continue;
-            };
-            let Some(features) = data["features"].as_array() else {
-                continue;
-            };
-            if features.len() as u64 != l.count {
-                continue;
-            }
-            let Some(items) = features
-                .iter()
-                .map(|v| Object::read(v, id, c.origin))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            remaining -= meta.len();
-            let start = map.objects.len();
-            map.objects.extend(items);
-            if map.objects.len() - start >= 128 {
-                let entries = map.objects[start..]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| {
-                        GeomWithData::new(
-                            Rectangle::from_corners(f.min.to_array(), f.max.to_array()),
-                            start + i,
-                        )
-                    })
-                    .collect();
-                map.index.insert(id, RTree::bulk_load(entries));
-            }
-            map.by_layer
-                .insert(id, (start..map.objects.len()).collect());
-        }
-        map
-    }
     // Retain original paint order and hit priority after a spatial query.
     fn candidates(&self, layer: usize, rect: Rect) -> std::borrow::Cow<'_, [usize]> {
         let all = self
@@ -439,6 +397,28 @@ impl Map {
             .collect();
         ids.sort_unstable();
         ids.into()
+    }
+    // LOD rules hide every building beyond 5 m/px and every local road
+    // beyond 12 m/px. Avoid even querying their trees on a regional view.
+    fn visible_ids(
+        &self,
+        layer: usize,
+        rect: Rect,
+        auto: bool,
+        k: usize,
+        mpp: f32,
+    ) -> std::borrow::Cow<'_, [usize]> {
+        if auto && ((k == 3 && mpp >= 5.) || (k == 1 && mpp >= 12.)) {
+            return self
+                .selected
+                .as_slice()
+                .iter()
+                .filter(|&&id| self.objects[id].layer == layer)
+                .copied()
+                .collect::<Vec<_>>()
+                .into();
+        }
+        self.candidates(layer, rect)
     }
     pub fn target(&self) -> Option<Vec2> {
         let f = self.objects.get(self.selected?)?;
@@ -464,6 +444,7 @@ impl Map {
             self.level,
             self.objects.len()
         ));
+        self.stats(ui);
         if self.objects.is_empty() {
             ui.small("Tile preview · rebuild package for vector controls");
             return;
@@ -737,7 +718,7 @@ impl Map {
         };
         let clip = p.clip_rect().expand(10.);
         let window = Rect::from_two_pos(world(clip.min), world(clip.max));
-        for &id in self.candidates(s.id, window).iter() {
+        for &id in self.visible_ids(s.id, window, opt.auto, k, 1. / px).iter() {
             let f = &self.objects[id];
             if link.sources.contains_key(&f.key) {
                 continue;
@@ -778,7 +759,10 @@ impl Map {
             let mut angle = 0.;
             let mut best = 0.;
             let mut rank = 1;
-            for part in &f.parts {
+            let Some(geometry) = self.visible_geometry(id) else {
+                continue;
+            };
+            for part in &geometry.parts {
                 let paths: Vec<Vec<_>> = part
                     .paths
                     .iter()
@@ -1003,7 +987,7 @@ mod tests {
         )
         .unwrap();
         let key = f.key;
-        browser.vectors.objects.push(f);
+        browser.vectors.objects.push(Arc::new(f));
         browser.vectors.by_layer.insert(0, vec![0]);
         let mut link = Link::default();
         link.styles.push(Style {
@@ -1096,8 +1080,8 @@ impl Map {
             .iter()
             .filter(|s| s.visible && s.opacity > 0)
         {
-            let ids = self.candidates(style.id, window);
             let k = kind(&c.layers[style.id].name);
+            let ids = self.visible_ids(style.id, window, opt.auto, k, mpp);
             let ink = opt.paint(style, k);
             let [r, g, b, a] = ink.to_srgba_unmultiplied();
             let color = Color::srgba_u8(r, g, b, a);
@@ -1116,7 +1100,10 @@ impl Map {
                 {
                     continue;
                 }
-                for part in &obj.parts {
+                let Some(geometry) = self.visible_geometry(id) else {
+                    continue;
+                };
+                for part in &geometry.parts {
                     for line in &part.paths {
                         if part.points {
                             if let Some(q) = height(line[0]) {
@@ -1195,7 +1182,10 @@ impl Browser {
                 {
                     continue;
                 }
-                for path in f.parts.iter().flat_map(|part| &part.paths) {
+                let Some(geometry) = self.vectors.resolve(id) else {
+                    continue;
+                };
+                for path in geometry.parts.iter().flat_map(|part| &part.paths) {
                     let vertices = path.iter().copied();
                     let edges = path
                         .windows(2)

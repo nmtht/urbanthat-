@@ -1,6 +1,20 @@
 use super::*;
-use bevy::tasks::{block_on, poll_once, AsyncComputeTaskPool, IoTaskPool, Task};
-use std::sync::Arc;
+use bevy::tasks::{block_on, poll_once, IoTaskPool, Task};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc, Mutex,
+};
+
+type Message = Result<cartography::paging::LayerData, String>;
+struct Worker {
+    rx: Mutex<mpsc::Receiver<Message>>,
+    cancel: Arc<AtomicBool>,
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
 
 const CAPACITY: usize = 96;
 const IN_FLIGHT: usize = 8;
@@ -8,7 +22,7 @@ const UPLOADS: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Stream {
-    vectors: Option<Task<cartography::Map>>,
+    vectors: Option<Worker>,
     pending: HashMap<String, Task<Option<egui::ColorImage>>>,
     cache: HashMap<String, (u64, egui::TextureHandle)>,
     failed: HashSet<String>,
@@ -19,17 +33,33 @@ impl Stream {
     // All tasks belong to this package. Dropping the stream also drops its
     // result channels, including when a package is reopened at the same path.
     pub fn start(root: String, catalog: Arc<Catalog>) -> Self {
-        let vectors = AsyncComputeTaskPool::get()
-            .spawn(async move { cartography::Map::load(&root, &catalog) });
+        let (tx, rx) = mpsc::sync_channel(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        // Keep long CPU-bound indexing out of Bevy's shared task pool.
+        std::thread::spawn(move || {
+            cartography::Map::scan(&root, &catalog, &flag, |layer| tx.send(layer).is_ok());
+        });
         Self {
-            vectors: Some(vectors),
+            vectors: Some(Worker {
+                rx: Mutex::new(rx),
+                cancel,
+            }),
             ..default()
         }
     }
-    pub fn ready(&mut self) -> Option<cartography::Map> {
-        let map = block_on(poll_once(self.vectors.as_mut()?))?;
-        self.vectors = None;
-        Some(map)
+    pub fn poll(&mut self, map: &mut cartography::Map) {
+        let Some(worker) = &mut self.vectors else {
+            return;
+        };
+        match worker.rx.get_mut().unwrap().try_recv() {
+            Ok(layer) => {
+                map.append(layer);
+                map.start_reader();
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.vectors = None,
+        }
     }
     pub fn loading(&self) -> bool {
         self.vectors.is_some()

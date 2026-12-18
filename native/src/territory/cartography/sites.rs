@@ -313,13 +313,24 @@ impl Browser {
         if let Some((rect, roads)) = batch {
             let filter = link.map.filter.trim().to_lowercase();
             for style in link.styles.iter().filter(|s| s.visible && s.opacity > 0) {
+                let k = kind(&c.layers[style.id].name);
+                if (roads && k > 1) || (!roads && k != 3) {
+                    continue;
+                }
                 for &id in self.vectors.candidates(style.id, rect).iter() {
                     let f = &self.vectors.objects[id];
-                    let k = kind(&c.layers[f.layer].name);
-                    if (if roads { k <= 1 } else { k == 3 })
-                        && !link.sources.contains_key(&f.key)
+                    // Building transfers use the envelope centre. Only read their
+                    // geometry for the actual batch of up to 500 objects.
+                    if !link.sources.contains_key(&f.key)
                         && f.index.contains(&filter)
-                        && Area::hits(rect, f)
+                        && if roads {
+                            self.vectors
+                                .resolve(id)
+                                .is_some_and(|obj| Area::hits(rect, &obj))
+                        } else {
+                            let p = (f.min + f.max) * 0.5;
+                            rect.contains(egui::pos2(p.x, p.y))
+                        }
                     {
                         ids.push(id)
                     }
@@ -350,7 +361,9 @@ impl Browser {
                 if n == 500 {
                     break;
                 }
-                let f = &self.vectors.objects[id];
+                let Some(f) = self.vectors.resolve(id) else {
+                    continue;
+                };
                 if f.transfer(kind(&c.layers[f.layer].name), link, streets, plan) {
                     n += 1;
                 }
@@ -398,7 +411,7 @@ mod tests {
         assert_eq!(streets.streets.len(), 1);
         assert_eq!(streets.streets[0].profile.lanes, 3);
         let mut map = Map::default();
-        map.objects.push(f);
+        map.objects.push(Arc::new(f));
         let link: Link = serde_json::from_slice(&serde_json::to_vec(&link).unwrap()).unwrap();
         assert_eq!(link.areas.len(), 2);
         streets.streets[0].points = vec![Vec2::ZERO, Vec2::X * 300.];
@@ -423,4 +436,18 @@ mod tests {
         assert_eq!(plan.existing_footprints[0].len(), 4);
         plan.snapshot().validate().unwrap();
     }
+}
+
+#[test]
+fn streamed_axis_transfer_uses_original_key() {
+    let source = super::paging::tests::paged_demo();
+    let mut link = Link::default();
+    let mut streets = StreetEditor::default();
+    let mut plan = Planning::default();
+    let id = 57;
+    assert!(source.objects[id].parts.is_empty());
+    let road = source.resolve(id).unwrap();
+    assert!(road.transfer(0, &mut link, &mut streets, &mut plan));
+    assert!(link.sources.contains_key(&source.objects[id].key));
+    assert!(!road.transfer(0, &mut link, &mut streets, &mut plan));
 }
