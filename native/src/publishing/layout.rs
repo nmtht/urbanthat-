@@ -73,6 +73,15 @@ impl Block {
         block.fit(p.w, p.h);
         block
     }
+    pub(super) fn scale_ratio(&self, p: &Page, views: &Book) -> Option<f32> {
+        if self.kind == Scale {
+            self.source
+                .and_then(|id| map_span(p, views, id))
+                .map(|m| m * 1000.)
+        } else {
+            None
+        }
+    }
     pub fn fit(&mut self, w: f32, h: f32) {
         for (i, d) in [w, h].into_iter().enumerate() {
             self.wh[i] = self.wh[i].clamp(3., d);
@@ -105,7 +114,7 @@ impl Block {
         ui: &egui::Ui,
         paper: Rect,
         z: f32,
-        image: Option<&egui::TextureHandle>,
+        image: Option<Picture>,
         p: &Page,
         views: &Book,
     ) {
@@ -122,7 +131,7 @@ impl Block {
                 let Some(tex) = image else {
                     return self.paint_missing(&ink, r, "Missing image");
                 };
-                let size = self.image_size(tex.size_vec2()) * z;
+                let size = self.image_size(tex.1) * z;
                 let origin = r.min
                     + (r.size() - size)
                         * if self.fill {
@@ -131,7 +140,7 @@ impl Block {
                             Vec2::splat(0.5)
                         };
                 ink.image(
-                    tex.id(),
+                    tex.0,
                     Rect::from_min_size(origin, size),
                     Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
                     Ink::WHITE,
@@ -292,7 +301,7 @@ impl Block {
     }
 }
 // Ground metres per millimetre of printed map, before clipping the image.
-fn map_span(p: &Page, views: &Book, id: u64) -> Option<f32> {
+pub(super) fn map_span(p: &Page, views: &Book, id: u64) -> Option<f32> {
     let b = p.blocks.iter().find(|b| b.id == id && b.kind == View)?;
     let (meters, aspect) = views.map_dimensions(b.source?)?;
     Some(meters / b.image_size(vec2(aspect, 1.)).y)

@@ -26,6 +26,10 @@ rstar = "0.12.2"
 zip = { optional = true, version = "2", default-features = false, features = ["deflate"] }
 
 tiff = "0.10.3"
+pdf-writer = "0.12"
+svg2pdf = { version = "0.13", default-features = false, features = ["image", "text"] }
+resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
+png = "0.18"
 
 [features]
 photo-starter = ["dep:zip"]

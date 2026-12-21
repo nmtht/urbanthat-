@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 
 mod assembly;
 mod layout;
+mod output;
+type Picture = (egui::TextureId, egui::Vec2);
+fn picture(t: &egui::TextureHandle) -> Picture {
+    (t.id(), t.size_vec2())
+}
 const ISO: [(&str, f32, f32); 5] = [
     ("A0", 841., 1189.),
     ("A1", 594., 841.),
@@ -155,6 +160,7 @@ enum Mode {
 pub struct Panel {
     draft: Option<assembly::Draft>,
     layout: layout::Editor,
+    output: output::Dialog,
     pub open: bool,
     album: usize,
     page: usize,
@@ -188,6 +194,12 @@ impl Panel {
                 }
                 assembly::Result::Stay => {}
             }
+            return;
+        }
+        if self.output.open && !books.is_empty() {
+            self.album = self.album.min(books.len() - 1);
+            self.output
+                .show(ctx, &books[self.album], &state.views, self.page);
             return;
         }
         let editing = ctx.wants_keyboard_input() || project.open;
@@ -232,6 +244,9 @@ impl Panel {
                         self.open = false;
                     }
                     ui.strong("Publishing");
+                    if !books.is_empty() && ui.button("Export…").clicked() {
+                        self.output.start(&books[self.album], &project.path);
+                    }
                     ui.separator();
                     if ui
                         .button(if project.dirty { "Save •" } else { "Save" })
@@ -657,7 +672,15 @@ impl Panel {
     ) {
         let p = &b.pages[i];
         let texture = p.frame.and_then(|id| self.frame_texture(ui, views, id));
-        draw(ui, rect, p, &b.number(i), &b.name, guides, texture.as_ref());
+        draw(
+            ui,
+            rect,
+            p,
+            &b.number(i),
+            &b.name,
+            guides,
+            texture.as_ref().map(picture),
+        );
         if !p.blocks.is_empty() && rect.is_positive() {
             let (paper, z) = layout::paper(rect, p, guides);
             for block in &p.blocks {
@@ -668,7 +691,7 @@ impl Panel {
                     layout::Kind::Image => self.layout.external(ui, &block.text),
                     _ => None,
                 };
-                block.paint(ui, paper, z, image.as_ref(), p, views);
+                block.paint(ui, paper, z, image.as_ref().map(picture), p, views);
             }
         }
     }
@@ -710,7 +733,7 @@ fn draw(
     number: &str,
     album: &str,
     guides: bool,
-    texture: Option<&egui::TextureHandle>,
+    texture: Option<Picture>,
 ) {
     if !rect.is_positive() || !ui.is_rect_visible(rect) {
         return;
@@ -791,10 +814,10 @@ fn draw(
         facts.draw(&ink, area);
     } else if let Some(texture) = texture {
         let body = Rect::from_min_max(area.min + vec2(0., unit * 0.17), area.max);
-        let dim = texture.size_vec2();
+        let dim = texture.1;
         let image = Rect::from_center_size(body.center(), dim * (body.size() / dim).min_elem());
         ink.image(
-            texture.id(),
+            texture.0,
             image,
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             Ink::WHITE,
