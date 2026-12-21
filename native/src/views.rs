@@ -608,3 +608,10 @@ mod tests {
         assert_eq!(out.get_pixel(12, 13).0, [255; 3]);
     }
 }
+
+impl Book {
+    pub fn frames(&self) -> impl Iterator<Item = (u64, &str, &str)> {
+        self.entries.iter().filter(|v| !v.image.is_empty())
+            .map(|v| (v.id, v.name.as_str(), v.image.as_str()))
+    }
+}

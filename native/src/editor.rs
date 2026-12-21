@@ -6,6 +6,7 @@ use std::sync::{mpsc,Mutex};
 #[derive(Component)]pub struct CityGeometry;
 #[derive(Resource)]
 pub struct ImportState{
+    pub albums:crate::publishing::Library, pub publishing:bool,
     pub views:crate::views::Book,
     pub link:crate::territory::Link,
     pub terrain:TerrainProject,pub terrain_revision:u64,pub terrain_editor:TerrainEditor,
@@ -13,7 +14,7 @@ pub struct ImportState{
     pub origin:Option<[f64;2]>,pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState{fn default()->Self{Self{views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+impl Default for ImportState{fn default()->Self{Self{albums:default(),publishing:false,views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
 impl ImportState{pub fn cancel_pending(&mut self){self.terrain_editor.cancel_pending();self.receiver=None;self.map_open=false;self.tile_rx=None;}}
 fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
 fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
@@ -322,7 +323,7 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>)){
     let ctx=contexts.ctx_mut();
     perf.tick();
     let previous_desk = atlas.desk;
@@ -330,6 +331,15 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     atlas.browser.sync(&state.link);
     if views.capture(&mut commands, &mut state) {
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
+        return;
+    }
+    state.publishing=book.open;
+    if book.open {
+        streets.ui_blocked=true;
+        streets.keyboard_blocked=true;
+        book.show(ctx,&mut state,&mut project);
+        streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
+        project_ui(ctx,&mut project);
         return;
     }
     use crate::design::{self,Action};
@@ -371,6 +381,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.separator();
             atlas.controls(ui);
             ui.toggle_value(&mut views.open,"Views");
+            if ui.button("Publishing").clicked(){book.open=true;}
             studio.controls(ui,&mut orbit,&mut atlas);
             if state.link.attached() && atlas.desk!=Desk::Territory {
                 show_territory=ui.button("Territory").on_hover_text("Map at current position").clicked();

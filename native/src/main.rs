@@ -33,6 +33,7 @@ mod visual;
 use visual::*;
 mod project;
 mod views;
+mod publishing;
 use project::*;
 mod detail;
 mod facade;

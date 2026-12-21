@@ -316,6 +316,7 @@ pub fn terrain_section_input(
     mut gizmos:Gizmos,
 ){
     import.terrain_editor.consumed=false;
+    if import.publishing{return}
     if !import.terrain_editor.open{import.terrain_editor.picking=false;}
     if !import.terrain_editor.open||!import.terrain.has_grid(){import.terrain_editor.brush.mode=Mode::Off;}
     if !import.terrain_editor.owns_click(){return;}
