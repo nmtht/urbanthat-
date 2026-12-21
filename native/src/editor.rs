@@ -337,7 +337,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if book.open {
         streets.ui_blocked=true;
         streets.keyboard_blocked=true;
-        book.show(ctx,&mut state,&mut project);
+        book.show(ctx,&mut state,&mut project,&plan.metrics);
         streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
         project_ui(ctx,&mut project);
         return;

@@ -615,3 +615,10 @@ impl Book {
             .map(|v| (v.id, v.name.as_str(), v.image.as_str()))
     }
 }
+
+impl Book {
+    pub fn assembly_frames(&self) -> impl Iterator<Item = (u64, &str, Desk, &str)> {
+        self.entries.iter().filter(|v| !v.image.is_empty())
+            .map(|v| (v.id, v.name.as_str(), v.desk, v.scenario.as_str()))
+    }
+}

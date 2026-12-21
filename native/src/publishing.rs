@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use bevy_egui::egui::{self, vec2, Align2, Color32 as Ink, FontId, Rect, Stroke};
 use serde::{Deserialize, Serialize};
 
+mod assembly;
 const ISO: [(&str, f32, f32); 5] = [
     ("A0", 841., 1189.),
     ("A1", 594., 841.),
@@ -28,6 +29,8 @@ struct Album {
 struct Page {
     id: u64,
     title: String,
+    #[serde(default)]
+    cover: bool,
     w: f32,
     h: f32,
     margin: [f32; 4],
@@ -36,12 +39,15 @@ struct Page {
     rows: u8,
     gap: f32,
     frame: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<assembly::Facts>,
 }
 impl Page {
     fn new() -> Self {
         Self {
             id: new_id(),
             title: "Project overview".into(),
+            cover: false,
             w: 420.,
             h: 297.,
             margin: [18.; 4],
@@ -50,6 +56,7 @@ impl Page {
             rows: 4,
             gap: 5.,
             frame: None,
+            facts: None,
         }
     }
     fn fit(&mut self) {
@@ -93,7 +100,9 @@ impl Album {
         page.id = new_id();
         if !copy {
             page.title = "Untitled sheet".into();
+            page.cover = false;
             page.frame = None;
+            page.facts = None;
         }
         self.pages.insert(i + 1, page);
         i + 1
@@ -135,6 +144,7 @@ enum Mode {
 }
 #[derive(Default)]
 pub struct Panel {
+    draft: Option<assembly::Draft>,
     pub open: bool,
     album: usize,
     page: usize,
@@ -149,8 +159,27 @@ impl Panel {
         ctx: &egui::Context,
         state: &mut ImportState,
         project: &mut ProjectSession,
+        metrics: &crate::PlanMetrics,
     ) {
         let books = &mut state.albums.0;
+        if let Some(draft) = &mut self.draft {
+            match draft.show(ctx, &state.views, metrics) {
+                assembly::Result::Cancel => self.draft = None,
+                assembly::Result::Create(album) => {
+                    self.album = books.len();
+                    self.page = 0;
+                    self.mode = if album.pages.len() == 1 {
+                        Mode::Pages
+                    } else {
+                        Mode::Overview
+                    };
+                    books.push(album);
+                    self.draft = None;
+                }
+                assembly::Result::Stay => {}
+            }
+            return;
+        }
         let editing = ctx.wants_keyboard_input() || project.open;
         if !editing {
             ctx.input_mut(|i| {
@@ -236,10 +265,7 @@ impl Panel {
                             });
                     }
                     if ui.button("+ Album").clicked() {
-                        self.album = books.len();
-                        books.push(Album::new());
-                        self.page = 0;
-                        self.mode = Mode::Pages;
+                        self.draft = Some(assembly::Draft::default());
                     }
                 }
                 if !books.is_empty() {
@@ -270,11 +296,10 @@ impl Panel {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.32);
                     ui.heading("Project albums");
-                    ui.label("Start with an A3 sheet. Each page can have its own format.");
+                    ui.label("Choose a preset, select sheets from the library or start blank.");
                     ui.add_space(12.);
                     if ui.button("+ Create album").clicked() {
-                        books.push(Album::new());
-                        self.page = 0;
+                        self.draft = Some(assembly::Draft::default());
                     }
                 });
             });
@@ -461,25 +486,59 @@ impl Panel {
                         p.fit();
                         ui.checkbox(&mut self.hide_grid, "Hide guides");
                         ui.separator();
-                        ui.strong("View frame");
-                        let name = views
-                            .frames()
-                            .find(|x| Some(x.0) == p.frame)
-                            .map(|x| x.1)
-                            .unwrap_or(if p.frame.is_some() {
-                                "Missing frame"
-                            } else {
-                                "Title only"
-                            });
-                        egui::ComboBox::from_id_salt("sheet_frame")
-                            .selected_text(name)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut p.frame, None, "Title only");
-                                for (id, name, _) in views.frames() {
-                                    ui.selectable_value(&mut p.frame, Some(id), name);
-                                }
-                            });
-                        ui.small("Save a Manual or Frozen view in the editor to use it here.");
+                        if p.facts.is_some() {
+                            ui.strong("Project metrics");
+                            ui.small("Snapshot of all project zones");
+                            if p.facts != assembly::Facts::read(metrics) {
+                                ui.colored_label(
+                                    Ink::from_rgb(195, 95, 38),
+                                    "Project figures have changed",
+                                );
+                            }
+                            if ui
+                                .add_enabled(
+                                    !metrics.zones.is_empty(),
+                                    egui::Button::new("Refresh metrics"),
+                                )
+                                .clicked()
+                            {
+                                p.facts = assembly::Facts::read(metrics);
+                            }
+                            if ui.button("Remove metrics").clicked() {
+                                p.facts = None;
+                            }
+                        } else {
+                            ui.strong("View frame");
+                            let name = views
+                                .frames()
+                                .find(|x| Some(x.0) == p.frame)
+                                .map(|x| x.1)
+                                .unwrap_or(if p.frame.is_some() {
+                                    "Missing frame"
+                                } else {
+                                    "Title only"
+                                });
+                            egui::ComboBox::from_id_salt("sheet_frame")
+                                .selected_text(name)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut p.frame, None, "Title only");
+                                    for (id, name, _) in views.frames() {
+                                        ui.selectable_value(&mut p.frame, Some(id), name);
+                                    }
+                                });
+                            ui.small("Save a Manual or Frozen view in the editor to use it here.");
+                            if p.frame.is_none()
+                                && !p.cover
+                                && ui
+                                    .add_enabled(
+                                        !metrics.zones.is_empty(),
+                                        egui::Button::new("Add project metrics"),
+                                    )
+                                    .clicked()
+                            {
+                                p.facts = assembly::Facts::read(metrics);
+                            }
+                        }
                         ui.separator();
                         if ui
                             .add_enabled(multiple, egui::Button::new("Delete sheet"))
@@ -619,33 +678,56 @@ fn draw(
     let ink = painter.with_clip_rect(area.intersect(ui.clip_rect()));
     let unit = area.width().min(area.height());
     let f = unit * 0.032;
-    let title_y = area.top() + unit * 0.075;
-    ink.line_segment(
-        [
-            area.left_top() + vec2(0., f * 1.65),
-            area.right_top() + vec2(0., f * 1.65),
-        ],
-        Stroke::new((unit * 0.002).max(0.5), GRAPHITE),
-    );
-    ink.text(
-        area.right_top(),
-        Align2::RIGHT_TOP,
-        number,
-        FontId::monospace(f),
-        ACCENT,
-    );
-    ink.with_clip_rect(ink.clip_rect().intersect(Rect::from_min_max(
-        area.min,
-        area.max - vec2(f * (number.chars().count() + 2) as f32, 0.),
-    )))
-    .text(
-        area.left_top(),
-        Align2::LEFT_TOP,
-        album,
-        FontId::proportional(f),
-        GRAPHITE,
-    );
-    let mut font = if p.frame.is_some() {
+    let cover = p.cover && p.frame.is_none();
+    let title_y = area.top()
+        + if cover {
+            area.height() * 0.43
+        } else {
+            unit * 0.075
+        };
+    if cover {
+        ink.rect_filled(
+            Rect::from_min_size(area.left_top(), vec2(unit * 0.15, unit * 0.018)),
+            0.,
+            ACCENT,
+        );
+        ink.text(
+            area.right_bottom(),
+            Align2::RIGHT_BOTTOM,
+            number,
+            FontId::monospace(f),
+            ACCENT,
+        );
+    } else {
+        ink.line_segment(
+            [
+                area.left_top() + vec2(0., f * 1.65),
+                area.right_top() + vec2(0., f * 1.65),
+            ],
+            Stroke::new((unit * 0.002).max(0.5), GRAPHITE),
+        );
+        ink.text(
+            area.right_top(),
+            Align2::RIGHT_TOP,
+            number,
+            FontId::monospace(f),
+            ACCENT,
+        );
+        ink.with_clip_rect(ink.clip_rect().intersect(Rect::from_min_max(
+            area.min,
+            area.max - vec2(f * (number.chars().count() + 2) as f32, 0.),
+        )))
+        .text(
+            area.left_top(),
+            Align2::LEFT_TOP,
+            album,
+            FontId::proportional(f),
+            GRAPHITE,
+        );
+    }
+    let mut font = if cover {
+        unit * 0.14
+    } else if p.frame.is_some() || p.facts.is_some() {
         unit * 0.06
     } else {
         unit * 0.108
@@ -656,7 +738,9 @@ fn draw(
         text = ink.layout_no_wrap(p.title.clone(), FontId::proportional(font), GRAPHITE);
     }
     ink.galley(egui::pos2(area.left(), title_y), text, GRAPHITE);
-    if let Some(texture) = texture {
+    if let Some(facts) = &p.facts {
+        facts.draw(&ink, area);
+    } else if let Some(texture) = texture {
         let body = Rect::from_min_max(area.min + vec2(0., unit * 0.17), area.max);
         let dim = texture.size_vec2();
         let image = Rect::from_center_size(body.center(), dim * (body.size() / dim).min_elem());
