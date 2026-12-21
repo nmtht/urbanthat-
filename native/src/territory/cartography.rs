@@ -1,3 +1,4 @@
+mod fabric;
 pub(super) mod paging;
 mod sites;
 use rstar::{
@@ -381,6 +382,7 @@ struct Painted {
 }
 #[derive(Default)]
 pub(super) struct Map {
+    fabric: fabric::FabricState,
     painted: HashMap<usize, Painted>,
     transferred: Vec<u64>,
     last_window: Option<Rect>,
@@ -718,12 +720,10 @@ impl Map {
     pub fn begin(&mut self, p: &egui::Painter, px: f32, overlays: &[Rect], active: bool) -> Frame {
         self.legend.clear();
         self.level = match 1. / px {
-            m if m > 100. => "Region",
-            m if m > 25. => "Territory",
-            m if m > 6. => "Settlement",
-            m if m > 1.5 => "City",
-            m if m > 0.35 => "District",
-            m if m > 0.09 => "Architecture",
+            m if m >= 100. => "Region",
+            m if m >= 25. => "Territory",
+            m if m >= 5. => "Settlement",
+            m if m >= 0.5 => "District",
             _ => "Street",
         };
         let click = p
@@ -850,15 +850,23 @@ impl Map {
                     "secondary" => 2.8,
                     _ => 2.1,
                 },
+                1 if opt.auto && px <= 0.2 => 0.85,
                 1 => 1.15,
                 2 => 2.,
                 3 => 0.7,
                 6 => 1.6,
                 _ => 1.,
             };
-            let width = (weight * pen.width * (px * 5.).sqrt().clamp(0.7, 2.)
-                + if active { 2. } else { 0. })
-            .clamp(0.45, 22.);
+            let regional = opt.auto && px <= 1. / 25.;
+            let line_scale = if regional && k == 0 {
+                1.05
+            } else if regional && k == 2 {
+                1.2
+            } else {
+                (px * 5.).sqrt().clamp(0.7, 2.)
+            };
+            let width =
+                (weight * pen.width * line_scale + if active { 2. } else { 0. }).clamp(0.45, 22.);
             let mut anchor = bounds.center();
             let mut angle = 0.;
             let mut best = 0.;
@@ -907,6 +915,10 @@ impl Map {
                     } else {
                         8.
                     };
+                    if regional && rank >= 5 {
+                        p.circle_filled(anchor, r + 3., Ink::WHITE);
+                        p.circle_stroke(anchor, r + 3., Stroke::new(1.2_f32, ink));
+                    }
                     symbol(p, anchor, f, r, ink);
                     frame
                         .reserved
@@ -963,7 +975,7 @@ impl Map {
                         }
                     }
                     if !dashed {
-                        if k == 0 || k == 1 {
+                        if k == 0 || (k == 1 && (!opt.auto || px > 0.2)) {
                             p.add(Shape::line(
                                 line.clone(),
                                 Stroke::new(width + 1.6, Ink::from_white_alpha(s.opacity)),
@@ -1065,14 +1077,25 @@ impl Map {
             } else {
                 vec2(half.x + 11., 0.)
             };
-            let mid = l.anchor + delta;
-            let r = Rect::from_center_size(mid, half * 2.).expand(2.);
-            if !p.clip_rect().contains_rect(r)
-                || (!manual && frame.reserved.iter().any(|b| r.intersects(*b)))
-            {
+            let choices = [
+                delta,
+                vec2(0., -half.y - 12.),
+                vec2(0., half.y + 12.),
+                -delta,
+            ];
+            let attempts = if manual || l.priority <= 1 { 1 } else { 4 };
+            let Some((mid, r)) = choices[..attempts].iter().find_map(|offset| {
+                let mid = l.anchor + *offset;
+                let r = Rect::from_center_size(mid, half * 2.).expand(2.);
+                (p.clip_rect().contains_rect(r)
+                    && (manual || !frame.reserved.iter().any(|b| r.intersects(*b))))
+                .then_some((mid, r))
+            }) else {
                 continue;
-            }
-            frame.reserved.push(r.expand(3.));
+            };
+            frame
+                .reserved
+                .push(r.expand(if l.priority >= 4 { 15. } else { 3. }));
             used.insert(l.text);
             if manual {
                 p.line_segment([l.anchor, mid], (1., l.color));

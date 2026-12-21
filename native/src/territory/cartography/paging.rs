@@ -95,6 +95,7 @@ pub(in crate::territory) struct LayerData {
     source: Option<Source>,
     pages: Option<disk::Pages>,
     warm: bool,
+    fabric: Option<fabric::Fabric>,
 }
 // Build each layer atomically so a broken source never contributes partial
 // quantities or shifts the IDs of a later successfully loaded layer mid-frame.
@@ -122,6 +123,7 @@ impl LayerData {
                 tree: None,
                 pages: Some(snapshot.pages),
                 warm: true,
+                fabric: None,
                 source: Some(Source {
                     file,
                     origin: c.origin,
@@ -186,6 +188,7 @@ impl LayerData {
             tree,
             pages,
             warm: false,
+            fabric: None,
             source: paged.then_some(Source {
                 file,
                 origin: c.origin,
@@ -225,9 +228,17 @@ impl Map {
             if !path.exists() && !l.tiles.is_empty() {
                 continue;
             }
-            let result = LayerData::read(&path, id, c, start, &mut budget, cancel)
+            let mut result = LayerData::read(&path, id, c, start, &mut budget, cancel)
                 .map_err(|e| format!("{} · {e}", l.name));
-            if let Ok(data) = &result {
+            if let Ok(data) = &mut result {
+                if kind(&l.name) == 3 {
+                    data.fabric = Some(fabric::Fabric::build(
+                        data.objects.iter().map(AsRef::as_ref),
+                        "",
+                        "",
+                        &BTreeMap::new(),
+                    ));
+                }
                 start += data.objects.len();
             }
             if !emit(result) {
@@ -244,6 +255,9 @@ impl Map {
             }
         };
         let id = data.id;
+        if let Some(grid) = data.fabric {
+            self.fabric.original.insert(id, grid);
+        }
         let start = self.objects.len();
         self.objects.extend(data.objects);
         if data.warm {

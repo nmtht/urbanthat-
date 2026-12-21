@@ -655,6 +655,7 @@ impl Browser {
                 }
             }
         }
+        self.vectors.fabric(p, link, px, &project);
         self.stream.begin();
         for s in link.styles.iter().filter(|s| s.visible) {
             let Some(l) = c.layers.get(s.id) else {
@@ -906,6 +907,9 @@ fn nikolaevka_benchmark() {
                 |ctx| {
                     let p = ctx.layer_painter(egui::LayerId::background());
                     let mut frame = map.begin(&p, px, &[], true);
+                    map.fabric(&p, &link, px, &|v| {
+                        rect.center() + egui::vec2(v.x - shift, v.y) * px
+                    });
                     for s in &link.styles {
                         map.draw(
                             &mut frame,
