@@ -4896,6 +4896,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "urbanthat-native"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bevy",
  "bevy_egui",
  "crc32fast",

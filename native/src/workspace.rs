@@ -1,7 +1,7 @@
 //! Task-oriented navigation and project summaries. Only the model is persisted.
 use super::*;
 use egui::{vec2, Color32 as Ink, Stroke};
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Desk {
     #[default]
     Site,

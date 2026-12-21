@@ -6,13 +6,14 @@ use std::sync::{mpsc,Mutex};
 #[derive(Component)]pub struct CityGeometry;
 #[derive(Resource)]
 pub struct ImportState{
+    pub views:crate::views::Book,
     pub link:crate::territory::Link,
     pub terrain:TerrainProject,pub terrain_revision:u64,pub terrain_editor:TerrainEditor,
     input:String,receiver:Option<Mutex<mpsc::Receiver<Result<(f64,f64,Osm),String>>>>,status:String,
     pub origin:Option<[f64;2]>,pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState{fn default()->Self{Self{link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+impl Default for ImportState{fn default()->Self{Self{views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
 impl ImportState{pub fn cancel_pending(&mut self){self.terrain_editor.cancel_pending();self.receiver=None;self.map_open=false;self.tile_rx=None;}}
 fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
 fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
@@ -321,12 +322,16 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands)){
     let ctx=contexts.ctx_mut();
     perf.tick();
     let previous_desk = atlas.desk;
     poll_terrain(&mut state,&mut orbit);
     atlas.browser.sync(&state.link);
+    if views.capture(&mut commands, &mut state) {
+        atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
+        return;
+    }
     use crate::design::{self,Action};
     if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::K)){appearance.palette.start();}
     let mut searching=appearance.palette.open;
@@ -365,6 +370,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text("Redo · ⇧⌘Z").clicked(){project.request=Some(ProjectAction::Redo);}
             ui.separator();
             atlas.controls(ui);
+            ui.toggle_value(&mut views.open,"Views");
             studio.controls(ui,&mut orbit,&mut atlas);
             if state.link.attached() && atlas.desk!=Desk::Territory {
                 show_territory=ui.button("Territory").on_hover_text("Map at current position").clicked();
@@ -500,6 +506,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let tools_rect=design::panel(ctx,"Tools",!mirror,float_tools,199.,appearance.position(index),nav);
     appearance.record_panel(ctx,index,tools_rect);
     overlays.extend(tools_rect);
+    let recall=views.show(ctx,&mut state,&atlas,&orbit,&studio,&env,&streets,&plan);
+    if let Some(v)=&recall {command=Some(Action::Go(v.desk));}
     if let Some(action)=command{
         use Action::*;
         let next=action.target(atlas.desk);
@@ -570,6 +578,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 }
             }
         }
+    }
+    if let Some(v)=recall {
+        v.apply(&mut state,&mut atlas,&mut orbit,&mut studio,&mut env,&mut streets,&mut plan);
     }
     if state.terrain_editor.open{atlas.access.open=false;}
     let desk=atlas.desk;

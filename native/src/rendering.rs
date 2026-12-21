@@ -217,7 +217,7 @@ use super::{Atlas, Environment, Orbit, StreetEditor};
 use bevy::pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder};
 use bevy_egui::egui;
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Studio {
     pub parallel: bool,
     ink: f32,

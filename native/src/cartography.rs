@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Default, PartialEq, Eq, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize, Default, PartialEq, Eq, Clone, Copy)]
 pub enum Theme {
     #[default]
     Land,
@@ -74,8 +74,8 @@ impl Theme {
     }
 }
 
-#[derive(Default)]
-pub(super) struct MapStyle {
+#[derive(Clone, serde::Serialize, serde::Deserialize, Default)]
+pub struct MapStyle {
     pub theme: Theme,
     pub hide_icons: bool,
     pub hide_names: bool,

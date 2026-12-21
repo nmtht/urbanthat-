@@ -168,6 +168,7 @@ impl Browser {
         self.stream.poll(&mut self.vectors);
     }
 
+    pub fn loading_view(&self) -> bool { self.stream.loading() || self.geometry_pending() }
     pub fn geometry_pending(&self) -> bool {
         self.vectors.pending() > 0
     }
@@ -428,7 +429,7 @@ impl Browser {
             });
             ui.separator();
         }
-        ui.strong("Saved views");
+        ui.strong("Atlas bookmarks");
         ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("View name"));
         let link = &mut state.link;
         if ui
@@ -959,4 +960,25 @@ fn atlas_clipboard_paths() {
     );
     assert_eq!(package_path("a\nb"), None);
     assert_eq!(package_path("  "), None);
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Presentation {
+    path: String,
+    styles: Vec<Style>,
+    map: cartography::Options,
+}
+impl Link {
+    pub fn presentation(&self) -> Presentation {
+        Presentation { path: self.path.clone(), styles: self.styles.clone(), map: self.map.clone() }
+    }
+    pub fn matches_view(&self, v: &Presentation) -> bool {
+        self.path == v.path && self.styles.len() == v.styles.len()
+            && v.styles.iter().all(|s| s.id < self.styles.len())
+            && (self.path.is_empty() || Path::new(&self.path).is_dir())
+    }
+    pub fn present(&mut self, v: &Presentation) {
+        self.styles.clone_from(&v.styles);
+        self.map.clone_from(&v.map);
+    }
 }

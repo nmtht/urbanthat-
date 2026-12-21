@@ -7,9 +7,10 @@ use geo::{Centroid, InteriorPoint};
 #[path = "cartography.rs"]
 mod cartography;
 pub use cartography::Theme as MapTheme;
-use cartography::{Labels, MapStyle, Theme};
+pub use cartography::MapStyle;
+use cartography::{Labels, Theme};
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Scale {
     #[default]
     Street,
@@ -41,7 +42,7 @@ pub struct Atlas {
     transition: MapTransition,
     pub desk: Desk,
     pub previous: Desk,
-    style: MapStyle,
+    pub style: MapStyle,
     pub access: super::access::Access,
     pub scale: Scale,
     pub locked: Option<Scale>,
