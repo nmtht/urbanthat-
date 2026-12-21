@@ -5,6 +5,7 @@ use bevy_egui::egui::{self, vec2, Align2, Color32 as Ink, FontId, Rect, Stroke};
 use serde::{Deserialize, Serialize};
 
 mod assembly;
+mod layout;
 const ISO: [(&str, f32, f32); 5] = [
     ("A0", 841., 1189.),
     ("A1", 594., 841.),
@@ -31,6 +32,10 @@ struct Page {
     title: String,
     #[serde(default)]
     cover: bool,
+    #[serde(default)]
+    blocks: Vec<layout::Block>,
+    #[serde(default)]
+    plain: bool,
     w: f32,
     h: f32,
     margin: [f32; 4],
@@ -48,6 +53,8 @@ impl Page {
             id: new_id(),
             title: "Project overview".into(),
             cover: false,
+            blocks: vec![],
+            plain: false,
             w: 420.,
             h: 297.,
             margin: [18.; 4],
@@ -101,6 +108,7 @@ impl Album {
         if !copy {
             page.title = "Untitled sheet".into();
             page.cover = false;
+            page.blocks.clear();
             page.frame = None;
             page.facts = None;
         }
@@ -123,7 +131,8 @@ impl Library {
             for p in &a.pages {
                 let mut q = p.clone();
                 q.fit();
-                if p.id == 0
+                if !layout::valid(p)
+                    || p.id == 0
                     || !ids.insert(p.id)
                     || (p.w, p.h, p.margin, p.bleed, p.columns, p.rows, p.gap)
                         != (q.w, q.h, q.margin, q.bleed, q.columns, q.rows, q.gap)
@@ -145,6 +154,7 @@ enum Mode {
 #[derive(Default)]
 pub struct Panel {
     draft: Option<assembly::Draft>,
+    layout: layout::Editor,
     pub open: bool,
     album: usize,
     page: usize,
@@ -416,6 +426,16 @@ impl Panel {
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.add_space(10.);
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut self.layout.active, false, "Sheet");
+                            ui.selectable_value(&mut self.layout.active, true, "Layout");
+                            ui.checkbox(&mut self.hide_grid, "Hide guides");
+                        });
+                        ui.separator();
+                        if self.layout.active {
+                            self.layout.controls(ui, &mut book.pages[self.page], views);
+                            return;
+                        }
                         ui.heading(format!("Sheet {}", book.number(self.page)));
                         let multiple = book.pages.len() > 1;
                         let p = &mut book.pages[self.page];
@@ -484,7 +504,9 @@ impl Panel {
                                 .suffix(" mm"),
                         );
                         p.fit();
-                        ui.checkbox(&mut self.hide_grid, "Hide guides");
+                        for block in &mut p.blocks {
+                            block.fit(p.w, p.h);
+                        }
                         ui.separator();
                         if p.facts.is_some() {
                             ui.strong("Project metrics");
@@ -613,6 +635,14 @@ impl Panel {
                         views,
                         self.mode == Mode::Pages && !self.hide_grid,
                     );
+                    if self.mode == Mode::Pages && self.layout.active {
+                        self.layout.interact(
+                            ui,
+                            ui.max_rect().shrink(28.),
+                            &mut book.pages[self.page],
+                            !self.hide_grid,
+                        );
+                    }
                 }
             });
     }
@@ -626,32 +656,51 @@ impl Panel {
         guides: bool,
     ) {
         let p = &b.pages[i];
-        let texture = p.frame.and_then(|id| {
-            let (_, _, bytes) = views.frames().find(|x| x.0 == id)?;
-            let hash = crc32fast::hash(bytes.as_bytes());
-            if !self.textures.get(&id).is_some_and(|x| x.0 == hash) {
-                let rgb = image::load_from_memory(&STANDARD.decode(bytes).ok()?)
-                    .ok()?
-                    .to_rgb8();
-                let im = egui::ColorImage::from_rgb(
-                    [rgb.width() as usize, rgb.height() as usize],
-                    rgb.as_raw(),
-                );
-                if self.textures.len() >= 24 {
-                    self.textures.clear();
-                }
-                self.textures.insert(
-                    id,
-                    (
-                        hash,
-                        ui.ctx()
-                            .load_texture(format!("sheet-{id}"), im, Default::default()),
-                    ),
-                );
+        let texture = p.frame.and_then(|id| self.frame_texture(ui, views, id));
+        draw(ui, rect, p, &b.number(i), &b.name, guides, texture.as_ref());
+        if !p.blocks.is_empty() && rect.is_positive() {
+            let (paper, z) = layout::paper(rect, p, guides);
+            for block in &p.blocks {
+                let image = match block.kind {
+                    layout::Kind::View => block
+                        .source
+                        .and_then(|id| self.frame_texture(ui, views, id)),
+                    layout::Kind::Image => self.layout.external(ui, &block.text),
+                    _ => None,
+                };
+                block.paint(ui, paper, z, image.as_ref(), p, views);
             }
-            self.textures.get(&id).map(|x| &x.1)
-        });
-        draw(ui, rect, p, &b.number(i), &b.name, guides, texture);
+        }
+    }
+    fn frame_texture(
+        &mut self,
+        ui: &egui::Ui,
+        views: &crate::views::Book,
+        id: u64,
+    ) -> Option<egui::TextureHandle> {
+        let (_, _, bytes) = views.frames().find(|x| x.0 == id)?;
+        let hash = crc32fast::hash(bytes.as_bytes());
+        if !self.textures.get(&id).is_some_and(|x| x.0 == hash) {
+            let rgb = image::load_from_memory(&STANDARD.decode(bytes).ok()?)
+                .ok()?
+                .to_rgb8();
+            let im = egui::ColorImage::from_rgb(
+                [rgb.width() as usize, rgb.height() as usize],
+                rgb.as_raw(),
+            );
+            if self.textures.len() >= 24 {
+                self.textures.clear();
+            }
+            self.textures.insert(
+                id,
+                (
+                    hash,
+                    ui.ctx()
+                        .load_texture(format!("sheet-{id}"), im, Default::default()),
+                ),
+            );
+        }
+        self.textures.get(&id).map(|x| x.1.clone())
     }
 }
 fn draw(
@@ -667,9 +716,7 @@ fn draw(
         return;
     }
     let bleed = if guides { p.bleed } else { 0. };
-    let size = vec2(p.w, p.h);
-    let z = (rect.size() / (size + egui::Vec2::splat(2. * bleed))).min_elem();
-    let paper = Rect::from_center_size(rect.center(), size * z);
+    let (paper, z) = layout::paper(rect, p, guides);
     let painter = ui.painter();
     painter.rect_filled(paper.translate(vec2(1., 2.)), 0., Ink::from_black_alpha(30));
     painter.rect_filled(paper, 0., Ink::WHITE);
@@ -677,67 +724,69 @@ fn draw(
     let area = Rect::from_min_max(paper.min + vec2(l, t) * z, paper.max - vec2(r, b) * z);
     let ink = painter.with_clip_rect(area.intersect(ui.clip_rect()));
     let unit = area.width().min(area.height());
-    let f = unit * 0.032;
-    let cover = p.cover && p.frame.is_none();
-    let title_y = area.top()
-        + if cover {
-            area.height() * 0.43
+    if !p.plain {
+        let f = unit * 0.032;
+        let cover = p.cover && p.frame.is_none();
+        let title_y = area.top()
+            + if cover {
+                area.height() * 0.43
+            } else {
+                unit * 0.075
+            };
+        if cover {
+            ink.rect_filled(
+                Rect::from_min_size(area.left_top(), vec2(unit * 0.15, unit * 0.018)),
+                0.,
+                ACCENT,
+            );
+            ink.text(
+                area.right_bottom(),
+                Align2::RIGHT_BOTTOM,
+                number,
+                FontId::monospace(f),
+                ACCENT,
+            );
         } else {
-            unit * 0.075
+            ink.line_segment(
+                [
+                    area.left_top() + vec2(0., f * 1.65),
+                    area.right_top() + vec2(0., f * 1.65),
+                ],
+                Stroke::new((unit * 0.002).max(0.5), GRAPHITE),
+            );
+            ink.text(
+                area.right_top(),
+                Align2::RIGHT_TOP,
+                number,
+                FontId::monospace(f),
+                ACCENT,
+            );
+            ink.with_clip_rect(ink.clip_rect().intersect(Rect::from_min_max(
+                area.min,
+                area.max - vec2(f * (number.chars().count() + 2) as f32, 0.),
+            )))
+            .text(
+                area.left_top(),
+                Align2::LEFT_TOP,
+                album,
+                FontId::proportional(f),
+                GRAPHITE,
+            );
+        }
+        let mut font = if cover {
+            unit * 0.14
+        } else if p.frame.is_some() || p.facts.is_some() {
+            unit * 0.06
+        } else {
+            unit * 0.108
         };
-    if cover {
-        ink.rect_filled(
-            Rect::from_min_size(area.left_top(), vec2(unit * 0.15, unit * 0.018)),
-            0.,
-            ACCENT,
-        );
-        ink.text(
-            area.right_bottom(),
-            Align2::RIGHT_BOTTOM,
-            number,
-            FontId::monospace(f),
-            ACCENT,
-        );
-    } else {
-        ink.line_segment(
-            [
-                area.left_top() + vec2(0., f * 1.65),
-                area.right_top() + vec2(0., f * 1.65),
-            ],
-            Stroke::new((unit * 0.002).max(0.5), GRAPHITE),
-        );
-        ink.text(
-            area.right_top(),
-            Align2::RIGHT_TOP,
-            number,
-            FontId::monospace(f),
-            ACCENT,
-        );
-        ink.with_clip_rect(ink.clip_rect().intersect(Rect::from_min_max(
-            area.min,
-            area.max - vec2(f * (number.chars().count() + 2) as f32, 0.),
-        )))
-        .text(
-            area.left_top(),
-            Align2::LEFT_TOP,
-            album,
-            FontId::proportional(f),
-            GRAPHITE,
-        );
+        let mut text = ink.layout_no_wrap(p.title.clone(), FontId::proportional(font), GRAPHITE);
+        if text.size().x > area.width() {
+            font *= area.width() / text.size().x;
+            text = ink.layout_no_wrap(p.title.clone(), FontId::proportional(font), GRAPHITE);
+        }
+        ink.galley(egui::pos2(area.left(), title_y), text, GRAPHITE);
     }
-    let mut font = if cover {
-        unit * 0.14
-    } else if p.frame.is_some() || p.facts.is_some() {
-        unit * 0.06
-    } else {
-        unit * 0.108
-    };
-    let mut text = ink.layout_no_wrap(p.title.clone(), FontId::proportional(font), GRAPHITE);
-    if text.size().x > area.width() {
-        font *= area.width() / text.size().x;
-        text = ink.layout_no_wrap(p.title.clone(), FontId::proportional(font), GRAPHITE);
-    }
-    ink.galley(egui::pos2(area.left(), title_y), text, GRAPHITE);
     if let Some(facts) = &p.facts {
         facts.draw(&ink, area);
     } else if let Some(texture) = texture {
@@ -755,7 +804,7 @@ fn draw(
             area.center(),
             Align2::CENTER_CENTER,
             "Missing frame",
-            FontId::proportional(f),
+            FontId::proportional(unit * 0.032),
             Ink::DARK_RED,
         );
     }

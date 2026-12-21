@@ -611,14 +611,27 @@ mod tests {
 
 impl Book {
     pub fn frames(&self) -> impl Iterator<Item = (u64, &str, &str)> {
-        self.entries.iter().filter(|v| !v.image.is_empty())
+        self.entries
+            .iter()
+            .filter(|v| !v.image.is_empty())
             .map(|v| (v.id, v.name.as_str(), v.image.as_str()))
     }
 }
 
 impl Book {
     pub fn assembly_frames(&self) -> impl Iterator<Item = (u64, &str, Desk, &str)> {
-        self.entries.iter().filter(|v| !v.image.is_empty())
+        self.entries
+            .iter()
+            .filter(|v| !v.image.is_empty())
             .map(|v| (v.id, v.name.as_str(), v.desk, v.scenario.as_str()))
+    }
+}
+
+impl Book {
+    pub fn map_dimensions(&self, id: u64) -> Option<(f32, f32)> {
+        self.entries
+            .iter()
+            .find(|v| v.id == id && v.scale == Scale::Plan && !v.image.is_empty())
+            .map(|v| (v.camera.distance * 0.83, v.frame[0] / v.frame[1]))
     }
 }
