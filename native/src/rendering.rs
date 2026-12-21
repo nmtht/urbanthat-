@@ -30,12 +30,24 @@ static DRAWN: AtomicBool = AtomicBool::new(false);
 pub fn drawing_ready() -> bool {
     DRAWN.load(Ordering::Relaxed)
 }
+#[derive(Component, Clone, Copy, Default, ExtractComponent)]
+pub struct MapPass(bool);
+
+// The editor has one scene camera. Count completed drawing passes, not UI ticks.
+static SCENE_PASSES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn scene_ready() -> bool {
+    SCENE_PASSES.load(Ordering::Acquire) >= 2
+}
+pub fn arm_scene() {
+    SCENE_PASSES.store(0, Ordering::Release);
+}
 pub struct DrawingPlugin;
 impl Plugin for DrawingPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::load_internal_asset!(app, DRAWING, "drawing.wgsl", Shader::from_wgsl);
         app.add_plugins((
             ExtractComponentPlugin::<DrawingSettings>::default(),
+            ExtractComponentPlugin::<MapPass>::default(),
             UniformComponentPlugin::<DrawingSettings>::default(),
         ));
 
@@ -68,13 +80,14 @@ impl ViewNode for DrawingNode {
         &'static ViewTarget,
         &'static ViewPrepassTextures,
         &'static DynamicUniformIndex<DrawingSettings>,
+        &'static MapPass,
     );
 
     fn run(
         &self,
         _graph: &mut RenderGraphContext,
         render_context: &mut RenderContext,
-        (view_target, prepass, settings_index): QueryItem<Self::ViewQuery>,
+        (view_target, prepass, settings_index, mode): QueryItem<Self::ViewQuery>,
         world: &World,
     ) -> Result<(), NodeRunError> {
         let drawing_pipeline = world.resource::<DrawingPipeline>();
@@ -123,6 +136,11 @@ impl ViewNode for DrawingNode {
         render_pass.set_bind_group(0, &bind_group, &[settings_index.index()]);
         render_pass.draw(0..3, 0..1);
         DRAWN.store(true, Ordering::Relaxed);
+        if mode.0 || pipeline_cache.waiting_pipelines().next().is_some() {
+            arm_scene();
+        } else {
+            SCENE_PASSES.fetch_add(1, Ordering::Release);
+        }
 
         Ok(())
     }
@@ -298,6 +316,7 @@ pub fn finish_view(
             &Transform,
             &Projection,
             &mut DrawingSettings,
+            &mut MapPass,
             &mut bevy::render::view::ColorGrading,
         ),
         With<Camera3d>,
@@ -305,7 +324,8 @@ pub fn finish_view(
     mut sun: Query<(&Transform, &mut DirectionalLight, &mut CascadeShadowConfig)>,
     mut previous: Local<Option<(u8, u32, bool)>>,
 ) {
-    let Ok((camera, projection, mut drawing, mut grade)) = cameras.get_single_mut() else {
+    let Ok((camera, projection, mut drawing, mut mode, mut grade)) = cameras.get_single_mut()
+    else {
         return;
     };
     let Ok((direction, mut light, mut cascades)) = sun.get_single_mut() else {
@@ -368,6 +388,7 @@ pub fn finish_view(
             _ => 0.,
         }
     };
+    mode.0 = atlas.map();
     *drawing = DrawingSettings {
         view_from_world: view,
         projection,

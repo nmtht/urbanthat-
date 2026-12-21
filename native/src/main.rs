@@ -173,7 +173,7 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         bevy::core_pipeline::prepass::DepthPrepass,
         bevy::core_pipeline::prepass::NormalPrepass,
         bevy::pbr::ShadowFilteringMethod::Gaussian,
-        rendering::DrawingSettings::default(),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
+        (rendering::DrawingSettings::default(),rendering::MapPass::default()),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
     if std::env::args().any(|a|a=="--landscape-demo"){
         seed_landscape(&mut plan,&mut streets);

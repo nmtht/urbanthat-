@@ -363,9 +363,32 @@ impl Object {
         }
     }
 }
+#[derive(PartialEq)]
+struct PaintKey {
+    window: Rect,
+    origin: Pos2,
+    px: f32,
+    color: Ink,
+    opacity: u8,
+    selected: Option<usize>,
+    options: Options,
+}
+struct Painted {
+    key: PaintKey,
+    shapes: Vec<Shape>,
+    labels: Vec<Label>,
+    drawn: bool,
+}
 #[derive(Default)]
 pub(super) struct Map {
+    painted: HashMap<usize, Painted>,
+    transferred: Vec<u64>,
+    last_window: Option<Rect>,
+    prefetch: Vec<usize>,
+
     index: HashMap<usize, SpatialIndex>,
+    pages: HashMap<usize, (usize, paging::disk::Pages)>,
+    restored: usize,
     by_layer: HashMap<usize, Vec<usize>>,
     objects: Vec<Arc<Object>>,
     cache: Arc<std::sync::Mutex<paging::Cache>>,
@@ -383,6 +406,32 @@ impl Map {
             .get(&layer)
             .map(Vec::as_slice)
             .unwrap_or_default();
+        if let Some((start, pages)) = self.pages.get(&layer) {
+            if pages.cells.iter().all(|(r, _)| rect.contains_rect(*r)) {
+                return all.into();
+            }
+            let mut ids = Vec::new();
+            for (bounds, cell) in &pages.cells {
+                if !bounds.intersects(rect) {
+                    continue;
+                }
+                let whole = rect.contains_rect(*bounds);
+                for &i in cell {
+                    let id = *start + i;
+                    let f = &self.objects[id];
+                    if whole
+                        || (f.min.x <= rect.max.x
+                            && f.max.x >= rect.min.x
+                            && f.min.y <= rect.max.y
+                            && f.max.y >= rect.min.y)
+                    {
+                        ids.push(id);
+                    }
+                }
+            }
+            ids.sort_unstable();
+            return ids.into();
+        }
         let Some(tree) = self.index.get(&layer) else {
             return all.into();
         };
@@ -530,6 +579,7 @@ impl Map {
         }
     }
 }
+#[derive(Clone)]
 struct Label {
     anchor: Pos2,
     text: String,
@@ -544,6 +594,8 @@ pub(super) struct Frame {
     hit: Option<usize>,
     pub click: Option<Pos2>,
     pub reserved: Vec<Rect>,
+    nearby: Vec<usize>,
+    window: Option<Rect>,
 }
 fn segment_distance(a: Pos2, b: Pos2, x: Pos2) -> f32 {
     let d = b - a;
@@ -718,19 +770,71 @@ impl Map {
         };
         let clip = p.clip_rect().expand(10.);
         let window = Rect::from_two_pos(world(clip.min), world(clip.max));
-        for &id in self.visible_ids(s.id, window, opt.auto, k, 1. / px).iter() {
+        // Cache screen-space building graphics only for the current camera.
+        // Clicks always follow the exact hit-testing path.
+        if frame.window.is_none() {
+            if self.transferred.iter().ne(link.sources.keys()) {
+                self.painted.clear();
+                self.transferred = link.sources.keys().copied().collect();
+            }
+            if self.last_window != Some(window) {
+                self.painted.clear();
+            }
+            frame.window = Some(window);
+        }
+        let cacheable = k == 3 && frame.click.is_none() && !pen.hatch && !pen.dash;
+        let key = cacheable.then(|| PaintKey {
+            window,
+            origin,
+            px,
+            color,
+            opacity: s.opacity,
+            selected: self.selected,
+            options: opt.clone(),
+        });
+        if let (Some(key), Some(saved)) = (&key, self.painted.get(&s.id)) {
+            if *key == saved.key {
+                p.extend(saved.shapes.iter().cloned());
+                frame.labels.extend_from_slice(&saved.labels);
+                if saved.drawn {
+                    self.legend.push((l.name.clone(), color))
+                }
+                return;
+            }
+        }
+        let first_label = frame.labels.len();
+        let first_shape = p
+            .ctx()
+            .graphics(|g| g.get(p.layer_id()).map_or(0, |l| l.next_idx().0));
+        let mut complete = true;
+        let mut vertices = 0;
+        // A small ring of neighbours is queued only after the visible area.
+        let margin = if self.last_window != Some(window) && matches!(k, 1 | 3) && self.has_reader()
+        {
+            window.width().min(window.height()) * 0.1
+        } else {
+            0.
+        };
+        for &id in self
+            .visible_ids(s.id, window.expand(margin), opt.auto, k, 1. / px)
+            .iter()
+        {
             let f = &self.objects[id];
             if link.sources.contains_key(&f.key) {
                 continue;
             }
             let bounds = Rect::from_two_pos(project(f.min), project(f.max));
-            if !bounds.expand(10.).intersects(p.clip_rect())
-                || !f.index.contains(&filter)
+            if !f.index.contains(&filter)
                 || (opt.auto && !f.show(1. / px, k) && self.selected != Some(id))
             {
                 continue;
             }
-            drawn = true;
+            if !bounds.expand(10.).intersects(p.clip_rect()) {
+                if margin > 0. && frame.nearby.len() < 256 && f.parts.is_empty() {
+                    frame.nearby.push(id);
+                }
+                continue;
+            }
             let active = self.selected == Some(id);
             let ink = if active {
                 Ink::from_rgb(105, 105, 255)
@@ -760,9 +864,15 @@ impl Map {
             let mut best = 0.;
             let mut rank = 1;
             let Some(geometry) = self.visible_geometry(id) else {
+                complete = false;
                 continue;
             };
+            drawn = true;
             for part in &geometry.parts {
+                vertices += part.paths.iter().map(Vec::len).sum::<usize>();
+                if part.tri.is_empty() {
+                    complete = false;
+                }
                 let paths: Vec<Vec<_>> = part
                     .paths
                     .iter()
@@ -887,11 +997,42 @@ impl Map {
                 });
             }
         }
+        if let Some(key) = key.filter(|_| complete && vertices <= 40_000 && self.painted.len() < 64)
+        {
+            let shapes = p.ctx().graphics(|g| {
+                g.get(p.layer_id())
+                    .map(|l| {
+                        l.all_entries()
+                            .skip(first_shape)
+                            .map(|s| s.shape.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+            self.painted.insert(
+                s.id,
+                Painted {
+                    key,
+                    shapes,
+                    labels: frame.labels[first_label..].to_vec(),
+                    drawn,
+                },
+            );
+        }
         if drawn {
             self.legend.push((l.name.clone(), color))
         }
     }
     pub fn finish(&mut self, mut frame: Frame, p: &egui::Painter) {
+        if self.last_window != frame.window {
+            self.prefetch = std::mem::take(&mut frame.nearby);
+        }
+        self.last_window = frame.window;
+        if self.pending() < 512 {
+            for id in std::mem::take(&mut self.prefetch) {
+                let _ = self.visible_geometry(id);
+            }
+        }
         if frame.click.is_some() {
             self.selected = frame.hit
         }
@@ -949,6 +1090,62 @@ impl Map {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn cached_footprints_follow_camera_rules_and_transfers() {
+        let l: Layer = serde_json::from_value(
+            json!({"name":"Buildings","bounds":[0,1,0,1],"count":1,"tiles":[],"raster":false}),
+        )
+        .unwrap();
+        let style = Style {
+            id: 0,
+            visible: true,
+            color: [20, 20, 20],
+            opacity: 255,
+        };
+        let f=Object::read(&json!({"geometry":{"type":"Polygon","coordinates":[[[0,0],[0.001,0],[0.001,0.001],[0,0.001],[0,0]]]}}),0,[0.,0.]).unwrap();
+        let key = f.key;
+        let mut map = Map::default();
+        map.objects.push(Arc::new(f));
+        map.by_layer.insert(0, vec![0]);
+        let ctx = egui::Context::default();
+        let mut link = Link::default();
+        let mut draw = |offset: f32, link: &Link, click: bool| {
+            let mut answer = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 400.))),
+                    ..default()
+                },
+                |ctx| {
+                    let p = ctx.layer_painter(egui::LayerId::background());
+                    let mut frame = map.begin(&p, 1., &[], true);
+                    frame.click = click.then_some(egui::pos2(150., 150.));
+                    map.draw(
+                        &mut frame,
+                        &p,
+                        &|pt| egui::pos2(pt.x + offset, pt.y + 200.),
+                        1.,
+                        &style,
+                        &l,
+                        link,
+                    );
+                    answer = Some((!map.legend.is_empty(), frame.hit));
+                    map.finish(frame, &p);
+                },
+            );
+            answer.unwrap()
+        };
+        assert_eq!(draw(100., &link, false), (true, None));
+        assert_eq!(draw(100., &link, true), (true, Some(0)));
+        assert!(!draw(500., &link, false).0);
+        assert!(draw(100., &link, false).0);
+        link.map.filter = "missing".into();
+        assert!(!draw(100., &link, false).0);
+        link.map.filter.clear();
+        assert!(draw(100., &link, false).0);
+        link.sources.insert(key, vec![]);
+        assert!(!draw(100., &link, false).0);
+    }
     #[test]
     fn courtyard_hit_and_net_area() {
         let v = json!({"geometry":{"type":"Polygon","coordinates":[[[0,0],[0.001,0],[0.001,0.001],[0,0.001],[0,0]],[[0.00025,0.00025],[0.00075,0.00025],[0.00075,0.00075],[0.00025,0.00075],[0.00025,0.00025]]]}});

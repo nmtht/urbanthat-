@@ -168,6 +168,9 @@ impl Browser {
         self.stream.poll(&mut self.vectors);
     }
 
+    pub fn geometry_pending(&self) -> bool {
+        self.vectors.pending() > 0
+    }
     pub fn editing(&self) -> bool {
         self.editing
     }
@@ -889,10 +892,11 @@ fn nikolaevka_benchmark() {
     println!("Load {:?}", start.elapsed());
     let ctx = egui::Context::default();
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.));
-    for km in [60, 10, 2] {
+    for (km, pan) in [(60, false), (10, false), (2, false), (2, true)] {
         let px = 0.9 / km as f32;
         let mut times = Vec::new();
-        for _ in 0..101 {
+        for step in 0..101 {
+            let shift = if pan { step as f32 * 4. } else { 0. };
             let start = Instant::now();
             let out = ctx.run(
                 egui::RawInput {
@@ -906,7 +910,7 @@ fn nikolaevka_benchmark() {
                         map.draw(
                             &mut frame,
                             &p,
-                            &|v| rect.center() + egui::vec2(v.x, v.y) * px,
+                            &|v| rect.center() + egui::vec2(v.x - shift, v.y) * px,
                             px,
                             s,
                             &c.layers[s.id],
@@ -921,7 +925,12 @@ fn nikolaevka_benchmark() {
         }
         times.remove(0);
         times.sort();
-        println!("{km} km p50 {:?} p95 {:?}", times[49], times[94]);
+        println!(
+            "{km} km {}p50 {:?} p95 {:?}",
+            if pan { "pan " } else { "" },
+            times[49],
+            times[94]
+        );
     }
 }
 

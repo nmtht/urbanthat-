@@ -38,6 +38,7 @@ impl Scale {
 #[derive(Resource, Default)]
 pub struct Atlas {
     pub browser: crate::territory::Browser,
+    transition: MapTransition,
     pub desk: Desk,
     pub previous: Desk,
     style: MapStyle,
@@ -49,6 +50,50 @@ pub struct Atlas {
     contours: Vec<[Vec2; 2]>,
     contour_key: Option<(u64, Option<[f64; 2]>,u16)>,
     relief:crate::terrain::relief::Relief,
+}
+#[derive(Default)]
+struct MapTransition {
+    snapshot: Vec<egui::epaint::ClippedShape>,
+    started: Option<std::time::Instant>,
+}
+impl MapTransition {
+    fn show(&mut self, ctx: &egui::Context, pending: bool) {
+        if self.snapshot.is_empty() {
+            return;
+        }
+        let start = self.started.get_or_insert_with(|| {
+            crate::rendering::arm_scene();
+            std::time::Instant::now()
+        });
+        if (crate::rendering::scene_ready() && !pending) || start.elapsed().as_secs_f32() > 6. {
+            *self = Self::default();
+            return;
+        }
+        let clip = ctx.available_rect();
+        let p = ctx
+            .layer_painter(egui::LayerId::background())
+            .with_clip_rect(clip);
+        p.rect_filled(clip, 0., PAPER);
+        ctx.graphics_mut(|g| {
+            let list = g.entry(p.layer_id());
+            for shape in &self.snapshot {
+                list.add(shape.clip_rect.intersect(clip), shape.shape.clone());
+            }
+        });
+        let badge = egui::Rect::from_center_size(
+            clip.center_top() + egui::vec2(0., 32.),
+            egui::vec2(150., 28.),
+        );
+        p.rect_filled(badge, 6., Ink::from_gray(32));
+        p.text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            "Preparing 3D…",
+            egui::FontId::proportional(13.),
+            Ink::WHITE,
+        );
+        ctx.request_repaint();
+    }
 }
 #[derive(Component)]
 pub struct Massing;
@@ -106,6 +151,9 @@ impl AreaFill {
     }
 }
 impl Atlas {
+    pub fn switching_view(&self) -> bool {
+        self.transition.started.is_some()
+    }
     pub fn map(&self) -> bool {
         self.scale == Scale::Plan
     }
@@ -202,8 +250,18 @@ impl Atlas {
         overlays: &[egui::Rect],
     ) {
         if !self.map() {
+            if import.link.attached() {
+                self.transition.show(ctx, self.browser.geometry_pending());
+            } else {
+                self.transition = default();
+            }
             return;
         }
+        self.transition.started = None;
+        let shape_start = ctx.graphics(|g| {
+            g.get(egui::LayerId::background())
+                .map_or(0, |l| l.next_idx().0)
+        });
         let screen = ctx.screen_rect();
         let clip = ctx.available_rect();
         let paint = ctx
@@ -553,6 +611,16 @@ impl Atlas {
             font,
             INK,
         );
+        self.transition.snapshot.clear();
+        if self.desk == Desk::Territory && import.link.attached() {
+            ctx.graphics(|g| {
+                if let Some(list) = g.get(paint.layer_id()) {
+                    self.transition
+                        .snapshot
+                        .extend(list.all_entries().skip(shape_start).cloned());
+                }
+            });
+        }
     }
 }
 

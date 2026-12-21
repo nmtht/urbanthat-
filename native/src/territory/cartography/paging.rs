@@ -1,5 +1,6 @@
 //! Original GeoJSON is the backing store. IDs stay in source order even when
 //! a viewport is revisited after its decoded geometry has been evicted.
+pub(super) mod disk;
 use super::*;
 use serde_json::value::RawValue;
 use std::io::{Read, Seek, SeekFrom};
@@ -92,6 +93,8 @@ pub(in crate::territory) struct LayerData {
     objects: Vec<Arc<Object>>,
     tree: Option<SpatialIndex>,
     source: Option<Source>,
+    pages: Option<disk::Pages>,
+    warm: bool,
 }
 // Build each layer atomically so a broken source never contributes partial
 // quantities or shifts the IDs of a later successfully loaded layer mid-frame.
@@ -107,6 +110,26 @@ impl LayerData {
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let paged = bytes.len() > *budget;
+        let path = paged.then(|| disk::path(path)).flatten();
+        if let Some(snapshot) = path
+            .as_ref()
+            .and_then(|p| disk::read(p, &bytes, c.origin, id, c.layers[id].count))
+        {
+            return Ok(Self {
+                id,
+                objects: snapshot.objects,
+                tree: None,
+                pages: Some(snapshot.pages),
+                warm: true,
+                source: Some(Source {
+                    file,
+                    origin: c.origin,
+                    first: start,
+                    spans: snapshot.spans,
+                }),
+            });
+        }
         let data: Collection = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         let count = data.features.len();
         if count as u64 != c.layers[id].count {
@@ -115,7 +138,6 @@ impl LayerData {
                 c.layers[id].count
             ));
         }
-        let paged = bytes.len() > *budget;
         let mut spans = Vec::new();
         let mut objects = Vec::with_capacity(count);
         for (i, raw) in data.features.into_iter().enumerate() {
@@ -135,8 +157,16 @@ impl LayerData {
         if !paged {
             *budget -= bytes.len();
         }
+        let pages = paged.then(|| disk::Pages::build(&objects));
+        if let (Some(path), Some(pages)) = (path, pages.as_ref()) {
+            if !cancel.load(Ordering::Relaxed) {
+                if let Err(e) = disk::write(&path, &bytes, c.origin, &objects, &spans, pages) {
+                    eprintln!("Vector cache: {e}");
+                }
+            }
+        }
         drop(bytes);
-        let tree = (count >= 128).then(|| {
+        let tree = (!paged && count >= 128).then(|| {
             RTree::bulk_load(
                 objects
                     .iter()
@@ -154,6 +184,8 @@ impl LayerData {
             id,
             objects,
             tree,
+            pages,
+            warm: false,
             source: paged.then_some(Source {
                 file,
                 origin: c.origin,
@@ -214,6 +246,12 @@ impl Map {
         let id = data.id;
         let start = self.objects.len();
         self.objects.extend(data.objects);
+        if data.warm {
+            self.restored += 1
+        }
+        if let Some(pages) = data.pages {
+            self.pages.insert(id, (start, pages));
+        }
         if let Some(tree) = data.tree {
             self.index.insert(id, tree);
         }
@@ -245,6 +283,9 @@ impl Map {
             }
         });
         state.sender = Some(tx);
+    }
+    pub(super) fn has_reader(&self) -> bool {
+        self.cache.lock().unwrap().sender.is_some()
     }
     pub(super) fn visible_geometry(&self, id: usize) -> Option<Arc<Object>> {
         let item = self.objects.get(id)?;
@@ -283,6 +324,11 @@ impl Map {
     pub(super) fn stats(&self, ui: &mut egui::Ui) {
         let cache = self.cache.lock().unwrap();
         if !cache.sources.is_empty() {
+            ui.small(format!(
+                "Reused indexes · {} / {}",
+                self.restored,
+                cache.sources.len()
+            ));
             ui.small(format!(
                 "{} streamed layers · {} cached shapes · ≈ {:.1} MiB",
                 cache.sources.len(),

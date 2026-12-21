@@ -4898,6 +4898,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "crc32fast",
  "earcutr",
  "geo",
  "image",

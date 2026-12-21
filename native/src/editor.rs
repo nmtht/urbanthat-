@@ -657,7 +657,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     perf.show(ctx);
     appearance.show(ctx);
-    streets.ui_blocked=searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
+    streets.ui_blocked=atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=searching||state.map_open||ctx.wants_keyboard_input();
     streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
 }
