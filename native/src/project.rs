@@ -1,3 +1,4 @@
+mod history;
 mod storage;
 use super::*;
 use bevy_egui::egui;
@@ -31,8 +32,8 @@ impl ProjectData{
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo,Close}
 struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 #[derive(Resource)]
-pub struct ProjectSession{resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,undo:VecDeque<Vec<u8>>,redo:Vec<Vec<u8>>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
-impl Default for ProjectSession{fn default()->Self{Self{resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"New unsaved project".into(),request:None,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
+pub struct ProjectSession{resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
+impl Default for ProjectSession{fn default()->Self{Self{resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"New unsaved project".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Untitled.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{write_file(path,bytes,true)}
@@ -64,14 +65,14 @@ impl ProjectSession{
     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
     fn observe(&mut self,bytes:Vec<u8>){
         if self.current.as_ref()==Some(&bytes){return}
-        if let Some(old)=self.current.replace(bytes){self.undo.push_back(old);self.redo.clear();}
-        while self.undo.len()>40||self.undo.iter().map(Vec::len).sum::<usize>()>96*1024*1024{self.undo.pop_front();}
+        if let Some(old)=self.current.take(){self.record(&old,&bytes);}
+        self.current=Some(bytes);
         self.dirty=self.saved.as_ref()!=self.current.as_ref();
     }
     fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;}
 }
 pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
-    if !p.open{return}
+    if !p.open{if p.history_open{p.history_ui(ctx);}return}
     let mut open=p.open;let mut close=false;
     let title=if p.overwrite{"Replace existing file?"}else if p.confirm.is_some(){"Unsaved changes"}else if p.dialog_action==ProjectAction::Save{"Save project as"}else{"Open project"};
     egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).default_width(510.).anchor(egui::Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
@@ -114,7 +115,7 @@ pub(crate) struct SnapshotCache {
 
 impl SnapshotCache {
     // Comparing the grid directly avoids formatting every elevation on each
-    // mouse release. Always keep complete, independently loadable undo records.
+    // mouse release. The canonical bytes are the baseline for reversible edits.
     fn changed(&mut self, mut data: ProjectData) -> serde_json::Result<Option<Vec<u8>>> {
         if !data.terrain.has_grid() {
             self.previous = None;
@@ -142,7 +143,7 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
         if cmd&&keys.just_pressed(KeyCode::KeyN){session.request=Some(ProjectAction::New);}
         if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if atlas.desk!=Desk::Analytics && !atlas.access.open && plan.kind_matches(atlas.desk) && cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if atlas.desk!=Desk::Analytics && !atlas.access.open && cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
     }
-    if streets.ui_dragging&&session.request.is_none(){return}
+    if session.current.is_some() && (streets.ui_dragging||mouse.pressed(MouseButton::Left))&&session.request.is_none(){return}
     if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
         session.check_at=now+0.35;
         match cache.changed(ProjectData::capture(&streets,&plan,&env,&import)) {
@@ -195,8 +196,15 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
             },
             ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.albums=default();import.views=default();import.link=default();import.origin=None;import.terrain=TerrainProject::default();import.terrain_revision=import.terrain_revision.wrapping_add(1);import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.pending_path=None;session.path.clear();session.rotate_recovery();session.message="New project".into();},
             ProjectAction::Undo|ProjectAction::Redo=>{
-                let next=if action==ProjectAction::Undo{session.undo.pop_back()}else{session.redo.pop()};
-                if let Some(bytes)=next{match ProjectData::decode(&bytes){Ok(data)=>{if let Some(old)=session.current.replace(bytes){if action==ProjectAction::Undo{session.redo.push(old);}else{session.undo.push_back(old);}}data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.dirty=session.saved.as_ref()!=session.current.as_ref();session.message=if action==ProjectAction::Undo{"Undo".into()}else{"Redo".into()};},Err(e)=>session.message=format!("History error: {e}")}}
+                match session.replay(action==ProjectAction::Redo){
+                    Ok(Some(data))=>{
+                        data.apply(&mut streets,&mut plan,&mut env,&mut import);
+                        import.cancel_pending();
+                        session.message=if action==ProjectAction::Undo{"Undo".into()}else{"Redo".into()};
+                    }
+                    Ok(None)=>{}
+                    Err(e)=>session.message=format!("History error: {e}"),
+                }
             }
         }
     }
@@ -223,7 +231,7 @@ fn cached_snapshot_detects_terrain_and_model_edits() {
     assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
 }
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
-#[test]fn history_roundtrip(){let mut s=ProjectSession::default();s.reset_history(vec![1],true);s.observe(vec![2]);assert_eq!(s.undo.pop_back(),Some(vec![1]));assert!(s.dirty);}
+#[test]fn history_roundtrip(){let mut s=ProjectSession::default();s.reset_history(vec![1],true);s.observe(vec![2]);assert_eq!(s.undo.back().unwrap().apply(&[2],false).unwrap(),vec![1]);assert!(s.dirty);}
 #[test]fn project_roundtrip(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let b=serde_json::to_vec(&ProjectData::capture(&s,&p,&e,&i)).unwrap();assert!(ProjectData::decode(&b).is_ok());}
 
 #[test]
@@ -276,7 +284,7 @@ fn junction_settings_roundtrip_through_project_history() {
     session.observe(after);
     let restored=ProjectData::decode(session.current.as_ref().unwrap()).unwrap();
     assert_eq!(restored.junction_edits,std::slice::from_ref(&edit));
-    ProjectData::decode(&session.undo.pop_back().unwrap()).unwrap()
+    session.replay(false).unwrap().unwrap()
         .apply(&mut streets,&mut planning,&mut environment,&mut import);
     assert!(streets.junction_edits.is_empty());
 }

@@ -366,6 +366,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 if ui.add_enabled(project.can_redo(),egui::Button::new("Redo                          ⇧⌘Z")).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
                 ui.separator();ui.small("PREFERENCES");
                 if ui.button("Interface…").clicked(){appearance.open=true;ui.close_menu();}
+                ui.checkbox(&mut project.history_open,"Project history");
                 ui.checkbox(&mut project.autosave,"Recovery autosave");
                 ui.checkbox(&mut perf.open,"Performance");
                 let quality=streets.quality;ui.menu_button(format!("Graphics · {}",["Low","Medium","High"][quality as usize]),|ui|{for (i,label) in ["Low","Medium","High"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
