@@ -65,6 +65,7 @@ fn main() {
     let preview=args.iter().any(|a|a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();app.add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
+        close_when_requested:false,
         primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins((EguiPlugin,rendering::DrawingPlugin))
     .init_resource::<rendering::Studio>()

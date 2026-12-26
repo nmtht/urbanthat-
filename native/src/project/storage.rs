@@ -1,0 +1,96 @@
+use super::*;
+use std::fs;
+
+pub(super) const LIMIT: usize = 256 * 1024 * 1024;
+
+pub(super) fn load(path: &Path) -> Result<(ProjectData, Vec<u8>), String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > LIMIT {
+        return Err("Project exceeds 256 MiB".into());
+    }
+    let data = ProjectData::decode(&bytes)?;
+    let canonical = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
+    Ok((data, canonical))
+}
+
+pub(super) fn save(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    if bytes.len() > LIMIT {
+        return Err("Project exceeds 256 MiB".into());
+    }
+    ProjectData::decode(bytes)?;
+    if replace && path.exists() {
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(".bak");
+        atomic_save(Path::new(&backup), &fs::read(path).map_err(|e| e.to_string())?)?;
+    }
+    write_file(path, bytes, replace)
+}
+
+fn folder() -> PathBuf {
+    default_path().with_file_name("Recovery")
+}
+
+pub(super) fn recoveries() -> Vec<PathBuf> {
+    let mut files: Vec<_> = fs::read_dir(folder())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "urbanthat"))
+        .collect();
+    if recovery_path().is_file() {
+        files.push(recovery_path());
+    }
+    files.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
+    files
+}
+
+pub(super) fn recover(id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|x| x.to_str())
+        .unwrap_or("Untitled");
+    let prefix = format!("{id}-");
+    let path = folder().join(format!("{prefix}{}-{}.urbanthat", new_id(), stem));
+    save(&path, bytes, false)?;
+    for old in recoveries()
+        .into_iter()
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&prefix))
+        .skip(5)
+    {
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
+}
+
+#[test]
+fn disk_roundtrip_and_backup() {
+    let path = std::env::temp_dir().join(format!("urbanthat-{}.urbanthat", new_id()));
+    let mut data = ProjectData::capture(
+        &StreetEditor::default(),
+        &Planning::default(),
+        &Environment::default(),
+        &ImportState::default(),
+    );
+    let original = serde_json::to_vec(&data).unwrap();
+    save(&path, &original, false).unwrap();
+    assert!(save(&path, &original, false).is_err());
+    assert!(save(&path, b"broken", true).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    for i in 0..100 {
+        data.hour = (i % 24) as f32;
+        let bytes = serde_json::to_vec(&data).unwrap();
+        save(&path, &bytes, true).unwrap();
+        let (loaded, normalized) = load(&path).unwrap();
+        assert_eq!(normalized, bytes);
+        data = loaded;
+    }
+    let backup = path.with_extension("urbanthat.bak");
+    assert_eq!(load(&backup).unwrap().0.hour, 2.);
+    fs::remove_file(path).unwrap();
+    fs::remove_file(backup).unwrap();
+}
