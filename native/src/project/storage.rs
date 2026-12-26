@@ -35,29 +35,40 @@ fn folder() -> PathBuf {
 }
 
 pub(super) fn recoveries() -> Vec<PathBuf> {
-    let mut files: Vec<_> = fs::read_dir(folder())
+    let mut files = list(&folder());
+    if recovery_path().is_file() {
+        files.push(recovery_path());
+    }
+    files
+}
+
+fn list(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
         .filter(|p| p.extension().is_some_and(|x| x == "urbanthat"))
         .collect();
-    if recovery_path().is_file() {
-        files.push(recovery_path());
-    }
-    files.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
+    files.sort_by_cached_key(|p| {
+        std::cmp::Reverse((p.metadata().and_then(|m| m.modified()).ok(), p.clone()))
+    });
     files
 }
 
 pub(super) fn recover(id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
+    rotate(&folder(), id, name, bytes)
+}
+
+fn rotate(dir: &Path, id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
     let stem = Path::new(name)
         .file_stem()
         .and_then(|x| x.to_str())
         .unwrap_or("Untitled");
     let prefix = format!("{id}-");
-    let path = folder().join(format!("{prefix}{}-{}.urbanthat", new_id(), stem));
+    let path = dir.join(format!("{prefix}{}-{}.urbanthat", new_id(), stem));
     save(&path, bytes, false)?;
-    for old in recoveries()
+    for old in list(dir)
         .into_iter()
         .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&prefix))
         .skip(5)
@@ -93,4 +104,28 @@ fn disk_roundtrip_and_backup() {
     assert_eq!(load(&backup).unwrap().0.hour, 2.);
     fs::remove_file(path).unwrap();
     fs::remove_file(backup).unwrap();
+}
+
+#[test]
+fn independent_recovery_after_restart() {
+    let dir = std::env::temp_dir().join(format!("urbanthat-test-{}", new_id()));
+    let mut data = ProjectData::capture(
+        &StreetEditor::default(),
+        &Planning::default(),
+        &Environment::default(),
+        &ImportState::default(),
+    );
+    let first = serde_json::to_vec(&data).unwrap();
+    rotate(&dir, 12, "Other", &first).unwrap();
+    for i in 1..=7 {
+        data.hour = i as f32;
+        rotate(&dir, 1, "District", &serde_json::to_vec(&data).unwrap()).unwrap();
+    }
+    drop(data);
+    let paths = list(&dir);
+    assert_eq!(paths.len(), 6);
+    let latest = paths.iter().find(|p| p.file_name().unwrap().to_string_lossy().starts_with("1-")).unwrap();
+    assert_eq!(load(latest).unwrap().0.hour, 7.);
+    assert!(paths.iter().any(|p| std::fs::read(p).unwrap() == first));
+    std::fs::remove_dir_all(dir).unwrap();
 }

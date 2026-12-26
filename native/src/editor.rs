@@ -329,6 +329,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let previous_desk = atlas.desk;
     poll_terrain(&mut state,&mut orbit);
     atlas.browser.sync(&state.link);
+    // Do not allow background shortcuts or file commands to replace a pending decision.
+    if project.open {
+        streets.ui_blocked=true;
+        streets.keyboard_blocked=true;
+        streets.ui_dragging=false;
+        project_ui(ctx,&mut project);
+        return;
+    }
     if views.capture(&mut commands, &mut state) {
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
         return;

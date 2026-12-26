@@ -53,6 +53,12 @@ impl ProjectSession{
         self.dialog_path=if self.path.is_empty(){default_path().to_string_lossy().into_owned()}else{self.path.clone()};
         self.open=true;
     }
+    fn save_then_continue(&mut self){
+        if let Some(action)=self.confirm.take(){
+            self.resume=Some((action,self.pending_path.take()));
+            self.request=Some(ProjectAction::Save);
+        }
+    }
     fn cancel(&mut self){
         self.resume=None;self.confirm=None;self.pending_path=None;
         self.discard=false;self.overwrite=false;self.open=false;
@@ -86,7 +92,7 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
             ui.label("The current project has unsaved changes.");
             ui.small("Save it first or explicitly discard the changes.");
             ui.horizontal(|ui|{
-                if ui.button("Save current").clicked(){p.resume=Some((action,p.pending_path.take()));p.request=Some(ProjectAction::Save);p.confirm=None;close=true;}
+                if ui.button("Save current").clicked(){p.save_then_continue();close=true;}
                 if ui.button("Discard and continue").clicked(){p.confirm=None;p.discard=true;p.request=Some(action);close=true;}
                 if ui.button("Cancel").clicked(){p.cancel();close=true;}
             });
@@ -308,4 +314,95 @@ fn territory_project_and_legacy_file() {
         .apply(&mut streets,&mut plan,&mut env,&mut import);
     let restored = serde_json::to_value(ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
     assert_eq!(restored["link"],file["link"]);
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    fn harness() -> App {
+        let mut app = App::new();
+        app.add_event::<bevy::window::WindowCloseRequested>()
+            .init_resource::<Time>()
+            .init_resource::<Atlas>()
+            .init_resource::<ProjectSession>()
+            .init_resource::<StreetEditor>()
+            .init_resource::<Planning>()
+            .init_resource::<Environment>()
+            .init_resource::<ImportState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, project_tick);
+        app.world_mut().resource_mut::<ProjectSession>().autosave = false;
+        app.update();
+        app
+    }
+
+    fn edit(app: &mut App, action: ProjectAction) {
+        app.world_mut().resource_mut::<StreetEditor>().hour = 4.25;
+        app.world_mut().resource_mut::<ProjectSession>().request = Some(action);
+        app.update();
+    }
+
+    #[test]
+    fn failed_open_after_discard_keeps_unsaved_state() {
+        let mut app = harness();
+        let missing = std::env::temp_dir().join(format!("missing-{}.urbanthat", new_id()));
+        app.world_mut().resource_mut::<ProjectSession>().pending_path =
+            Some(missing.to_string_lossy().into_owned());
+        edit(&mut app, ProjectAction::Open);
+        let mut session = app.world_mut().resource_mut::<ProjectSession>();
+        assert!(session.confirm == Some(ProjectAction::Open));
+        let before = session.current.clone();
+        let saved = session.saved.clone();
+        session.request = session.confirm.take();
+        session.open = false;
+        session.discard = true;
+        app.update();
+        let session = app.world().resource::<ProjectSession>();
+        assert!(session.dirty && session.open && session.message.starts_with("Open failed"));
+        assert_eq!(session.current, before);
+        assert_eq!(session.saved, saved);
+        assert_eq!(app.world().resource::<StreetEditor>().hour, 4.25);
+    }
+
+    #[test]
+    fn first_save_prompts_then_resumes_new() {
+        let mut app = harness();
+        edit(&mut app, ProjectAction::Save);
+        let mut session = app.world_mut().resource_mut::<ProjectSession>();
+        assert!(session.open && session.path.is_empty() && session.dirty);
+        session.cancel();
+        session.request = Some(ProjectAction::New);
+        app.update();
+        let mut session = app.world_mut().resource_mut::<ProjectSession>();
+        assert!(session.confirm == Some(ProjectAction::New));
+        session.save_then_continue();
+        session.open = false;
+        app.update();
+        let path = std::env::temp_dir().join(format!("test-{}.urbanthat", new_id()));
+        let mut session = app.world_mut().resource_mut::<ProjectSession>();
+        assert!(session.open && session.dialog_action == ProjectAction::Save);
+        session.pending_path = Some(path.to_string_lossy().into_owned());
+        session.open = false;
+        session.request = Some(ProjectAction::Save);
+        app.update();
+        assert_eq!(storage::load(&path).unwrap().0.hour, 4.25);
+        app.update();
+        let session = app.world().resource::<ProjectSession>();
+        assert!(session.path.is_empty() && !session.dirty && !session.can_undo());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn closing_dirty_window_waits_for_decision() {
+        let mut app = harness();
+        let window = app.world_mut().spawn_empty().id();
+        app.world_mut().resource_mut::<StreetEditor>().hour = 4.25;
+        app.world_mut().send_event(bevy::window::WindowCloseRequested { window });
+        app.update();
+        let session = app.world().resource::<ProjectSession>();
+        assert!(session.confirm == Some(ProjectAction::Close) && session.open);
+        assert!(app.world().resource::<Events<AppExit>>().is_empty());
+    }
 }

@@ -78,11 +78,12 @@ jobs:
         working-directory: native
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
       - run: cargo build --locked
+      - run: cargo test --locked
       - name: Launch editor and verify a fresh frame
         env:
           WGPU_BACKEND: vulkan
