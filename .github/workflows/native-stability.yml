@@ -1,0 +1,97 @@
+name: Native stability
+on:
+  push:
+    branches: [feature/08-core-stability, main]
+  pull_request:
+    paths: ['native/**', '.github/workflows/native-stability.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stability-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo +stable check --locked
+      - run: cargo +stable test --locked
+      - run: cargo +stable clippy --locked --all-targets
+      - name: Report formatting debt across the native editor
+        continue-on-error: true
+        run: cargo +stable fmt --all -- --check > formatting.diff
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatting-${{ runner.os }}
+          path: native/formatting.diff
+      - run: cargo +stable build --release --locked
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler packaging/windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          $process = Start-Process ./dist/UrbanThat-Setup.exe -ArgumentList '/VERYSILENT','/NORESTART' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$env:LOCALAPPDATA\Programs\UrbanThat\urbanthat-native.exe")) { throw 'Installation failed' }
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist app/UrbanThat.app/Contents/MacOS app/UrbanThat.app/Contents/Resources
+          cp target/release/urbanthat-native app/UrbanThat.app/Contents/MacOS/
+          cp README.md app/UrbanThat.app/Contents/Resources/
+          cp packaging/Info.plist app/UrbanThat.app/Contents/
+          plutil -lint app/UrbanThat.app/Contents/Info.plist
+          codesign --force --sign - app/UrbanThat.app
+          pkgbuild --root app --identifier com.urbanthat.editor --version 0.1.0 --install-location /Applications dist/UrbanThat.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UrbanThat-${{ runner.os }}-${{ runner.arch }}
+          path: native/dist/
+          if-no-files-found: error
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo build --locked
+      - name: Launch editor and verify a fresh frame
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --visual-smoke "$RUNNER_TEMP/frame.png"
+          test "$(stat -c%s "$RUNNER_TEMP/frame.png")" -gt 10000
+          file "$RUNNER_TEMP/frame.png" | grep 'PNG image data'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-frame
+          path: ${{ runner.temp }}/frame.png
+          if-no-files-found: error
