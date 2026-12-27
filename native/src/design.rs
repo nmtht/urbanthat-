@@ -304,9 +304,9 @@ pub fn choices<T: Copy + PartialEq>(
     before != *active
 }
 pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
-    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), ui.spacing().interact_size.y), Sense::click());
     let p = ui.painter();
-    if selected || res.hovered() {
+    if selected || res.hovered() || res.has_focus() {
         p.rect_filled(
             r,
             5.,
@@ -342,6 +342,10 @@ pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
         crate::appearance::medium(14.),
         color,
     );
+    if res.has_focus() {
+        p.rect_stroke(r.shrink(1.), 5., ui.visuals().selection.stroke);
+    }
+    res.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, cmd.1));
     res.on_hover_text(cmd.1)
 }
 #[derive(Default)]

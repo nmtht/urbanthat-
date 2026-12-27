@@ -17,6 +17,7 @@ enum Theme {
 #[serde(default)]
 struct Preferences {
     positions: [Option<[i32; 2]>; 4],
+    compact: bool,
     mirror: bool,
     float_tools: bool,
     float_properties: bool,
@@ -30,6 +31,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             positions: [None; 4],
+            compact: false,
             mirror: false,
             float_tools: false,
             float_properties: false,
@@ -154,9 +156,22 @@ impl Appearance {
         let mut style = (*ctx.style()).clone();
         visuals.numeric_color_space = style.visuals.numeric_color_space;
         style.visuals = visuals;
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(9.0, 6.0);
-        style.spacing.interact_size.y = 28.0;
+        let (gap, padding, height) = if self.preferences.compact {
+            (egui::vec2(6., 4.), egui::vec2(6., 4.), 24.)
+        } else {
+            (egui::vec2(8., 6.), egui::vec2(9., 6.), 28.)
+        };
+        style.spacing.item_spacing = gap;
+        style.spacing.button_padding = padding;
+        style.spacing.interact_size.y = height;
+        for widget in [
+            &mut style.visuals.widgets.inactive,
+            &mut style.visuals.widgets.hovered,
+            &mut style.visuals.widgets.active,
+            &mut style.visuals.widgets.open,
+        ] {
+            widget.rounding = egui::Rounding::same(5.);
+        }
         use egui::{FontId, TextStyle};
         style.text_styles.extend([
             (TextStyle::Body, FontId::proportional(14.)),
@@ -186,6 +201,11 @@ impl Appearance {
                         ui.selectable_value(&mut self.preferences.theme, Theme::Light, "White");
                     });
                     ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Density");
+                        ui.selectable_value(&mut self.preferences.compact, false, "Regular");
+                        ui.selectable_value(&mut self.preferences.compact, true, "Compact");
+                    });
                     ui.strong("Panel layout");
                     ui.checkbox(&mut self.preferences.mirror, "Swap dock sides");
                     ui.checkbox(&mut self.preferences.float_tools, "Floating tools");
