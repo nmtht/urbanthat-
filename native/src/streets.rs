@@ -364,6 +364,9 @@ fn apply_junction_edits(nodes: &mut [Junction], edits: &[JunctionEdit]) -> usize
     unresolved
 }
 impl StreetEditor {
+    pub fn applied_rules(&self)->impl Iterator<Item=(Vec2,&JunctionEdit)> {
+        self.editable_junctions.iter().filter_map(|j|Some((j.p,j.edit.as_ref()?)))
+    }
     fn junction_near(&self, point: Vec2) -> Option<&Junction> {
         self.editable_junctions.iter().filter(|junction| junction.p.distance(point) <= 8.0)
             .min_by(|a,b| a.p.distance_squared(point).total_cmp(&b.p.distance_squared(point)))
@@ -456,6 +459,7 @@ impl StreetEditor {
         }
         ui.separator();
         ui.label("Vehicle manoeuvres");
+        ui.small("Select the incoming arm, then tick allowed exits. A turn lane reserves one inbound lane.");
         let mut source=self.junction_from.filter(|key|arms.iter().any(|arm|arm.inbound&&arm.key==Some(*key)))
             .or_else(||arms.iter().find(|arm|arm.inbound).and_then(|arm|arm.key));
         egui::ComboBox::from_id_salt("junction_incoming")
@@ -1129,7 +1133,7 @@ fn junction_edits_follow_the_same_approaches_and_shape_the_corner() {
     let mut arc = Vec::new();
     assert!(corner.append(&mut arc,Vec2::ZERO,12.0,junction_reach(&nodes[0])));
     let expected = 5.25+12.0;
-    assert!((arc[0].x-expected).abs()<0.001 && (arc[12].y-expected).abs()<0.001);
+    assert!((arc[0].x-expected).abs()<0.001 && (arc.last().unwrap().y-expected).abs()<0.001);
     for point in &mut b.points { point.x += 3.0; }
     assert_eq!(apply_junction_edits(&mut build(&b),std::slice::from_ref(&edit)),0);
     b.layer = 1;

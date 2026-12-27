@@ -296,3 +296,56 @@ mod tests {
         }
     }
 }
+
+// State includes the inbound edge so a blocked turn does not close the whole node.
+impl NetworkGraph {
+    pub fn drive(&self, streets:&StreetEditor, start:usize, end:usize)->Option<(f32,f32,Vec<usize>)> {
+        use std::{cmp::Reverse,collections::BinaryHeap};
+        if start>=self.nodes.len() || end>=self.nodes.len(){return None}
+        let motor:HashSet<_>=streets.streets.iter().filter(|s|s.profile.band_count(BandKind::Travel)>0).map(|s|s.id).collect();
+        let mut adj=vec![Vec::new();self.nodes.len()];
+        for (i,e) in self.edges.iter().enumerate(){
+            if e.street.is_some_and(|s|!motor.contains(&s.id)){continue}
+            for (u,v) in [(e.start,e.end),(e.end,e.start)] {
+                if e.allows(u,v){adj[u].push((i,v));}
+            }
+        }
+        let rules:Vec<_>=streets.applied_rules().collect();
+        let mut queue=BinaryHeap::new();
+        let source=(start,self.edges.len());
+        let mut best=HashMap::from([(source,0u64)]);
+        let mut prev=HashMap::new();
+        queue.push(Reverse((0u64,source)));
+        while let Some(Reverse((cost,state @ (u,last))))=queue.pop(){
+            if best[&state]!=cost {continue}
+            if u==end {
+                let mut path=Vec::new();
+                let mut k=state;
+                let mut meters=0.;
+                while k!=source {
+                    path.push(k.1);meters+=self.edges[k.1].length;k=prev[&k];
+                }
+                path.reverse();
+                return Some((meters,cost as f32/1000.,path))
+            }
+            for &(i,v) in &adj[u] {
+                if i==last {continue}
+                let e=self.edges[i];
+                if let (Some(incoming),Some(to))=(self.edges.get(last),e.street){
+                    if let Some(from)=incoming.street {
+                        let pair=(ApproachKey{street:from.id,reversed:incoming.end==u},
+                            ApproachKey{street:to.id,reversed:e.end==u});
+                        if rules.iter().any(|(p,r)|p.distance(self.nodes[u].0)<0.5 && r.prohibited.contains(&pair)){continue}
+                    }
+                }
+                let speed=e.street.map_or(15,|s|s.speed_limit_kph.unwrap_or(40)).max(1);
+                let next=cost+(3600.*e.length/speed as f32).ceil() as u64;
+                let key=(v,i);
+                if next<*best.get(&key).unwrap_or(&u64::MAX) {
+                    best.insert(key,next);prev.insert(key,state);queue.push(Reverse((next,key)));
+                }
+            }
+        }
+        None
+    }
+}
