@@ -110,8 +110,11 @@ pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
 
 fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
     ui.small("Left and right face from the start of the street toward its end.");
-    let mut count = section.len();
     let mut changed = false;
+    if ui.button("Complete walking & cycling edges").on_hover_text("Add missing sidewalks and buffered cycle lanes on each side. Increases total width.").clicked(){
+        changed|=section.active_edges();
+    }
+    let mut count = section.len();
     ui.collapsing("Fit to right-of-way",|ui|{
         let [lo,hi]=section.bounds();
         let id=ui.id().with(("width",section.bands().next().map(|b|b.id)));

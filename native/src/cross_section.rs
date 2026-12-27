@@ -297,3 +297,23 @@ impl CrossSection {
         true
     }
 }
+
+impl CrossSection {
+    // Add complete outer edges atomically. Preserve existing asymmetric designs.
+    pub fn active_edges(&mut self)->bool {
+        let mut next=self.clone();
+        for side in [&mut next.left,&mut next.right] {
+            if !side.iter().any(|b|b.kind==BandKind::Cycle) {
+                let i=side.iter().position(|b|b.kind==BandKind::Sidewalk).unwrap_or(side.len());
+                side.insert(i,Band::new(BandKind::Planting,0.8));
+                side.insert(i+1,Band::new(BandKind::Cycle,1.8));
+            }
+            if !side.iter().any(|b|b.kind==BandKind::Sidewalk) {
+                side.push(Band::new(BandKind::Sidewalk,2.2));
+            }
+        }
+        if !next.valid() || next.len()==self.len(){return false}
+        *self=next;
+        true
+    }
+}

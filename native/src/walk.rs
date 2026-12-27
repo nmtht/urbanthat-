@@ -224,8 +224,8 @@ impl Graph {
             for (j, id, v) in [(0, edge.start, d), (1, edge.end, -d)] {
                 let allowed = edge.street.is_some_and(|s| {
                     s.class != RoadClass::Expressway
-                        && !streets.junction_edits.iter().any(|edit| {
-                            edit.anchor.distance(plan.network.nodes[id].0) < 0.5
+                        && !streets.applied_rules().any(|(position,edit)| {
+                            position.distance(plan.network.nodes[id].0) < 0.5
                                 && edit.no_crosswalk.contains(&ApproachKey {
                                     street: s.id,
                                     reversed: j == 1,

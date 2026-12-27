@@ -49,6 +49,9 @@ impl Profile {
                 BandKind::Brt if self.brt => 2,
                 BandKind::Tram if self.rail == 1 => 2,
                 BandKind::Rail if self.rail == 2 => 2,
+                BandKind::Sidewalk if self.sidewalk>0. => 2,
+                BandKind::Parking if self.parking>0. => 2,
+                BandKind::Planting if self.green>0. => 2,
                 BandKind::Cycle if self.bike > 0.0 => 2,
                 _ => 0,
             },
@@ -59,6 +62,7 @@ impl Profile {
     pub fn edge_width(&self, kind: BandKind) -> f32 {
         self.section.as_ref().map_or_else(
             || 2.0 * match kind {
+                BandKind::Cycle => self.bike,
                 BandKind::Sidewalk => self.sidewalk,
                 BandKind::Parking => self.parking,
                 BandKind::Planting => self.green,
