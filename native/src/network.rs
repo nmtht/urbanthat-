@@ -210,11 +210,11 @@ pub fn build_network(
             }
         }
     }
-    for (index,&(a, b)) in structures.iter().enumerate() {
+    for (deck_id,&(a, b)) in structures.iter().enumerate() {
         let u = node(a, 0, &mut graph.nodes, &mut index);
         let v = node(b, 0, &mut graph.nodes, &mut index);
         if u != v {
-            graph.deck_index.insert(graph.edges.len(),index);
+            graph.deck_index.insert(graph.edges.len(),deck_id);
             graph.edges.push(NetworkEdge {
                 start: u,
                 end: v,
@@ -519,4 +519,23 @@ impl NetworkGraph {
             ui.label(self.itinerary.as_str());
         }else if self.anchors.iter().all(Option::is_some){ui.label("No route found under current rules");}
     }
+}
+
+#[test]
+fn timed_deck_reach_obeys_direction_and_transport_mode(){
+    let mut g=build_network(&[],&[(Vec2::ZERO,Vec2::X*100.)],&[]);
+    let s=StreetEditor::default();
+    assert_eq!(g.deck_index.get(&0),Some(&0));
+    g.decks.insert(0,(Direction::Forward,Some(36)));
+    let mut reach=vec![];
+    g.search(&s,0,0,Some(5000),&mut reach);
+    assert_eq!(reach,vec![(0,0,0.5)]);
+    assert!(g.drive(&s,1,0).is_none());
+    g.closed.insert(0);
+    assert!(g.drive(&s,0,1).is_none());
+    g.modes.insert(0,[true,false]);
+    g.mode=1;
+    assert!(g.drive(&s,0,1).is_some());
+    g.mode=2;
+    assert!(g.drive(&s,0,1).is_none());
 }
