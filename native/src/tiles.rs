@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
 
 type Tile = (i32,i32);
-type Paint = ([u8;3],u8);
+type Paint = ([u8;3],u8,bool);
 #[derive(Component)]
 pub struct Resident;
 #[derive(Clone,PartialEq)]
@@ -16,12 +16,12 @@ pub(super) struct Solid {
 }
 pub(super) type Input=BTreeMap<Tile,Vec<Solid>>;
 
-pub(super) fn collect(input:&mut Input,b:&BuildingRecord,mid:Vec2,color:[f32;3]) {
+pub(super) fn collect(input:&mut Input,b:&BuildingRecord,mid:Vec2,color:[f32;3],district:bool,roof:[f32;3]) {
     let tile=((mid.x/120.).floor() as i32,(mid.y/120.).floor() as i32);
     input.entry(tile).or_default().push(Solid{
         polygon:b.footprint.clone(),height:b.height,mid,
-        wall:BuildingRenderCache::key(color,0.88),
-        roof:BuildingRenderCache::key(color,0.91),
+        wall:if district{([222,217,204],255,true)}else{(BuildingRenderCache::key(color,0.88).0,224,false)},
+        roof:(BuildingRenderCache::key(roof,0.91).0,232,false),
     });
 }
 
@@ -109,6 +109,7 @@ impl Tiles {
             self.entries.insert(tile,Entry{input:Arc::new(items),entities:vec![],pending:None});
         }
         self.pending=self.entries.values().filter(|e|e.entities.is_empty()).count();
+        crate::performance::queue(self.pending);
         if self.materials.len()>256 {self.materials.clear();}
     }
 
@@ -145,14 +146,17 @@ impl Tiles {
             entry.pending=None;
             self.pending-=1;
             for id in entry.entities.drain(..){c.entity(id).despawn_recursive();}
-            for ((rgb,r),batch) in output.surface{
-                let mat=self.materials.entry((rgb,r)).or_insert_with(||material(a,rgb.map(|v|v as f32/255.),r as f32/255.)).clone();
-                entry.entities.push(upload(batch,c,m,mat,false));
+            for ((rgb,r,mass),batch) in output.surface{
+                let mat=self.materials.entry((rgb,r,mass)).or_insert_with(||material(a,rgb.map(|v|v as f32/255.),r as f32/255.)).clone();
+                let entity=upload(batch,c,m,mat,false);
+                if mass {c.entity(entity).insert(Massing);}
+                entry.entities.push(entity);
             }
             let mat=self.plinth.get_or_insert_with(||a.add(StandardMaterial{base_color:Color::srgb(0.44,0.44,0.42),cull_mode:None,..default()})).clone();
             entry.entities.push(upload(output.base,c,m,mat,true));
             budget-=1;
             if budget==0 {break}
         }
+        crate::performance::queue(self.pending);
     }
 }

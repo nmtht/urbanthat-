@@ -1,4 +1,5 @@
 name: Engine benchmark
+# Measure synchronous completion of all tiles in both test binaries.
 on:
   push:
     branches: [feature/09-performance-engine]

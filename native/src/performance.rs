@@ -17,6 +17,7 @@ pub fn panel(ui: &mut bevy_egui::egui::Ui, frames: &std::collections::VecDeque<f
     sorted.sort_by(f32::total_cmp);
     ui.monospace(format!("p95 {:.1} ms · {} buildings", sorted[(sorted.len()*95-1)/100], COUNT.load(Relaxed)));
     ui.monospace(format!("Planning CPU path {:.2} ms", REBUILD.load(Relaxed) as f64/1000.));
+    ui.monospace(format!("Pending tiles {}", QUEUE.load(Relaxed)));
     let rss = RSS.load(Relaxed);
     if rss > 0 {
         ui.monospace(format!("Process {:.1}% CPU · {} MiB RSS", CPU.load(Relaxed) as f64/10., rss/1024));
@@ -54,4 +55,41 @@ fn sample() -> Option<(f64, u64)> {
     let text = std::str::from_utf8(&out.stdout).ok()?;
     let mut fields = text.split_whitespace();
     Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+}
+
+static QUEUE: AtomicU64 = AtomicU64::new(0);
+pub fn queue(n:usize){QUEUE.store(n as u64,Relaxed);}
+
+use super::*;
+#[derive(Resource)]
+pub struct Run(pub Instant);
+
+pub fn smoke(start:Res<Run>,mut atlas:ResMut<Atlas>,mut stage:Local<u32>,
+             mut samples:Local<Vec<f64>>,mut last:Local<Option<Instant>>,
+             mut orbit:ResMut<Orbit>,mut exit:EventWriter<AppExit>,mass:Query<Entity,With<Massing>>) {
+    let now=Instant::now();
+    if COUNT.load(Relaxed)!=10000{return}
+    match *stage {
+        0 if atlas.map() => {
+            println!("ENGINE plan_update_ms={:.1}",start.0.elapsed().as_secs_f64()*1000.);
+            atlas.locked=Some(Scale::District);
+            *stage=1;
+        }
+        1 if atlas.scale==Scale::District && QUEUE.load(Relaxed)==0 && !mass.is_empty()=>{
+            println!("ENGINE district_ready_ms={:.1} mass_entities={}",start.0.elapsed().as_secs_f64()*1000.,mass.iter().count());
+            *last=Some(now);
+            *stage=2;
+        }
+        2=>{
+            orbit.target.x+=1.;
+            samples.push(now.duration_since(last.replace(now).unwrap()).as_secs_f64()*1000.);
+            if samples.len()==60 {
+                samples.sort_by(f64::total_cmp);
+                println!("ENGINE navigation_p95_ms={:.2}",samples[56]);
+                *stage=3;
+                exit.send(AppExit::Success);
+            }
+        }
+        _=>{}
+    }
 }

@@ -65,7 +65,12 @@ fn main() {
     if let Err(e)=std::fs::create_dir_all(asset_root()){eprintln!("Asset directory: {e}");}
     let preview=args.iter().any(|a|a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
-    let mut app=App::new();app.add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
+    let mut app=App::new();
+    if args.iter().any(|a|a=="--engine-smoke") && args.iter().any(|a|a=="--benchmark=10000"){
+        app.insert_resource(performance::Run(std::time::Instant::now()))
+            .add_systems(Update,performance::smoke.after(update_tree_models));
+    }
+    app.add_plugins(DefaultPlugins.set(AssetPlugin{file_path:asset_root().to_string_lossy().into_owned(),..default()}).set(WindowPlugin {
         close_when_requested:false,
         primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins((EguiPlugin,rendering::DrawingPlugin))
@@ -180,9 +185,10 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         (rendering::DrawingSettings::default(),rendering::MapPass::default()),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
     if let Some(n)=std::env::args().find_map(|s|s.strip_prefix("--benchmark=")?.parse::<usize>().ok()).filter(|n|[1000,10000,50000].contains(n)){
+        if std::env::args().any(|s|s=="--engine-smoke"){streets.quality=2;}
         orbit.distance=seed_benchmark(&mut plan,n)*1.4;
         orbit.target=Vec3::ZERO;
-        atlas.locked=Some(Scale::Plan);
+        atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);
         project.autosave=false;
         return;
     }

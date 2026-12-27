@@ -825,7 +825,9 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
     }
     if simple {
         if (quality==0 || cache.scale==Scale::District) && cache.style==Style::Architectural {
-            tiles::collect(&mut cache.solids,b,mid,spec.palette());
+            let color=spec.palette();
+            let roof=if quality==0 {color} else if spec.green_roof {[0.29,0.44,0.21]} else if season==3 {[0.81,0.84,0.86]} else {[0.34,0.35,0.37]};
+            tiles::collect(&mut cache.solids,b,mid,color,cache.scale==Scale::District && quality==2,roof);
         } else {
             render_tier(b,spec,c,m,a,quality,season,cache,mid,0,b.count);
         }
