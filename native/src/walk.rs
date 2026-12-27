@@ -303,6 +303,18 @@ impl Graph {
                 g.pin(name, p, Some(i), plan, streets, import);
                 continue;
             }
+            if let Some(spec)=plan.building_overrides.get(&b.key) {
+                let id=spec.facade_floors.get(&0).copied().or(spec.system)
+                    .unwrap_or_else(||crate::facade::automatic(spec.style,spec.floors.first().copied().unwrap_or(b.kind)));
+                if spec.architecture.frontage>0 && id<15 && b.floor>=2.35 {
+                    let span=|j:usize|points[j].distance(points[(j+1)%points.len()]);
+                    if let Some(j)=(0..points.len()).max_by(|&a,&b|span(a).total_cmp(&span(b))).filter(|&j|span(j)>=2.4){
+                        let p=(points[j]+points[(j+1)%points.len()])*0.5;
+                        g.pin(name,p,Some(i),plan,streets,import);
+                        continue;
+                    }
+                }
+            }
             let mut placed = false;
             for (_, p) in options {
                 if g.pin(name.clone(), p, Some(i), plan, streets, import) {
@@ -326,7 +338,17 @@ impl Graph {
         st: &StreetEditor,
         import: &ImportState,
     ) -> bool {
-        let end = self.nearest(p, 65.).and_then(|u| {
+        let (x,y)=tree_cell(p);
+        let mut candidates=Vec::new();
+        for i in x-3..=x+3 {
+            for j in y-3..=y+3 {
+                if let Some(ids)=self.grid.get(&(i,j)){
+                    candidates.extend(ids.iter().copied().filter(|&u|p.distance_squared(self.points[u])<65.*65.));
+                }
+            }
+        }
+        candidates.sort_unstable_by_key(|&u|(p.distance_squared(self.points[u]).to_bits(),u));
+        let end = candidates.into_iter().take(16).find_map(|u| {
             let q = self.points[u];
             if !clear(plan, p, q, except) || crosses(st, p, q) {
                 return None;
@@ -335,12 +357,18 @@ impl Graph {
             if !clear(plan, access, q, None) {
                 return None;
             }
+            let edge_count=self.edges.len();
+            let degree=self.links[u].len();
             let v = self.node(access);
             let start = self.points.len();
             self.span(v, u, plan, import, None, 0.);
             if (start..self.points.len()).any(|n| self.links[n].len() != 2)
                 || self.links[v].is_empty()
             {
+                self.links[u].truncate(degree);
+                self.links.truncate(v);
+                self.points.truncate(v);
+                self.edges.truncate(edge_count);
                 None
             } else {
                 Some(v)
