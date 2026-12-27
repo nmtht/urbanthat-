@@ -49,7 +49,7 @@ pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
 pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:Profile,span:f32,pier_width:f32,deck:f32,grade:f32,railing:bool,style:u8}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Stop{id:u64,p:Vec2,mode:u8,shelter:bool}
 #[derive(Default,Clone)]
-pub struct ZoneMetrics{pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
+pub struct ZoneMetrics{pub parcels:Vec<Vec<Vec2>>,pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
 pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -1374,7 +1374,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             for (&usage,plate) in app.floors.iter().zip(areas){metrics.floor_uses[usage as usize]+=plate;}zm.buildings+=1;}}
         let (target,max_foot,target_green,max_floors)=generator::capacity(&zm,spec);
         let mut footprints=vec![];let mut green_areas=vec![];let mut reserved_access=MultiPolygon(vec![]);let mut reserved_foot=0.;let mut seed=spec.seed;
-        let axis=longest_axis(&p);
+        let axis=Vec2::from_angle(spec.rules.rotation.to_radians()).rotate(longest_axis(&p));
         for part in &net.0{
             if plan.show_zones{flat(&mut c,&mut m,part,0.025,&zone_mat);}
             if spec.use_type==LandUse::Park{green_areas.push(part.clone());continue}
@@ -1406,7 +1406,12 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                 if let Some(pad)=turning_pad(component,&access){let pad=MultiPolygon(vec![pad]);buildable=buildable.difference(&pad);access=access.union(&pad);zm.fire_turning+=1;}
                 reserved_access=reserved_access.union(&access);
                 for area in access.0{zm.fire_area+=clip(&area).intersection(&MultiPolygon(vec![p.clone()])).unsigned_area();flat(&mut c,&mut m,&area,0.135,&asphalt_surface);}
-                for block in &buildable.0{footprints.extend(blocks.lots(z.id,block,spec,axis,max_foot.min(target),&mut seed));}
+                for block in &buildable.0{
+                    for parcel in generator::parcels(block,axis,spec){
+                        if spec.rules.divide{zm.parcels.push(ring_points(parcel.exterior()));}
+                        footprints.extend(blocks.lots(z.id,&parcel,spec,axis,max_foot.min(target),&mut seed));
+                    }
+                }
             }
         }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}

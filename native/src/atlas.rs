@@ -357,8 +357,11 @@ impl Atlas {
             path(&ruler,2.5,Ink::from_rgb(240,110,15),false);
         }
         if visible(2) {
-            for z in &plan.zones {
+            for (zi,z) in plan.zones.iter().enumerate() {
                 if !plan.layers.visible(z.id){continue}
+                if let Some(m)=plan.metrics.zones.get(zi){
+                    for lot in &m.parcels {path(lot,0.8,Ink::from_black_alpha(95),true);}
+                }
                 if theme == Theme::Land && z.spec.use_type == LandUse::Park {
                     hatch(
                         &paint,
