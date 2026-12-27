@@ -87,6 +87,7 @@ pub fn sample_facades(plan:&mut Planning,first:u8){
     for (i,(p,_)) in plan.imported_buildings.iter().enumerate(){
         if let Some(spec)=plan.building_overrides.get_mut(&building_key(&poly(p),true)){
             spec.system=Some(first+i as u8);
+            if first==0 {architecture::preset(spec,i);}
             if std::env::args().any(|a|a=="--combine"){
                 massing::example(spec,i);
             }else if std::env::args().any(|a|a=="--massing"){

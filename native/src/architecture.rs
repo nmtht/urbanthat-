@@ -181,3 +181,59 @@ pub fn controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool {
     });
     changed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_defaults_and_types_round_trip() {
+        let mut data=serde_json::to_value(BuildingSpec::new(5,0)).unwrap();
+        data.as_object_mut().unwrap().remove("architecture");
+        let mut b:BuildingSpec=serde_json::from_value(data).unwrap();
+        assert_eq!(b.architecture,Architecture::default());
+        for i in 0..TYPES.len(){
+            preset(&mut b,i);
+            assert!(b.architecture.valid());
+            let saved=serde_json::to_vec(&b).unwrap();
+            let copy:BuildingSpec=serde_json::from_slice(&saved).unwrap();
+            assert_eq!(copy.architecture,b.architecture);
+        }
+        b.architecture.depth=f32::NAN;
+        assert!(!b.architecture.valid());
+    }
+    #[test]
+    fn projections_and_portals_have_outward_faces() {
+        for out in [Vec3::Z,Vec3::NEG_Z] {
+            let wall=Wall{origin:Vec3::ZERO,along:Vec3::X,out};
+            for projection in 1..=3 {
+                let mut p=Parts::default();
+                wall.extension(&mut p,&Architecture{projection,..default()},3.,1.,3.,3.);
+                wall.shop(&mut p,12.,3.,true,true);
+                for mesh in [p.trim,p.glass] {
+                    assert!(!mesh.indices.is_empty());
+                    for tri in mesh.indices.chunks_exact(3){
+                        let point=|i:usize|Vec3::from_array(mesh.positions[tri[i] as usize]);
+                        let normal=Vec3::from_array(mesh.normals[tri[0] as usize]);
+                        assert!((point(1)-point(0)).cross(point(2)-point(0)).dot(normal)>0.);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn repeated_custom_bays_stay_finite() {
+        let wall=Wall{origin:Vec3::ZERO,along:Vec3::X,out:Vec3::Z};
+        let cfg=Architecture{projection:3,pitch:3.,..default()};
+        assert_eq!(cfg.bays(30.,4.),10.);
+        let mut vertices=0;
+        for _ in 0..600 {
+            let mut p=Parts::default();
+            for i in 0..10 {wall.extension(&mut p,&cfg,1.5+3.*i as f32,1.,3.,3.);}
+            for mesh in [p.trim,p.glass] {
+                vertices+=mesh.positions.len();
+                assert!(mesh.positions.iter().flatten().all(|v|v.is_finite()));
+            }
+        }
+        assert_eq!(vertices,6000*7*24);
+    }
+}

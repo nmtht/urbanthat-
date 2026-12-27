@@ -592,6 +592,7 @@ mod tests {
             Form::Terrace,
             Form::Podium,
             Form::Twin,
+            Form::Triple,
             Form::Court,
             Form::Crown,
         ] {

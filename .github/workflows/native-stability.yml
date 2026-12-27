@@ -1,7 +1,7 @@
 name: Native stability
 on:
   push:
-    branches: [feature/11-urban-generator, feature/10-precision-editor, feature/08-core-stability, feature/09-performance-engine, main]
+    branches: [feature/12-architecture, feature/11-urban-generator, feature/10-precision-editor, feature/08-core-stability, feature/09-performance-engine, main]
   pull_request:
     paths: ['native/**', '.github/workflows/native-stability.yml']
   workflow_dispatch:
@@ -93,6 +93,8 @@ jobs:
           file "$RUNNER_TEMP/frame.png" | grep 'PNG image data'
           timeout 240s xvfb-run -a ./target/debug/urbanthat-native --generator-demo --visual-smoke "$RUNNER_TEMP/generator.png"
           test "$(stat -c%s "$RUNNER_TEMP/generator.png")" -gt 10000
+          timeout 240s xvfb-run -a ./target/debug/urbanthat-native --architecture-demo --visual-smoke "$RUNNER_TEMP/architecture.png"
+          test "$(stat -c%s "$RUNNER_TEMP/architecture.png")" -gt 10000
           timeout 300s xvfb-run -a ./target/debug/urbanthat-native --benchmark=10000 --engine-smoke | tee "$RUNNER_TEMP/engine.log"
           grep 'ENGINE navigation_p95_ms=' "$RUNNER_TEMP/engine.log"
       - uses: actions/upload-artifact@v4
@@ -101,4 +103,5 @@ jobs:
           path: |
             ${{ runner.temp }}/frame.png
             ${{ runner.temp }}/generator.png
+            ${{ runner.temp }}/architecture.png
           if-no-files-found: error
