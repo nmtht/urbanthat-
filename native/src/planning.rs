@@ -36,8 +36,8 @@ pub enum PlanTool{#[default] None,Zone,Parking,Bridge,Viaduct,Tunnel,Select,Boun
 pub enum LandUse{#[default] Residential,Mixed,Commercial,Industrial,Park,Public}
 impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Residential",Self::Mixed=>"Mixed use",Self::Commercial=>"Commercial",Self::Industrial=>"Industrial",Self::Park=>"Park / green",Self::Public=>"Public / civic"}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Default,serde::Serialize,serde::Deserialize)]
-pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster}
-impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
+pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster,Towers,Hybrid}
+impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster",Self::Towers=>"Towers",Self::Hybrid=>"Slabs + towers"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
 pub struct ZoneSpec{#[serde(default)] pub rules:generator::Rules,#[serde(default)] pub caption:String,#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
 fn courtyard_default()->bool{true}
@@ -694,7 +694,7 @@ fn perimeter_layout(part:&Polygon<f64>,spec:&ZoneSpec,cap:f64)->(Vec<Polygon<f64
 }
 fn local_access(part:&Polygon<f64>,spec:&ZoneSpec,axis:Vec2)->(MultiPolygon<f64>,MultiPolygon<f64>){
     let n=Vec2::new(-axis.y,axis.x);let local=map_poly(part,|v|Vec2::new(v.dot(axis),v.dot(n)));let Some((lo,hi))=bounds(&local)else{return(MultiPolygon(vec![]),MultiPolygon(vec![part.clone()]))};
-    let size=hi-lo;let fw=fire_width(spec);let module=(spec.lot*3.4).max(46.);let mut lanes=vec![];
+    let size=hi-lo;let fw=fire_width(spec);let module=if matches!(spec.morphology,Morphology::Towers|Morphology::Hybrid){(spec.lot*5.).max(80.)}else{(spec.lot*3.4).max(46.)};let mut lanes=vec![];
     if spec.morphology==Morphology::Point||size.min_element()<module{
         lanes.push(rect(lo-Vec2::splat(1.),Vec2::new(hi.x+1.,lo.y+fw)));
     }else{
@@ -755,6 +755,23 @@ fn candidates(part:&Polygon<f64>,spec:&ZoneSpec,axis:Vec2,cap:f64,seed:&mut u32)
         Morphology::Cluster=>{
             let cell=(step*2.3).max(20.);let w=(step*0.65).max(5.);let separation=w/2.+m+1.;
             grid(&local,Vec2::splat(cell),0.,|a,b|{let center=(a+b)/2.;for x in [-1.,1.]{for y in [-1.,1.]{offer(center+Vec2::new(x,y)*separation,w,w*0.85,0.);}}});
+        },
+        Morphology::Towers|Morphology::Hybrid=>{
+            let mixed=spec.morphology==Morphology::Hybrid;
+            let grid_step=Vec2::new(if mixed {step*2.7}else{step*1.6},step*1.6)+Vec2::splat(2.*m);
+            let cells=(size/grid_step).round().clamp(Vec2::ONE,Vec2::splat(64.));
+            let cell=size/cells;
+            for y in 0..cells.y as usize{
+                for x in 0..cells.x as usize{
+                    let center=lo+cell*(Vec2::new(x as f32,y as f32)+Vec2::splat(0.5));
+                    let span=cell-Vec2::splat(2.*m+0.1);
+                    let width=span.min_element().min(step);
+                    if mixed && (*seed&1)==0{
+                        offer(center,span.x.min(step*2.6),span.y.min(step*0.52),0.);
+                    }else{offer(center,width,width,0.);}
+                    *seed=seed.wrapping_add(1);
+                }
+            }
         },
         Morphology::Perimeter=>{},
     }

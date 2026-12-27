@@ -571,11 +571,15 @@ pub fn morphology(ui: &mut Ui, z: &mut ZoneSpec) -> bool {
                     block(2., 6., 5., 3.);
                     block(8., 4., 2., 6.);
                 }
+                _=>{}
             }
             if clicked {
                 z.morphology = m;
             }
         }
+    });
+    ui.horizontal_wrapped(|ui|{
+        for m in [Towers,Hybrid] {ui.selectable_value(&mut z.morphology,m,m.name());}
     });
     old != z.morphology
 }

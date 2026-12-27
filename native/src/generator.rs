@@ -120,3 +120,14 @@ fn separate_sections_keep_courtyard_open(){
     assert!(walls.intersection(&garden).unsigned_area()<0.05);
     assert!(walls.intersection(&access).unsigned_area()<0.05);
 }
+
+#[test]
+fn mixed_grid_contains_slabs_and_towers(){
+    let site=rect(Vec2::ZERO,Vec2::new(155.,120.));
+    let s=ZoneSpec{morphology:Morphology::Hybrid,..default()};
+    let mut seed=17;
+    let items=candidates(&site,&s,Vec2::X,12000.,&mut seed);
+    let spans:Vec<_>=items.iter().map(|p|{let (a,b)=bounds(p).unwrap();b-a}).collect();
+    assert!(spans.iter().any(|d|d.x>1.5*d.y));
+    assert!(spans.iter().any(|d|(d.x-d.y).abs()<0.1));
+}
