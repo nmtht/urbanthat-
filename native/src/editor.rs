@@ -348,6 +348,9 @@ impl Performance {
 pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>)){
     let ctx=contexts.ctx_mut();
     perf.tick();
+    let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+    let shortcut = |key: &str| format!("{modifier}{key}");
+    let narrow = ctx.screen_rect().width() < 1120.;
     let previous_desk = atlas.desk;
     poll_terrain(&mut state,&mut orbit);
     atlas.browser.sync(&state.link);
@@ -385,15 +388,15 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             egui::menu::menu_custom_button(ui, egui::Button::new(logo).frame(false), |ui|{
                 ui.set_min_width(245.);
                 ui.small("FILE");
-                if ui.button("New project                  ⌘N").clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}
-                if ui.button("Open…                          ⌘O").clicked(){project.show_file_dialog(ProjectAction::Open);ui.close_menu();}
-                if ui.button("Save                             ⌘S").clicked(){project.request=Some(ProjectAction::Save);ui.close_menu();}
-                if ui.button("Save as…                    ⇧⌘S").clicked(){project.show_file_dialog(ProjectAction::Save);ui.close_menu();}
+                if ui.add(egui::Button::new("New project").shortcut_text(shortcut("N"))).clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}
+                if ui.add(egui::Button::new("Open…").shortcut_text(shortcut("O"))).clicked(){project.show_file_dialog(ProjectAction::Open);ui.close_menu();}
+                if ui.add(egui::Button::new("Save").shortcut_text(shortcut("S"))).clicked(){project.request=Some(ProjectAction::Save);ui.close_menu();}
+                if ui.add(egui::Button::new("Save as…").shortcut_text(shortcut("Shift+S"))).clicked(){project.show_file_dialog(ProjectAction::Save);ui.close_menu();}
                 if ui.button("Recover autosave").clicked(){project.request=Some(ProjectAction::Recover);ui.close_menu();}
                 if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import OpenStreetMap…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);ui.close_menu();}
                 ui.separator();ui.small("EDIT");
-                if ui.add_enabled(project.can_undo(),egui::Button::new("Undo                            ⌘Z")).clicked(){project.request=Some(ProjectAction::Undo);ui.close_menu();}
-                if ui.add_enabled(project.can_redo(),egui::Button::new("Redo                          ⇧⌘Z")).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
+                if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").shortcut_text(shortcut("Z"))).clicked(){project.request=Some(ProjectAction::Undo);ui.close_menu();}
+                if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").shortcut_text(shortcut("Shift+Z"))).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
                 ui.separator();ui.small("PREFERENCES");
                 if ui.button("Interface…").clicked(){appearance.open=true;ui.close_menu();}
                 ui.checkbox(&mut project.history_open,"Project history");
@@ -405,14 +408,25 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.checkbox(&mut streets.snap_enabled,"Snap to geometry");ui.separator();ui.small(&project.message);
             });
             if ui.button(if project.dirty{"Save •"}else{"Save"}).on_hover_text(&project.message).clicked(){project.request=Some(ProjectAction::Save);}
-            let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Untitled");ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate()).on_hover_text(&project.path);
+            if !narrow {
+            let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Untitled");ui.add_sized([144.,ui.spacing().interact_size.y],egui::Label::new(egui::RichText::new(name).strong()).truncate()).on_hover_text(&project.path);
+            }
             ui.separator();
-            if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").frame(false)).on_hover_text("Undo · ⌘Z").clicked(){project.request=Some(ProjectAction::Undo);}
-            if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text("Redo · ⇧⌘Z").clicked(){project.request=Some(ProjectAction::Redo);}
+            if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").frame(false)).on_hover_text(shortcut("Z")).clicked(){project.request=Some(ProjectAction::Undo);}
+            if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text(shortcut("Shift+Z")).clicked(){project.request=Some(ProjectAction::Redo);}
+            ui.separator();
+            if ui.button(format!("Search  {}",shortcut("K"))).clicked(){appearance.palette.start();}
             ui.separator();
             atlas.controls(ui);
+            if narrow {
+                ui.menu_button("Output", |ui| {
+                    if ui.toggle_value(&mut views.open,"Views").clicked(){ui.close_menu();}
+                    if ui.button("Publishing").clicked(){book.open=true;ui.close_menu();}
+                });
+            } else {
             ui.toggle_value(&mut views.open,"Views");
             if ui.button("Publishing").clicked(){book.open=true;}
+            }
             studio.controls(ui,&mut orbit,&mut atlas);
             if state.link.attached() && atlas.desk!=Desk::Territory {
                 show_territory=ui.button("Territory").on_hover_text("Map at current position").clicked();
@@ -420,14 +434,13 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if atlas.locked!=Some(Scale::Plan){atlas.access.open=false;}
             if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
-            if ui.selectable_label(*focus,"Focus").on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
-            if ui.button("Search  ⌘K").clicked(){appearance.palette.start();}
+            if ui.selectable_label(*focus,if *focus {"Exit focus"} else {"Focus"}).on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
             if ui.button("Precision").clicked(){plan.toggle_precision();}
-            if ui.button("Layout").clicked(){appearance.open=true;}
+            ui.separator();
             ui.menu_button("Studio",|ui|{
                 if ui.button("Environment").clicked(){env.open=true;ui.close_menu();}
                 if ui.button("Materials").on_hover_text(&pack.message).clicked(){env.materials_open=true;ui.close_menu();}
-                if ui.button("Interface").clicked(){appearance.open=true;ui.close_menu();}
+                if ui.button("Interface & layout…").clicked(){appearance.open=true;ui.close_menu();}
             });
         });
     });
@@ -448,6 +461,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 }
             }
             ui.separator();ui.small(format!("{} streets",streets.streets.len()));
+            if narrow {ui.small(&project.path);}
             if state.status!="Empty project"{ui.small(&state.status);}ui.separator();ui.small(&project.message);
             ui.small("© OpenStreetMap contributors");
         });
@@ -543,7 +557,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
             Desk::Architecture=>"Pick a building to edit its massing, facade and roof.",Desk::Zones=>"Pick a zone, including under a building.",Desk::Streets=>"Pick a street, stop, structure or parking lot.",_=>"Select any object or use the scene list."},PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
 
-        ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small("⌘ + right · Zoom");ui.small("WASD · Move");});
+        ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small(if cfg!(target_os="macos") {"⌘ + right · Zoom"} else {"Ctrl + right · Zoom"});ui.small("WASD · Move");});
     });};
     let index=mirror as usize*2;
     let tools_rect=design::panel(ctx,"Tools",!mirror,float_tools,199.,appearance.position(index),nav);
