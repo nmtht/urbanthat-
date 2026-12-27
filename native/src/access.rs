@@ -78,6 +78,8 @@ impl Access {
     pub fn panel(&mut self, ui: &mut egui::Ui, plan: &mut Planning) {
         let survey = &mut plan.survey;
         ui.heading("Pedestrian access");
+        ui.small("A · pick a start for 5 / 10 / 15 min walking reach. B · pick a destination for directions. Use a sidewalk, entrance or stop.");
+        ui.small("Only decks with footways carry walking routes. Check disconnected endpoints and slope limits.");
         ui.add_space(6.);
         if crate::design::choices(ui, &mut self.tool, |action| match action {
             crate::design::Action::Walk(t) => Some(t),

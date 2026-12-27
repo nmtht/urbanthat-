@@ -1205,3 +1205,22 @@ fn traffic_signs_follow_street_rules() {
     assert!(plates.iter().all(|plate|!plate.idx.is_empty()));
 }
 }
+
+#[test]
+fn ramp_curve_and_crossing_guard(){
+    let mut roads=StreetEditor::default();
+    for x in [0.,50.] {roads.add(vec![Vec2::new(x,-30.),Vec2::new(x,30.)]);}
+    let a=ramp_endpoint(Vec2::new(1.,0.),&roads.streets,6.).unwrap();
+    let b=ramp_endpoint(Vec2::new(49.,0.),&roads.streets,6.).unwrap();
+    assert_ne!(a.0,b.0);
+    let curve=quadratic(a.1,Vec2::new(25.,8.),b.1);
+    assert!(!ramp_has_extra_crossing(&curve,&roads.streets));
+    roads.add_with_profile(curve.clone(),ramp_profile());
+    let g=build_network(&roads.streets,&[],&[]);
+    let at=|q:Vec2|g.nodes.iter().position(|(p,_)|q.distance(*p)<0.35).unwrap();
+    assert!(g.drive(&roads,at(a.1),at(b.1)).is_some());
+    assert!(g.drive(&roads,at(b.1),at(a.1)).is_none());
+    roads.streets.pop();
+    roads.add(vec![Vec2::new(25.,-30.),Vec2::new(25.,30.)]);
+    assert!(ramp_has_extra_crossing(&curve,&roads.streets));
+}

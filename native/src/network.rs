@@ -56,6 +56,9 @@ pub struct NetworkGraph {
     pub deck_names:HashMap<usize,&'static str>,
     pub modes:HashMap<usize,[bool;2]>,
     pub reach:Vec<(usize,usize,f32)>,
+    pub picking:Option<usize>,
+    pending:Option<(usize,usize)>,
+    miss:bool,
     mode:usize,
     minutes:u32,
     matches:Option<Vec<(usize,String)>>,
@@ -358,6 +361,18 @@ impl NetworkGraph {
         self.search(streets,start,end,None,&mut Vec::new())
     }
 
+    pub fn pick_node(&mut self,point:Vec2,streets:&StreetEditor){
+        let Some(slot)=self.picking else{return};
+        let motor:HashSet<_>=streets.streets.iter().filter(|s|s.profile.band_count(BandKind::Travel)>0).map(|s|s.id).collect();
+        let found=self.edges.iter().enumerate()
+            .filter(|(i,e)|self.eligible(*i) && (self.mode!=0 || e.street.is_none_or(|r|motor.contains(&r.id))))
+            .flat_map(|(_,e)|[e.start,e.end])
+            .map(|v|(v,self.nodes[v].0.distance(point)))
+            .filter(|(_,dist)|*dist<=30.)
+            .min_by(|a,b|a.1.total_cmp(&b.1));
+        self.miss=found.is_none();
+        if let Some((v,_))=found{self.pending=Some((slot,v));self.picking=None;}
+    }
     fn eligible(&self,i:usize)->bool{
         if self.mode==0 {return !self.closed.contains(&i)}
         self.modes.get(&i).is_some_and(|flags|flags[self.mode-1])
@@ -442,20 +457,34 @@ impl NetworkGraph {
             }
         });
         if old_mode!=self.mode {
+            self.pending=None;self.picking=None;self.miss=false;
             self.anchors=[None;2]; self.route=None; self.matches=None; self.reach.clear();
         }
         ui.small(["Free flow · posted speeds or 40 km/h on roads, 15 on access links and decks",
             "Dedicated cycle tracks · 16 km/h · follows corridor direction",
             "Rail and tram corridors · 50 km/h · no waiting time"][self.mode]);
-        ui.small("Full network · choose A for reach, B for a route. Green = reachable links. Orange = route.");
+        ui.small("Full network · choose A (blue) for reach, B (red) for a route. Green = reachable links. Orange = route.");
         let old=self.anchors;
+        if let Some((slot,v))=self.pending.take(){self.anchors[slot]=Some(v);}
+        ui.horizontal_wrapped(|ui|{
+            for (i,label) in ["Pick A","Pick B"].iter().enumerate(){
+                if ui.selectable_label(self.picking==Some(i),*label).clicked(){
+                    self.picking=if self.picking==Some(i){None}else{Some(i)};
+                    self.miss=false;
+                }
+            }
+        });
+        if self.picking.is_some(){
+            ui.small(if self.miss{"No compatible node within 30 m. Try a junction or endpoint."}
+                else{"Click near a junction or endpoint · Esc cancels"});
+        }
         let time_changed=ui.add(egui::Slider::new(&mut self.minutes,0..=60).text("Reach · min")).changed();
         ui.horizontal_wrapped(|ui|{
             for (i,key) in ["A","B"].iter().enumerate(){
                 ui.label(format!("{key} · {}",self.anchors[i].map_or("—".into(),|x|x.to_string())));
             }
             if ui.button("Swap").clicked(){self.anchors.swap(0,1);}
-            if ui.button("Clear").clicked(){self.anchors=[None;2];}
+            if ui.button("Clear").clicked(){self.anchors=[None;2];self.picking=None;}
         });
         let changed=ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Street name or node number")).changed();
         if changed || self.matches.is_none(){
@@ -491,7 +520,7 @@ impl NetworkGraph {
                 });
             }
             if rows.len()>80 {ui.small("First 80 matches · refine search");}
-            if rows.is_empty(){ui.small("No motor nodes found");}
+            if rows.is_empty(){ui.small("No compatible nodes found");}
         });
         if time_changed || old[0]!=self.anchors[0] {
             self.reach.clear();
@@ -538,4 +567,19 @@ fn timed_deck_reach_obeys_direction_and_transport_mode(){
     assert!(g.drive(&s,0,1).is_some());
     g.mode=2;
     assert!(g.drive(&s,0,1).is_none());
+}
+
+#[test]
+fn picking_ignores_incompatible_and_distant_nodes(){
+    let mut streets=StreetEditor::default();
+    streets.add(vec![Vec2::ZERO,Vec2::X*100.]);
+    let mut g=build_network(&streets.streets,&[],&[]);
+    g.picking=Some(0);
+    g.pick_node(Vec2::Y*100.,&streets);
+    assert!(g.pending.is_none());
+    g.pick_node(Vec2::X,&streets);
+    assert_eq!(g.pending,Some((0,0)));
+    g.mode=2;g.pending=None;g.picking=Some(1);
+    g.pick_node(Vec2::X,&streets);
+    assert!(g.pending.is_none());
 }

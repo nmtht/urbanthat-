@@ -346,7 +346,18 @@ fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
 }
 pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
     if import.publishing{return}
-    if atlas.desk==Desk::Analytics || (atlas.desk==Desk::Territory && !atlas.browser.editing()) ||(atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click(){return}let plan=&mut *plan;let streets=&mut *streets;
+    if atlas.desk==Desk::Analytics {
+        if keys.just_pressed(KeyCode::Escape){plan.network.picking=None;}
+        if plan.stats_tab==0 && plan.network.picking.is_some() && !streets.ui_blocked && !import.map_open && mouse.just_pressed(MouseButton::Left){
+            if let Some(p)=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{
+                let (cam,t)=camera.get_single().ok()?;
+                let ray=cam.viewport_to_world(t,p).ok()?;
+                atlas.pointer(&import,ray.origin,*ray.direction)
+            }){plan.network.pick_node(p,&streets);}
+        }
+        return
+    }
+    if (atlas.desk==Desk::Territory && !atlas.browser.editing()) ||(atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click(){return}let plan=&mut *plan;let streets=&mut *streets;
     if plan.precision.open && plan.precision.measuring && plan.tool==PlanTool::Select{
         if keys.just_pressed(KeyCode::Escape){plan.precision.measuring=false;return}
         if streets.ui_blocked {plan.hover=None;return}
@@ -435,6 +446,15 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
 }
 pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos,import:Res<ImportState>){
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
+    if (atlas.desk==Desk::Analytics || plan.stats_open) && plan.stats_tab==0 {
+    for (i,node) in plan.network.anchors.iter().enumerate(){
+        if let Some(id)=node{
+            let p=v(plan.network.nodes[*id].0);
+            let ink=if i==0{Color::srgb(0.1,0.65,1.)}else{Color::srgb(1.,0.22,0.05)};
+            projection::line(&mut gizmos,&import,p,p+Vec3::Y*7.,ink);
+            for axis in [Vec3::X,Vec3::Z]{projection::line(&mut gizmos,&import,p-axis*2.,p+axis*2.,ink);}
+        }
+    }
     let mut trace=|idx:usize,start:usize,fraction:f32,color:Color,lift:f32|{
         let e=plan.network.edges[idx];
         let a=plan.network.nodes[start].0;
@@ -456,6 +476,7 @@ pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEd
     for &(i,u,f) in &plan.network.reach{trace(i,u,f,Color::srgb(0.06,0.82,0.47),0.12);}
     if let Some((_,_,path))=&plan.network.route {
         for &idx in path {trace(idx,plan.network.edges[idx].start,1.,Color::srgb(1.,0.35,0.02),0.23);}
+    }
     }
     if plan.precision.open{
         let mut points=plan.precision.ruler.clone();
@@ -1297,6 +1318,18 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     for p in plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))){let area=clip(&p).unsigned_area();if area>0.01{existing_count+=1;existing_area+=area;}obstacles.push(p);}
     plan.existing_count=existing_count;plan.existing_area=existing_area;
     plan.mobility_cache=mobility_metrics(&streets,boundary.as_ref());
+    for s in &plan.structures{
+        let l=clipped_length(s.a,s.b,boundary.as_ref()) as f64;
+        let p=&s.profile;
+        plan.mobility_cache[0]+=l;
+        for (i,kind) in [BandKind::Travel,BandKind::Bus,BandKind::Brt,BandKind::Cycle].into_iter().enumerate(){
+            plan.mobility_cache[i+1]+=l*p.band_count(kind) as f64;
+        }
+        if p.rail==1{plan.mobility_cache[5]+=l;}
+        if p.rail==2{plan.mobility_cache[6]+=l;}
+        plan.mobility_cache[7]+=l*p.edge_width(BandKind::Sidewalk) as f64;
+        plan.mobility_cache[10]+=l*p.total() as f64;
+    }
     for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,if streets.season==3{[0.79,0.82,0.83]}else if streets.season==2{[0.47,0.41,0.26]}else{[0.33,0.48,0.26]},0.97);
     let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.36,0.40,0.43],0.4);
@@ -1405,12 +1438,49 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             if p.rail>0{for rail in [-0.7175,0.7175]{let o=side*p.rail_width()/4.+rail;spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,o,0.08,0.07,0.15,top);}}
         }
         let mut t=3.;while t+2.<len-3.{for lane in 1..p.lanes{let o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0&&o.abs()<p.rail_width()/2.{continue}spawn_section(&mut c,&mut m,&paint,s.a+dir*t,dir,2.,2,o,0.11,0.071,0.084,|x|top(t+x));}t+=7.;}
-        let spacing=s.span.max(6.);let mut t=spacing;while t<len-spacing/2.{let q=s.a+dir*t;let height=h(t)+0.12-s.deck;if height>1.{box_at(&mut c,&unit_box,&roof,Vec3::new(q.x,height/2.,q.y),Vec3::new(s.pier_width,height,s.pier_width));}t+=spacing;}
+        let bays=(len/s.span.max(6.)).ceil().clamp(2.,512.) as usize;
+        for i in 1..bays {
+            let t=len*i as f32/bays as f32;
+            let height=h(t)+0.12-s.deck;
+            if height<1. {continue}
+            let q=s.a+dir*t;
+            if conflicts_with_road(q,s.pier_width,&streets){continue}
+            let cap=(height*0.25).min(0.65);
+            let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
+            let head=if s.kind==PlanTool::Viaduct{width*0.84}else{width*0.68};
+            c.spawn((PlanMesh,Mesh3d(unit_box.clone()),MeshMaterial3d(roof.clone()),
+                Transform::from_xyz(q.x,height-cap/2.,q.y).with_rotation(rot)
+                    .with_scale(Vec3::new(head,cap,s.pier_width+0.5))));
+            let paired=s.kind==PlanTool::Viaduct && width>9.;
+            for side in if paired {&[-1.,1.][..]}else{&[0.][..]}{
+                let p=q+n*(*side*width*0.25);
+                if !conflicts_with_road(p,s.pier_width,&streets){
+                    box_at(&mut c,&unit_box,&roof,Vec3::new(p.x,(height-cap)/2.,p.y),
+                        Vec3::new(s.pier_width,height-cap,s.pier_width));
+                }
+            }
+        }
         if s.style==1&&streets.quality>0{
-            // Cable-stayed or truss-style conceptual superstructure.
-            let tower_t=len/2.;let q=s.a+dir*tower_t;let base=h(tower_t)+0.12;let top=Vec3::new(q.x,base+if s.style==1{12.}else{6.},q.y);
-            box_at(&mut c,&unit_box,&roof,Vec3::new(q.x,(top.y+base)/2.,q.y),Vec3::new(0.8,top.y-base,0.8));
-            for f in [0.20,0.32,0.68,0.80]{let t=len*f;let p=s.a+dir*t;let end=Vec3::new(p.x,h(t)+0.12,p.y);let v=top-end;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.12,0.12,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((top+end)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}
+            // Paired pylons and fan stays outside the traffic envelope.
+            for station in [0.34,0.66]{
+                for side in [-1.,1.]{
+                    let edge=n*side*(width/2.+0.25);
+                    let q=s.a+dir*(len*station)+edge;
+                    let base=h(len*station)+0.12;
+                    let rise=(len*0.14).clamp(5.,40.);
+                    let top=Vec3::new(q.x,base+rise,q.y);
+                    box_at(&mut c,&unit_box,&roof,Vec3::new(q.x,base+rise/2.,q.y),Vec3::new(0.8,rise,0.8));
+                    for f in [-0.15,-0.10,-0.05,0.05,0.10,0.15]{
+                        let t=len*(station+f);
+                        let p=s.a+dir*t+edge;
+                        let end=Vec3::new(p.x,h(t)+0.12,p.y);
+                        let v=top-end;
+                        c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.1,0.1,v.length()))),
+                            MeshMaterial3d(steel.clone()),Transform::from_translation((top+end)/2.)
+                                .with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));
+                    }
+                }
+            }
         }
         if s.style==2&&streets.quality>0{
             // Two side trusses with alternating diagonal members and top chords.
@@ -1670,8 +1740,14 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             let len=s.a.distance(s.b);
             let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);
             let step=len/64.;
+            let delta=import.as_ref().map_or(0.,|data|data.elevation(s.b)-data.elevation(s.a));
             edge.length=(1..=64).map(|k|{
-                let h=|i:i32|ramp_height(step*i as f32,len,ramp,s.height);
+                let h=|i:i32|{
+                    let u=i as f32/64.;
+                    let offset=ramp_height(step*i as f32,len,ramp,s.height);
+                    if s.kind==PlanTool::Tunnel{u*delta-offset}
+                    else{offset+import.as_ref().map_or(0.,|data|data.elevation(s.a.lerp(s.b,u)))}
+                };
                 step.hypot(h(k)-h(k-1))
             }).sum();
         }else if let Some(rule)=edge.street{
@@ -1688,6 +1764,11 @@ fn landing(p:Vec2,streets:&StreetEditor,deck:&Profile)->Option<Vec2>{
         .flat_map(|s|s.points.windows(2)).map(|w|closest(p,w[0],w[1]))
         .filter(|q|q.distance(p)<=12.).min_by(|a,b|a.distance_squared(p).total_cmp(&b.distance_squared(p)))
 }
+fn conflicts_with_road(p:Vec2,width:f32,streets:&StreetEditor)->bool{
+    streets.streets.iter().filter(|s|s.layer==0).any(|s|s.points.windows(2).any(|w|
+        super::streets::closest(p,w[0],w[1]).distance(p)<s.profile.total()/2.+width*0.71))
+}
+
 fn deck_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     let old=(s.kind,s.profile.clone());
     if s.kind!=PlanTool::Tunnel {
@@ -1732,6 +1813,13 @@ fn deck_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     if p.lanes==0 && p.rail==0 && p.sidewalk+p.bike<0.5 {
         p.sidewalk=1.5;
         ui.small("An empty deck needs a path. Footway restored.");
+    }
+    if s.kind!=PlanTool::Tunnel && p.lanes>0 {
+        if p.sidewalk>0. && p.sidewalk<1.5 {
+            ui.small("SP 35.13330.2011 §5.61 · urban sidewalk below 1.5 m. Check applicability.");
+        }
+        if p.sidewalk==0. {ui.small("Check service passages and exceptions · SP 35 §5.61");}
+        ui.small("Review longitudinal and cross drainage slopes · SP 35 §5.76");
     }
     old.0!=s.kind || old.1!=*p
 }
@@ -1902,7 +1990,7 @@ pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
             ui.label(egui::RichText::new(format!("{:.2} km",len/1000.)).font(crate::appearance::medium(27.)));ui.label(format!("{junctions} junctions · {} stops · {lights:.0} estimated lamps",plan.metrics.stops));ui.label(format!("{:.2} ha gross right-of-way",area/10000.));
             if let Some(b)=&boundary{ui.label(format!("{:.2} km/km² centerline density",len*1000./b.unsigned_area().max(1.)));}
             ui.separator();ui.strong("Network length");chart(ui,&[("General lanes",lane/1000.),("Bus lanes",bus/1000.),("BRT lanes",brt/1000.),("Cycle lanes",bike/1000.),("Light rail corridor",lrt/1000.),("Rail corridor",rail/1000.)],"km");
-            ui.separator();ui.strong("Street edge area");chart(ui,&[("Sidewalk",walk/10000.),("Parking",parking/10000.),("Planting",green/10000.)],"ha");ui.label(format!("Elevated {:.0} m · tunnel {:.0} m · {} connected endpoints",plan.metrics.elevated,plan.metrics.tunnel,plan.metrics.network.structures_connected));ui.label(format!("Full-scene topology: {} nodes · {} edges · {} components",plan.metrics.network.nodes,plan.metrics.network.edges,plan.metrics.network.components));ui.label(format!("{} open ends · {} branching nodes",plan.network.stats.ends,plan.network.stats.branches));ui.small("Lane totals use lane-km; rail uses corridor-km. Areas are gross estimates; junction overlaps are not deducted.");
+            ui.separator();ui.strong("Street and deck edges");chart(ui,&[("Sidewalk",walk/10000.),("Parking",parking/10000.),("Planting",green/10000.)],"ha");ui.label(format!("Elevated {:.0} m · tunnel {:.0} m · {} connected endpoints",plan.metrics.elevated,plan.metrics.tunnel,plan.metrics.network.structures_connected));ui.label(format!("Full-scene topology: {} nodes · {} edges · {} components",plan.metrics.network.nodes,plan.metrics.network.edges,plan.metrics.network.components));ui.label(format!("{} open ends · {} branching nodes",plan.network.stats.ends,plan.network.stats.branches));ui.small("Includes structures. Lane totals use lane-km; rail uses corridor-km. Areas are gross estimates; junction overlaps are not deducted.");
         }else{
             ui.collapsing("Generator checks",|ui|{
                 for (i,(z,m)) in plan.zones.iter().zip(&plan.metrics.zones).enumerate(){
@@ -2057,9 +2145,21 @@ pub fn mobility_demo(plan:&mut Planning,st:&StreetEditor){
 }
 
 impl Planning {
-    pub fn portal_report(&self,ui:&mut egui::Ui,import:&ImportState){
+    pub fn portal_report(&self,ui:&mut egui::Ui,import:&ImportState,streets:&StreetEditor){
         let Some(Pick::Structure(i))=self.selected else{return};
-        let Some(s)=self.structures.get(i).filter(|s|s.kind==PlanTool::Tunnel) else{return};
+        let Some(s)=self.structures.get(i) else{return};
+        if s.kind!=PlanTool::Tunnel{
+            let len=s.a.distance(s.b);
+            let bays=(len/s.span.max(6.)).ceil().clamp(2.,512.) as usize;
+            let ramp=(150.*s.height/s.grade.max(1.)).min(0.45*len);
+            let omitted=(1..bays).filter(|&j|{
+                let t=j as f32/bays as f32;
+                ramp_height(t*len,len,ramp,s.height)+0.12-s.deck>=1. &&
+                    conflicts_with_road(s.a.lerp(s.b,t),s.pier_width,streets)
+            }).count();
+            if omitted>0 {ui.colored_label(ui.visuals().error_fg_color,format!("{omitted} pier locations omitted over roads. Review spans and clearance."));}
+            return
+        }
         let len=s.a.distance(s.b);
         let ramp=(150.*s.height/s.grade.max(1.)).min(0.45*len);
         let clearance=if s.profile.rail>0{6.5}else if s.profile.lanes>0{5.}else{3.};
@@ -2073,6 +2173,7 @@ impl Planning {
         }
         let peak=100.*((a-b).abs()/len+1.5*s.height/ramp.max(0.1));
         ui.label(format!("Bore · {clearance:.1} m clear · min central cover {cover:.1} m · peak {peak:.1}%"));
+        if (a-b).abs()/len<0.003 {ui.small("Low central gradient · check drainage and exceptions under SP 122 §5.3.2.10");}
         if cover<0.{ui.colored_label(ui.visuals().error_fg_color,"Roof emerges above ground. Review depth or alignment.");}
         if s.profile.lanes>0 && peak>4.{ui.small("Above 40‰ reference including portal elevation difference.");}
         ui.small("Concept geometry · check portals, drainage, ventilation and escape routes.");
