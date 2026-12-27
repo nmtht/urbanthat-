@@ -1383,6 +1383,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                 let (mut ring,mut access,mut garden)=blocks.perimeter(z.id,part,spec,cap);
                 let connection=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None};
                 if let Some((link,a0,b0))=connection{access_axes.push((a0,b0));let links=MultiPolygon(vec![link]);ring=MultiPolygon(ring).difference(&links).0;garden=garden.difference(&links);access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
+                let ring=generator::sections(ring,axis,spec);
                 reserved_foot+=ring.iter().map(|p|p.unsigned_area()).sum::<f64>();
                 let remaining=MultiPolygon(vec![part.clone()]).difference(&MultiPolygon(ring.clone())).difference(&access).difference(&garden);
                 let existing_green:f64=green_areas.iter().map(|p:&Polygon<f64>|p.unsigned_area()).sum();

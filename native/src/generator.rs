@@ -5,13 +5,15 @@ use super::*;
 #[serde(default)]
 pub struct Rules {
     pub priority:i16,
+    pub sectional:bool,
+    pub section_width:f32,
     pub divide:bool,
     pub frontage:f32,
     pub depth:f32,
     pub rotation:f32,
 }
 impl Default for Rules {
-    fn default()->Self {Self{priority:0,divide:false,frontage:36.,depth:44.,rotation:0.}}
+    fn default()->Self {Self{priority:0,sectional:false,section_width:24.,,divide:false,frontage:36.,depth:44.,rotation:0.}}
 }
 
 pub(super) fn order(zones:&[Zone])->Vec<usize>{
@@ -24,6 +26,12 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     let mut changed=false;
     ui.group(|ui|{
         ui.strong("Urban Generator 2.0");
+        if s.morphology==Morphology::Perimeter{
+            changed|=ui.checkbox(&mut s.rules.sectional,"Separate perimeter sections").changed();
+            if s.rules.sectional{
+                changed|=ui.add(egui::Slider::new(&mut s.rules.section_width,12.0..=48.).text("Section m")).changed();
+            }
+        }
         changed|=ui.add(egui::Slider::new(&mut s.rules.rotation,-90.0..=90.).text("Axis offset °")).changed();
         if s.morphology!=Morphology::Perimeter{
             changed|=ui.checkbox(&mut s.rules.divide,"Subdivide buildable blocks").changed();
@@ -84,4 +92,31 @@ fn parcel_balance(){
     let plots=grid_parts(&p,Vec2::X,Vec2::new(30.,40.));
     assert_eq!(plots.len(),8);
     assert!((plots.iter().map(Area::unsigned_area).sum::<f64>()-p.unsigned_area()).abs()<0.01);
+}
+
+pub(super) fn sections(ring:Vec<Polygon<f64>>,axis:Vec2,s:&ZoneSpec)->Vec<Polygon<f64>>{
+    if !s.rules.sectional{return ring}
+    let mut result=Vec::new();
+    for wall in ring{
+        let parts=grid_parts(&wall,axis,Vec2::splat(s.rules.section_width));
+        for part in parts{
+            if part.unsigned_area()>=32. && bounds(&part).is_some_and(|(lo,hi)|(hi-lo).min_element()>=3.){
+                result.push(part);
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn separate_sections_keep_courtyard_open(){
+    let mut s=ZoneSpec::default();
+    s.rules.sectional=true;
+    let site=rect(Vec2::ZERO,Vec2::splat(120.));
+    let (ring,access,garden)=perimeter_layout(&site,&s,6000.);
+    let parts=sections(ring,Vec2::X,&s);
+    assert!(parts.len()>4);
+    let walls=area_union(parts);
+    assert!(walls.intersection(&garden).unsigned_area()<0.05);
+    assert!(walls.intersection(&access).unsigned_area()<0.05);
 }
