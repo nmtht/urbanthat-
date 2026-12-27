@@ -52,6 +52,9 @@ impl Planning {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) offset:f32,
+    pub(super) split:Vec2,
+    pub(super) direction:f32,
     pub(super) vertex:usize,
     pub(super) target:Option<(u64,usize,Vec2)>,
     pub(super) xy:Vec2,
@@ -85,6 +88,7 @@ impl Planning {
             .vscroll(true).show(ctx,|ui|{
             self.numeric(ui,s,&mut panel);
             self.vertex_ui(ui,s,&mut panel);
+            self.boolean_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
         panel.open=open;
@@ -198,5 +202,109 @@ impl Planning {
                 self.apply_vertices(s,v);
             }
         });
+    }
+}
+
+#[derive(Clone,Copy)]
+enum Op {Offset(f32),Split(Vec2,f32),Union,Difference}
+
+fn operate(a:&Polygon<f64>,b:Option<&Polygon<f64>>,op:Op)->Result<Vec<Vec<Vec2>>,&'static str>{
+    let source=MultiPolygon(vec![a.clone()]);
+    let result=match op{
+        Op::Union|Op::Difference=>{
+            let other=b.ok_or("Select two zones with Shift.")?;
+            if !a.intersects(other){return Err("Zones do not touch.")}
+            let clip=MultiPolygon(vec![other.clone()]);
+            if matches!(op,Op::Union){source.union(&clip)}else{source.difference(&clip)}
+        }
+        Op::Split(point,angle)=>{
+            let (lo,hi)=bounds(a).ok_or("Empty zone")?;
+            let radius=point.distance(lo)+lo.distance(hi)+10.;
+            let along=Vec2::from_angle(angle.to_radians())*radius;
+            let across=Vec2::new(-along.y,along.x);
+            let half=MultiPolygon(vec![poly(&[point-along,point+along,point+along+across,point-along+across])]);
+            let mut pieces=source.intersection(&half);
+            let rest=source.difference(&half);
+            if pieces.0.is_empty()||rest.0.is_empty(){return Err("Line must cross the zone.")}
+            pieces.0.extend(rest.0);pieces
+        }
+        Op::Offset(d)=>{
+            if !d.is_finite()||d.abs()<0.02{return Err("Minimum offset is 0.02 m.")}
+            if d<0. {inset(a,-d)}else{
+                let points=ring_points(a.exterior());
+                let mut bands=vec![a.clone()];
+                for i in 0..points.len(){
+                    let p=points[i];let q=points[(i+1)%points.len()];
+                    let v=(q-p).normalize_or_zero();
+                    let n=Vec2::new(-v.y,v.x)*d;
+                    bands.push(poly(&[p-n,q-n,q+n,p+n]));
+                    bands.push(poly(&(0..32).map(|k|polar(p,d,k as f32*11.25)).collect::<Vec<_>>()));
+                }
+                area_union(bands)
+            }
+        }
+    };
+    if result.0.is_empty(){return Err("Operation would erase the zone.")}
+    let mut rings=Vec::new();
+    for part in result.0{
+        if !part.interiors().is_empty(){return Err("Interior holes are unsupported. Split the zone first.")}
+        let ring=ring_points(part.exterior());
+        if !simple_ring(&ring){return Err("Invalid or very small part. Original preserved.")}
+        rings.push(ring);
+    }
+    rings.sort_by(|x,y|poly(y).unsigned_area().total_cmp(&poly(x).unsigned_area()));
+    Ok(rings)
+}
+
+impl Planning {
+    fn boolean_ui(&mut self,ui:&mut egui::Ui,s:&StreetEditor,t:&mut Panel){
+        let Some(Pick::Zone(i))=self.selected else{return};
+        ui.collapsing("Zone operations",|ui|{
+            let ids=self.selected_ids(s);
+            let mut op=None;
+            if ids.len()==1 {
+                ui.add(egui::DragValue::new(&mut t.offset).speed(0.1).range(-5000.0..=5000.).suffix(" m"));
+                if ui.button("Offset · + out / − in").clicked(){op=Some(Op::Offset(t.offset));}
+                ui.separator();
+                ui.label("Split line · point and angle");
+                xy(ui,&mut t.split);
+                if ui.button("Use bounds centre").clicked(){
+                    if let Some((a,b))=bounds(&poly(&self.zones[i].poly)){t.split=(a+b)*0.5;}
+                }
+                ui.add(egui::DragValue::new(&mut t.direction).suffix("°"));
+                if ui.button("Split").clicked(){op=Some(Op::Split(t.split,t.direction));}
+            }else if ids.len()==2{
+                ui.small("Last selected zone is A. Union keeps A properties. Difference keeps B.");
+                if ui.button("Union A + B").clicked(){op=Some(Op::Union)}
+                if ui.button("Difference A − B").clicked(){op=Some(Op::Difference)}
+            }else{ui.small("Select one or two zones.");}
+            if let Some(action)=op{
+                self.notice=match self.zone_op(i,&ids,action){
+                    Ok(n)=>format!("Updated · {n} zone(s)"),
+                    Err(e)=>e.into(),
+                };
+            }
+        });
+    }
+
+    fn zone_op(&mut self,i:usize,ids:&[u64],op:Op)->Result<usize,&'static str>{
+        let original=self.zones[i].clone();
+        if ids.iter().any(|id|self.locked.contains(id)) {return Err("Selection contains locked objects.")}
+        if self.pinned.values().any(|b|b.owner.is_some_and(|id|ids.contains(&id))){return Err("Unpin buildings before changing zone topology.")}
+        let other=self.zones.iter().find(|z|z.id!=original.id&&ids.contains(&z.id)).map(|z|(z.id,poly(&z.poly)));
+        let rings=operate(&poly(&original.poly),other.as_ref().map(|(_,p)|p),op)?;
+        self.zones[i].poly=rings[0].clone();
+        if let (Op::Union,Some((id,_)))=(op,other){
+            self.zones.retain(|z|z.id!=id);self.groups.remove(&id);
+        }
+        self.selected=self.zones.iter().position(|z|z.id==original.id).map(Pick::Zone);
+        self.multi=vec![original.id];
+        for ring in rings.into_iter().skip(1){
+            let id=new_id();
+            self.zones.push(Zone{id,poly:ring,spec:original.spec.clone()});
+            self.multi.push(id);
+        }
+        self.dirty=true;
+        Ok(self.multi.len())
     }
 }
