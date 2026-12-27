@@ -1,3 +1,5 @@
+#[path="fixtures.rs"] mod fixtures;
+pub use fixtures::seed_benchmark;
 #[path="workspace.rs"]
 mod workspace;
 pub use workspace::Desk;

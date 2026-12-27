@@ -1,0 +1,23 @@
+name: Engine benchmark
+on:
+  push:
+    branches: [feature/09-performance-engine]
+    paths: ['native/src/fixtures.rs', '.github/workflows/engine-bench.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_TEST_OPT_LEVEL: 1
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev libxkbcommon-dev libxi-dev libx11-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo test --manifest-path native/Cargo.toml --locked engine_load -- --ignored --nocapture

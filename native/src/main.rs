@@ -179,6 +179,13 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         bevy::pbr::ShadowFilteringMethod::Gaussian,
         (rendering::DrawingSettings::default(),rendering::MapPass::default()),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
+    if let Some(n)=std::env::args().find_map(|s|s.strip_prefix("--benchmark=")?.parse::<usize>().ok()).filter(|n|[1000,10000,50000].contains(n)){
+        orbit.distance=seed_benchmark(&mut plan,n)*1.4;
+        orbit.target=Vec3::ZERO;
+        atlas.locked=Some(Scale::Plan);
+        project.autosave=false;
+        return;
+    }
     if std::env::args().any(|a|a=="--landscape-demo"){
         seed_landscape(&mut plan,&mut streets);
         orbit.distance=38.;orbit.pitch=0.83;orbit.target=Vec3::ZERO;
