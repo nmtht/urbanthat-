@@ -5,6 +5,8 @@ pub struct NetworkStats {
     pub nodes: usize,
     pub edges: usize,
     pub components: usize,
+    pub ends: usize,
+    pub branches: usize,
     pub structures_connected: usize,
 }
 #[derive(Clone, Copy)]
@@ -131,6 +133,14 @@ pub fn build_network(
                     if let Some((u, v)) = super::streets::junction_contact(s.a, s.b, t.a, t.b) {
                         splits[i].push(u);
                         splits[j].push(v);
+                        // Overlapping segments can share two boundaries. Split both axes at each.
+                        for (a,b,other,idx) in [(s.a,s.b,[t.a,t.b],i),(t.a,t.b,[s.a,s.b],j)] {
+                            let d=b-a;
+                            for p in other {
+                                let f=(p-a).dot(d)/d.length_squared();
+                                if f>0. && f<1. && p.distance(a+d*f)<0.35 {splits[idx].push(f);}
+                            }
+                        }
                     }
                 }
                 bucket.push(i);
@@ -209,7 +219,17 @@ pub fn build_network(
         .map(|i| root(&mut parent, i))
         .collect::<HashSet<_>>()
         .len();
+    let mut degree=vec![0usize;graph.nodes.len()];
+    let mut pairs=HashSet::new();
+    for e in &graph.edges {
+        if pairs.insert((e.start.min(e.end),e.start.max(e.end))) {
+            degree[e.start]+=1;
+            degree[e.end]+=1;
+        }
+    }
     graph.stats = NetworkStats {
+        ends: degree.iter().filter(|&&d| d==1).count(),
+        branches: degree.iter().filter(|&&d| d>=3).count(),
         nodes: graph.nodes.len(),
         edges: graph.edges.len(),
         components,
