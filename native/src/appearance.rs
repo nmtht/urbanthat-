@@ -257,6 +257,21 @@ impl Appearance {
 mod tests {
     use super::*;
     #[test]
+    fn density_migrates_and_round_trips() {
+        let mut app = Appearance::default();
+        app.preferences = serde_json::from_str(r#"{"mirror":true}"#).unwrap();
+        let ctx = egui::Context::default();
+        app.apply(&ctx);
+        assert_eq!(ctx.style().spacing.interact_size.y, 28.);
+        app.preferences.compact = true;
+        let json = serde_json::to_string(&app.preferences).unwrap();
+        app.preferences = serde_json::from_str(&json).unwrap();
+        app.apply(&ctx);
+        assert!(app.preferences.mirror);
+        assert_eq!(ctx.style().spacing.interact_size.y, 24.);
+    }
+
+    #[test]
     fn surfaces_and_accent() {
         let ctx = egui::Context::default();
         let mut app = Appearance::default();

@@ -854,6 +854,20 @@ mod tests {
         assert_eq!(Access.target(Architecture), Map);
     }
     #[test]
+    fn ranked_results_follow_command_destinations() {
+        assert!(results("  BRIDGE ", Map, false)[0].0 == Plan(PlanTool::Bridge));
+        assert!(results("МОСТ", Streets, true).iter().any(|c| c.0 == Plan(PlanTool::Bridge)));
+        assert!(results("Bridge", Map, true).iter().all(|c| c.0 != Plan(PlanTool::Bridge)));
+        assert!(results("", Site, false).iter().all(|c| c.0 != Remove));
+        assert!(results("no_such_tool", Site, false).is_empty());
+        for desk in [Site, Streets, Zones, Architecture, Map, Analytics, Territory] {
+            let hits = results("", desk, true);
+            assert!(!hits.is_empty());
+            assert!(hits.iter().all(|c| c.0.target(desk) == desk));
+        }
+    }
+
+    #[test]
     fn drag_limits() {
         assert_eq!(target(-1., 3.2, 90.), 3.2);
         assert_eq!(target(2., 0., 10.), 10.);

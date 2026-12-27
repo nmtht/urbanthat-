@@ -1,7 +1,7 @@
 name: Native stability
 on:
   push:
-    branches: [feature/13-roads-mobility, feature/12-architecture, feature/11-urban-generator, feature/10-precision-editor, feature/08-core-stability, feature/09-performance-engine, main]
+    branches: [feature/13a-ui-ux, feature/13-roads-mobility, feature/12-architecture, feature/11-urban-generator, feature/10-precision-editor, feature/08-core-stability, feature/09-performance-engine, main]
   pull_request:
     paths: ['native/**', '.github/workflows/native-stability.yml']
   workflow_dispatch:
