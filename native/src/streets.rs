@@ -508,6 +508,10 @@ impl StreetEditor {
         }
         ui.separator();
         ui.label("Corner radii");
+        ui.small("Automatic uses the smaller street radius. Override one corner below.");
+        if ui.add_enabled(!edit.corners.is_empty(),egui::Button::new("Reset all radii")).clicked(){
+            edit.corners.clear();changed=true;
+        }
         for (arm, next) in arms.iter().zip(arms.iter().cycle().skip(1)) {
             let (Some(from),Some(to)) = (arm.key,next.key) else { continue };
             let Some(turn) = CornerGeometry::new(arm,next,arm.outer,next.outer) else { continue };
@@ -524,7 +528,7 @@ impl StreetEditor {
                     edit.set_radius(from,to,override_radius.then_some(value));
                     changed = true;
                 }
-                if override_radius && turn.required_reach(value) > 65.0 {
+                if turn.required_reach(if override_radius {value} else {automatic}) > 65.0 {
                     ui.small("Radius is limited by the angle and available junction depth.");
                 }
             });
@@ -571,8 +575,9 @@ impl CornerGeometry {
         let tangent = self.origin + self.a*(radius/half_angle.tan());
         let from = (tangent-center).y.atan2((tangent-center).x);
         let sweep = self.angle - std::f32::consts::PI;
-        for i in 0..=12 {
-            let theta = from + sweep*i as f32/12.0;
+        let segments=(sweep.abs()/(2.*(1.-0.025/radius).clamp(-1.,1.).acos()).max(0.01)).ceil().clamp(3.,48.) as usize;
+        for i in 0..=segments {
+            let theta = from + sweep*i as f32/segments as f32;
             points.push(node + center + Vec2::new(theta.cos(),theta.sin())*radius);
         }
         true
@@ -580,7 +585,8 @@ impl CornerGeometry {
 }
 
 fn corner_override(node: &Junction, from: &Arm, to: &Arm) -> Option<f32> {
-    node.edit.as_ref()?.radius(from.key?,to.key?)
+    node.edit.as_ref().and_then(|edit|edit.radius(from.key?,to.key?))
+        .or_else(||Some(from.radius.min(to.radius)).filter(|r|*r>0.05))
 }
 
 fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
