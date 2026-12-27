@@ -87,3 +87,28 @@ impl Wall {
         }
     }
 }
+
+impl Wall {
+    pub fn shop(&self, parts:&mut Parts, len:f32, height:f32, entry:bool, retail:bool) {
+        if len<2.4 || height<2.35 {return}
+        let h=(height-0.24).min(3.6);
+        if retail {
+            let count=(len/2.5).ceil().min(100.) as usize;
+            self.solid(&mut parts.glass,[0.14,len-0.14],[0.2,h],[0.025,0.07]);
+            for i in 0..=count {
+                let x=0.14+(len-0.28)*i as f32/count as f32;
+                self.solid(&mut parts.trim,[x-0.05,x+0.05],[0.16,h],[0.07,0.13]);
+            }
+            self.solid(&mut parts.trim,[0.,len],[h,h+0.19],[0.,0.17]);
+        }
+        if entry {
+            let x=len*0.5;
+            let head=h.min(2.45);
+            self.solid(&mut parts.glass,[x-0.9,x+0.9],[0.,head],[0.14,0.16]);
+            for q in [x-0.9,x,x+0.9] {
+                self.solid(&mut parts.trim,[q-0.04,q+0.04],[0.,head],[0.16,0.24]);
+            }
+            self.solid(&mut parts.trim,[x-1.18,x+1.18],[head,head+0.14],[0.,1.4]);
+        }
+    }
+}

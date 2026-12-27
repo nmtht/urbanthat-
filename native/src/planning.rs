@@ -976,6 +976,10 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
     let tiles=((mid.x/120.).floor() as i32,(mid.y/120.).floor() as i32);
     for (index,ring) in std::iter::once(b.footprint.exterior()).chain(b.footprint.interiors()).enumerate() {
         let points=ring_points(ring);
+        let front=(0..points.len()).max_by(|&i,&j|{
+            let span=|n:usize|points[n].distance_squared(points[(n+1)%points.len()]);
+            span(i).total_cmp(&span(j))
+        });
         let area:f32=(0..points.len()).map(|i|points[i].perp_dot(points[(i+1)%points.len()])).sum();
         let sign=if (area>0.)==(index==0){1.}else{-1.};
         for i in 0..points.len() {
@@ -1002,7 +1006,10 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
                 let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
                 let repeats=spec.architecture.bays(len,bay);
                 let face=architecture::Wall{origin:at(0.,0.,0.),along:tangent,out:normal};
-                if spec.architecture.pitch>0. && top-bottom>1.8 && len>=1.8 && repeats<=120. {
+                if k==0 && index==0 && spec.architecture.frontage>0 {
+                    face.shop(&mut parts,len,top,Some(i)==front,spec.architecture.frontage==2);
+                }
+                if !(k==0 && spec.architecture.frontage>0) && spec.architecture.pitch>0. && top-bottom>1.8 && len>=1.8 && repeats<=120. {
                     let (_,sill,half)=crate::facade::opening(id,glazing);
                     let width=len/repeats;
                     for j in 0..repeats as usize {
