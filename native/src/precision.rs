@@ -52,6 +52,8 @@ impl Planning {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) measuring:bool,
+    pub(super) ruler:Vec<Vec2>,
     pub(super) offset:f32,
     pub(super) split:Vec2,
     pub(super) direction:f32,
@@ -89,6 +91,7 @@ impl Planning {
             self.numeric(ui,s,&mut panel);
             self.vertex_ui(ui,s,&mut panel);
             self.boolean_ui(ui,s,&mut panel);
+            self.ruler_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
         panel.open=open;
@@ -306,5 +309,45 @@ impl Planning {
         }
         self.dirty=true;
         Ok(self.multi.len())
+    }
+}
+
+fn measures(v:&[Vec2],closed:bool)->(f32,Option<f64>,Option<f32>){
+    let mut length=v.windows(2).map(|w|w[0].distance(w[1])).sum::<f32>();
+    let n=v.len();
+    let area=if closed && n>=3 {
+        length+=v[n-1].distance(v[0]);
+        Some(poly(v).unsigned_area())
+    }else{None};
+    let angle=if n>=3{
+        let a=v[n-3]-v[n-2];
+        let b=v[n-1]-v[n-2];
+        (a.length()>0.001&&b.length()>0.001).then(||a.perp_dot(b).abs().atan2(a.dot(b)).to_degrees())
+    }else{None};
+    (length,area,angle)
+}
+
+impl Planning {
+    fn ruler_ui(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
+        ui.collapsing("Measure · horizontal",|ui|{
+            if ui.toggle_value(&mut t.measuring,"Pick points · Esc ends").clicked() && t.measuring{
+                self.set_tool(PlanTool::Select);s.cancel_edit();t.ruler.clear();
+            }
+            ui.horizontal(|ui|{
+                if ui.button("Back").clicked(){t.ruler.pop();}
+                if ui.button("Clear").clicked(){t.ruler.clear();t.measuring=false;}
+            });
+            let custom=t.measuring||!t.ruler.is_empty();
+            let v=if custom{t.ruler.clone()}else{self.vertices(s)};
+            if v.len()<2 {ui.small("Select geometry or click two or more points.");return}
+            let closed=if custom{simple_ring(&v)}else{matches!(self.selected,Some(Pick::Zone(_)|Pick::Boundary|Pick::Building(_)|Pick::Parking(_)))};
+            let (len,area,angle)=measures(&v,closed);
+            let d=v[v.len()-1]-v[v.len()-2];
+            ui.monospace(format!("Last {:.3} m · {:.2}°",d.length(),d.y.atan2(d.x).to_degrees()));
+            if let Some(a)=area{
+                ui.monospace(format!("Perimeter {len:.3} m · {a:.2} m²"));
+            }else{ui.monospace(format!("Length {len:.3} m"));}
+            if let Some(a)=angle{ui.monospace(format!("Last corner {a:.2}°"));}
+        });
     }
 }

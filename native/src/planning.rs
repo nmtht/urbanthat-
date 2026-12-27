@@ -328,6 +328,19 @@ fn stop_location(p:Vec2,mode:u8,streets:&StreetEditor)->Option<(Vec2,Vec2)>{
 pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>){
     if import.publishing{return}
     if atlas.desk==Desk::Analytics || (atlas.desk==Desk::Territory && !atlas.browser.editing()) ||(atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click(){return}let plan=&mut *plan;let streets=&mut *streets;
+    if plan.precision.open && plan.precision.measuring && plan.tool==PlanTool::Select{
+        if keys.just_pressed(KeyCode::Escape){plan.precision.measuring=false;return}
+        if streets.ui_blocked {plan.hover=None;return}
+        plan.hover=window.get_single().ok().and_then(|w|w.cursor_position()).and_then(|p|{
+            let (cam,t)=camera.get_single().ok()?;
+            let ray=cam.viewport_to_world(t,p).ok()?;
+            atlas.pointer(&import,ray.origin,*ray.direction)
+        }).map(|q|plan.precise(q,streets,None,true));
+        if mouse.just_pressed(MouseButton::Left){
+            if let Some(p)=plan.hover{plan.precision.ruler.push(p);}
+        }
+        return
+    }
     if !streets.keyboard_blocked{
         if keys.just_pressed(KeyCode::KeyV)&&!keys.pressed(KeyCode::SuperLeft)&&!keys.pressed(KeyCode::SuperRight)&&!keys.pressed(KeyCode::ControlLeft)&&!keys.pressed(KeyCode::ControlRight){plan.set_tool(PlanTool::Select);streets.draft.clear();}
         if !matches!(atlas.desk,Desk::Analytics|Desk::Architecture){if keys.just_pressed(KeyCode::KeyM){plan.set_tool(PlanTool::Vertex);streets.draft.clear();}}
@@ -403,6 +416,11 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
 }
 pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos,import:Res<ImportState>){
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
+    if plan.precision.open{
+        let mut points=plan.precision.ruler.clone();
+        if plan.precision.measuring{points.extend(plan.hover);}
+        for w in points.windows(2){projection::line(&mut gizmos,&import,v(w[0]),v(w[1]),Color::srgb(1.,0.4,0.1));}
+    }
     if plan.boundary.len()>=3{for i in 0..plan.boundary.len(){projection::line(&mut gizmos,&import,v(plan.boundary[i]),v(plan.boundary[(i+1)%plan.boundary.len()]),c);}}
     if plan.tool==PlanTool::None{return}
     if let Some(Pick::Parking(index))=plan.selected {

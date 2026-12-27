@@ -347,6 +347,11 @@ impl Atlas {
             }
             paint.add(egui::Shape::line(line, Stroke::new(width, ink)));
         };
+        if plan.precision.open{
+            let mut ruler=plan.precision.ruler.clone();
+            if plan.precision.measuring{ruler.extend(plan.hover);}
+            path(&ruler,2.5,Ink::from_rgb(240,110,15),false);
+        }
         if visible(2) {
             for z in &plan.zones {
                 if theme == Theme::Land && z.spec.use_type == LandUse::Park {
