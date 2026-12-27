@@ -52,6 +52,10 @@ impl Planning {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) vertex:usize,
+    pub(super) target:Option<(u64,usize,Vec2)>,
+    pub(super) xy:Vec2,
+    pub(super) shift:Vec2,
     pub(super) open:bool,
     pub(super) point:Vec2,
     pub(super) length:f32,
@@ -80,6 +84,7 @@ impl Planning {
         egui::Window::new("Precision").open(&mut open).default_width(310.).resizable(true)
             .vscroll(true).show(ctx,|ui|{
             self.numeric(ui,s,&mut panel);
+            self.vertex_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
         panel.open=open;
@@ -141,5 +146,57 @@ impl Planning {
             if !closed && self.draft.len()==2{complete(self,s)}
         }
         t.point=q;
+    }
+}
+
+pub(super) fn simple_ring(p:&[Vec2])->bool{
+    valid(p) && (0..p.len()).all(|i|{
+        let a=p[i];
+        let b=p[(i+1)%p.len()];
+        if a.distance(b)<0.02{return false}
+        p.iter().enumerate().all(|(j,&q)|j==i||j==(i+1)%p.len()||crate::streets::closest(q,a,b).distance(q)>0.001)
+    })
+}
+
+impl Planning {
+    fn vertex_ui(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
+        let Some(pick)=self.selected else{return};
+        if !matches!(pick,Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary|Pick::Street(_)|Pick::Structure(_)){return}
+        let Some(id)=self.object_id(pick,s) else{return};
+        let mut v=self.vertices(s);
+        if v.len()<2{return}
+        let closed=matches!(pick,Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary);
+        let fixed=matches!(pick,Pick::Structure(_));
+        ui.collapsing("Vertices & edges",|ui|{
+            if self.is_locked(s){ui.label("Locked");return}
+            t.vertex=t.vertex.clamp(1,v.len());
+            ui.add(egui::Slider::new(&mut t.vertex,1..=v.len()).text("Vertex"));
+            let i=t.vertex-1;
+            if t.target!=Some((id,i,v[i])){t.target=Some((id,i,v[i]));t.xy=v[i];}
+            xy(ui,&mut t.xy);
+            let mut changed=false;
+            if ui.button("Set vertex").clicked(){v[i]=t.xy;changed=true}
+            if !fixed && !changed && v.len()>if closed{3}else{2} && ui.button("Delete vertex").clicked(){
+                v.remove(i);changed=true;
+            }
+            if !changed && (closed||i+1<v.len()){
+                let j=(i+1)%v.len();
+                ui.label(format!("Edge {} → {} · {:.3} m",i+1,j+1,v[i].distance(v[j])));
+                if !fixed && ui.button("Insert midpoint").clicked(){
+                    let mid=(v[i]+v[j])*0.5;
+                    v.insert(i+1,mid);t.vertex=i+2;changed=true;
+                }else{
+                    ui.small("Move both endpoints by ΔX / ΔZ");
+                    xy(ui,&mut t.shift);
+                    if ui.button("Move edge").clicked(){v[i]+=t.shift;v[j]+=t.shift;changed=true;}
+                }
+            }
+            if changed{
+                if v.iter().any(|q|!q.is_finite()||q.abs().max_element()>1e7)||(closed&&!simple_ring(&v)){
+                    self.notice="Invalid edit. Original preserved.".into();return
+                }
+                self.apply_vertices(s,v);
+            }
+        });
     }
 }

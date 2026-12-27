@@ -215,7 +215,7 @@ impl Planning{
         match self.selected{
             Some(Pick::Street(i))=>{if points.len()<2||points.windows(2).any(|w|w[0].distance(w[1])<0.15){self.notice="Street vertices must be distinct.".into();return}if i>=streets.streets.len(){return}let old=streets.streets[i].points.clone();for (a,b) in [(old[0],points[0]),(*old.last().unwrap(),*points.last().unwrap())]{for s in &mut self.structures{if self.locked.contains(&s.id){continue}if s.a.distance(a)<0.35&&b.distance(s.b)>=10.{s.a=b;}if s.b.distance(a)<0.35&&b.distance(s.a)>=10.{s.b=b;}}}streets.checkpoint();streets.streets[i].points=points;streets.dirty=true;},
             Some(Pick::Structure(i))=>{if points.len()!=2||points[0].distance(points[1])<10.{self.notice="Structure must be at least 10 m long.".into();return}self.move_structure(i,points[0],points[1],streets);},
-            Some(Pick::Zone(i))=>{if !valid(&points){self.notice="Invalid polygon; change rejected.".into();return}self.zones[i].poly=points;},
+            Some(Pick::Zone(i))=>{if !precision::simple_ring(&points){self.notice="Invalid polygon; change rejected.".into();return}self.zones[i].poly=points;},
             Some(Pick::Parking(i))=>{if !valid(&points){self.notice="Invalid polygon; change rejected.".into();return}self.parking[i]=points;},
             Some(Pick::Boundary)=>{if !valid(&points){self.notice="Invalid boundary; change rejected.".into();return}self.boundary=points;},
             Some(Pick::Stop(i))=>{if let Some((q,_))=stop_location(points[0],self.stops[i].mode,streets){self.stops[i].p=q;}else{self.notice="Stop needs a compatible road or track.".into();return}},
@@ -253,9 +253,9 @@ pub(crate) fn valid(p:&[Vec2])->bool{
     for i in 0..p.len(){for j in i+1..p.len(){if j==i+1||(i==0&&j==p.len()-1){continue}if super::streets::crossing(p[i],p[(i+1)%p.len()],p[j],p[(j+1)%p.len()]).is_some(){return false}}}true
 }
 fn complete(plan:&mut Planning,streets:&StreetEditor){
-    let mut p=std::mem::take(&mut plan.draft);p.dedup_by(|a,b|a.distance(*b)<0.2);
+    let mut p=plan.draft.clone();p.dedup_by(|a,b|a.distance(*b)<0.2);
     match plan.tool{
-        PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>{if !valid(&p){plan.notice="Invalid polygon: use at least 3 non-crossing points.".into();return}if plan.tool==PlanTool::Boundary{plan.boundary=p;plan.selected=Some(Pick::Boundary);}else if plan.tool==PlanTool::Zone{plan.zones.push(Zone{id:new_id(),poly:p,spec:plan.spec.clone()});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.parking_ids.push(new_id());plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
+        PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>{if !precision::simple_ring(&p){plan.notice="Invalid polygon: use at least 3 non-crossing points.".into();return}if plan.tool==PlanTool::Boundary{plan.boundary=p;plan.selected=Some(Pick::Boundary);}else if plan.tool==PlanTool::Zone{plan.zones.push(Zone{id:new_id(),poly:p,spec:plan.spec.clone()});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.parking_ids.push(new_id());plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
         PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}plan.structures.push(Structure{id:new_id(),a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:Profile{section:None,..streets.default_profile.clone()},span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
         _=>return
     }plan.dirty=true;plan.notice="Geometry created".into();plan.set_tool(PlanTool::Select);
