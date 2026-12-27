@@ -208,7 +208,7 @@ pub(super) fn roof_details(
     if spec.parapet > 0.01 {
         rim(&b.footprint, b.height, spec.parapet.min(1.5), &mut stone);
     }
-    if spec.rooftop_plant {
+    if spec.rooftop_plant || spec.architecture.technical {
         let axis = b
             .footprint
             .exterior()
@@ -223,6 +223,16 @@ pub(super) fn roof_details(
         if let Some(q) = plant_site(&local, b.count) {
             let start = stone.positions.len();
             let root = Vec3::new(q.x, b.height, q.y);
+            if spec.architecture.technical {
+                // Screened mechanical level within the tested 7 x 5 m clearance.
+                stone.add(root + Vec3::Y*1.35, Vec3::new(6.,2.7,4.));
+                metal.add(root + Vec3::Y*2.78, Vec3::new(6.3,0.16,4.3));
+                for side in [-2.04,2.04] {
+                    for i in 0..8 {
+                        metal.add(root + Vec3::new(0.,0.6+i as f32*0.23,side),Vec3::new(5.4,0.12,0.14));
+                    }
+                }
+            } else {
             // Access core, folded cap, door, twin ventilation cabinets and grilles.
             stone.add(root + Vec3::new(-1., 1.15, 0.), Vec3::new(2.8, 2.3, 3.));
             metal.add(root + Vec3::new(-1., 2.36, 0.), Vec3::new(3., 0.12, 3.2));
@@ -235,6 +245,7 @@ pub(super) fn roof_details(
                         Vec3::new(0.075, 0.06, 1.14),
                     );
                 }
+            }
             }
             for (batch, offset) in [(&mut stone, start), (&mut metal, 0)] {
                 for point in &mut batch.positions[offset..] {
