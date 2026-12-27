@@ -11,6 +11,7 @@ pub enum Form {
     Twin,
     Court,
     Crown,
+    Triple,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -109,6 +110,11 @@ pub(super) fn tiers(b: &BuildingRecord, s: Composition) -> Vec<Tier> {
                     Vec2::new(mid.x + gap, z.y + 1.),
                 )
             }
+            Form::Triple => {
+                let x=a.x+span.x/3.;
+                let half=d.x*0.16;
+                rect(Vec2::new(x-half,a.y-1.),Vec2::new(x+half,z.y+1.))
+            }
             Form::Crown => {
                 let r = d.min_element() * 0.65;
                 poly(&[
@@ -123,8 +129,13 @@ pub(super) fn tiers(b: &BuildingRecord, s: Composition) -> Vec<Tier> {
                 ])
             }
         };
-        let mask = MultiPolygon(vec![mask]);
-        let next = if matches!(s.form, Form::Twin | Form::Court) {
+        let mut mask = MultiPolygon(vec![mask]);
+        if s.form==Form::Triple {
+            let x=z.x-span.x/3.;
+            let half=d.x*0.16;
+            mask.0.push(rect(Vec2::new(x-half,a.y-1.),Vec2::new(x+half,z.y+1.)));
+        }
+        let next = if matches!(s.form, Form::Twin | Form::Court | Form::Triple) {
             prev.difference(&mask)
         } else {
             prev.intersection(&mask)
@@ -136,6 +147,7 @@ pub(super) fn tiers(b: &BuildingRecord, s: Composition) -> Vec<Tier> {
                 p.unsigned_area() < 18.
                     || !bounds(p).is_some_and(|(l, h)| (h - l).min_element() >= 3.)
             })
+            || (s.form == Form::Triple && next.0.len()!=3)
             || (s.form == Form::Twin && next.0.len() != 2)
             || prev.unsigned_area() - next.unsigned_area() < 0.1
         {
@@ -175,6 +187,7 @@ fn compare(ui: &mut egui::Ui, b: &BuildingRecord, s: &mut Composition) -> bool {
         (Form::Terrace, "Stepped terraces"),
         (Form::Podium, "Podium + tower"),
         (Form::Twin, "Twin volumes"),
+        (Form::Triple, "Shared podium + 3 towers"),
         (Form::Court, "Recessed court"),
         (Form::Crown, "Chamfered crown"),
     ] {
@@ -251,10 +264,11 @@ fn parameters(ui: &mut egui::Ui, b: &BuildingRecord, s: &mut Composition) -> boo
     changed
 }
 pub(super) const LIMIT: usize = 6;
-const CHOICES: [(Form, &str); 5] = [
+const CHOICES: [(Form, &str); 6] = [
     (Form::Terrace, "Stepped terraces"),
     (Form::Podium, "Podium + tower"),
     (Form::Twin, "Twin volumes"),
+        (Form::Triple, "Shared podium + 3 towers"),
     (Form::Court, "Recessed court"),
     (Form::Crown, "Chamfered crown"),
 ];

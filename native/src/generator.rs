@@ -53,7 +53,7 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
         ui.collapsing("Height & massing",|ui|{
             use massing::Form;
             ui.horizontal_wrapped(|ui|{
-                for (f,name) in [(Form::Block,"Block"),(Form::Podium,"Podium"),(Form::Terrace,"Terrace"),(Form::Twin,"Twin"),(Form::Crown,"Crown")]{
+                for (f,name) in [(Form::Block,"Block"),(Form::Podium,"Podium"),(Form::Terrace,"Terrace"),(Form::Twin,"Twin"),(Form::Triple,"Triple podium"),(Form::Crown,"Crown")]{
                     changed|=ui.selectable_value(&mut s.rules.form,f,name).changed();
                 }
             });
