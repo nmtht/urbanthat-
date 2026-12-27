@@ -81,9 +81,17 @@ struct Entry {
 #[derive(Default)]
 pub struct Tiles {
     entries:BTreeMap<Tile,Entry>,
+    materials:BTreeMap<Paint,Handle<StandardMaterial>>,
+    plinth:Option<Handle<StandardMaterial>>,
+    unit:Option<Handle<Mesh>>,
+    pending:usize,
 }
 
 impl Tiles {
+    pub(super) fn unit(&mut self, meshes:&mut Assets<Mesh>)->Handle<Mesh>{
+        self.unit.get_or_insert_with(||meshes.add(Cuboid::new(1.,1.,1.))).clone()
+    }
+
     pub(super) fn sync(&mut self,desired:Input,c:&mut Commands){
         self.entries.retain(|tile,entry|{
             if desired.contains_key(tile){return true}
@@ -108,9 +116,12 @@ impl Tiles {
                 bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {run()}).detach();
             }
         }
+        self.pending=self.entries.values().filter(|e|e.pending.is_some()).count();
+        if self.materials.len()>256 {self.materials.clear();}
     }
 
     pub(super) fn poll(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>){
+        if self.pending==0{return}
         let mut budget=if cfg!(test){usize::MAX}else{16};
         for entry in self.entries.values_mut(){
             let Some(rx)=&entry.pending else {continue};
@@ -121,12 +132,13 @@ impl Tiles {
                 Err(mpsc::TryRecvError::Disconnected)=>build(&entry.input),
             };
             entry.pending=None;
+            self.pending-=1;
             for id in entry.entities.drain(..){c.entity(id).despawn_recursive();}
             for ((rgb,r),batch) in output.surface{
-                let mat=material(a,rgb.map(|v|v as f32/255.),r as f32/255.);
+                let mat=self.materials.entry((rgb,r)).or_insert_with(||material(a,rgb.map(|v|v as f32/255.),r as f32/255.)).clone();
                 entry.entities.push(upload(batch,c,m,mat,false));
             }
-            let mat=a.add(StandardMaterial{base_color:Color::srgb(0.44,0.44,0.42),cull_mode:None,..default()});
+            let mat=self.plinth.get_or_insert_with(||a.add(StandardMaterial{base_color:Color::srgb(0.44,0.44,0.42),cull_mode:None,..default()})).clone();
             entry.entities.push(upload(output.base,c,m,mat,true));
             budget-=1;
             if budget==0 {break}

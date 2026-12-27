@@ -437,7 +437,9 @@ fn surface(p:&Polygon<f64>,y:f32)->Option<Mesh>{
     let uv=pts.iter().map(|p|[p.x/4.,p.y/4.]).collect::<Vec<_>>();let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,pts.iter().map(|p|[p.x,y,p.y]).collect::<Vec<_>>()).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,vec![[0.,1.,0.];pts.len()]).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(idx));let _=mesh.generate_tangents();Some(mesh)
 }
 fn flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
-fn box_at(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,pos:Vec3,size:Vec3){c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(size.x,size.y,size.z))),MeshMaterial3d(mat.clone()),Transform::from_translation(pos)));}
+fn box_at(c:&mut Commands,unit:&Handle<Mesh>,mat:&Handle<StandardMaterial>,pos:Vec3,size:Vec3){
+    c.spawn((PlanMesh,Mesh3d(unit.clone()),MeshMaterial3d(mat.clone()),Transform::from_translation(pos).with_scale(size)));
+}
 #[derive(Default)]
 struct BoxBatch{anchors:projection::BuildingAnchors,positions:Vec<[f32;3]>,normals:Vec<[f32;3]>,indices:Vec<u32>}
 impl BoxBatch{
@@ -1152,6 +1154,7 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
 pub fn rebuild_planning(mut tiles:Local<tiles::Tiles>,mut blocks:Local<blocks::Blocks>,mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,(With<PlanMesh>,Without<tiles::Resident>)>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
     let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{tiles.poll(&mut c,&mut m,&mut a);return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
+    let unit_box=tiles.unit(&mut m);
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
     if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
@@ -1259,11 +1262,11 @@ pub fn rebuild_planning(mut tiles:Local<tiles::Tiles>,mut blocks:Local<blocks::B
             if p.rail>0{for rail in [-0.7175,0.7175]{let o=side*p.rail_width()/4.+rail;spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,o,0.08,0.07,0.15,top);}}
         }
         let mut t=3.;while t+2.<len-3.{for lane in 1..p.lanes{let o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0&&o.abs()<p.rail_width()/2.{continue}spawn_section(&mut c,&mut m,&paint,s.a+dir*t,dir,2.,2,o,0.11,0.071,0.084,|x|top(t+x));}t+=7.;}
-        let spacing=s.span.max(6.);let mut t=spacing;while t<len-spacing/2.{let q=s.a+dir*t;let height=h(t)+0.12-s.deck;if height>1.{box_at(&mut c,&mut m,&roof,Vec3::new(q.x,height/2.,q.y),Vec3::new(s.pier_width,height,s.pier_width));}t+=spacing;}
+        let spacing=s.span.max(6.);let mut t=spacing;while t<len-spacing/2.{let q=s.a+dir*t;let height=h(t)+0.12-s.deck;if height>1.{box_at(&mut c,&unit_box,&roof,Vec3::new(q.x,height/2.,q.y),Vec3::new(s.pier_width,height,s.pier_width));}t+=spacing;}
         if s.style==1&&streets.quality>0{
             // Cable-stayed or truss-style conceptual superstructure.
             let tower_t=len/2.;let q=s.a+dir*tower_t;let base=h(tower_t)+0.12;let top=Vec3::new(q.x,base+if s.style==1{12.}else{6.},q.y);
-            box_at(&mut c,&mut m,&roof,Vec3::new(q.x,(top.y+base)/2.,q.y),Vec3::new(0.8,top.y-base,0.8));
+            box_at(&mut c,&unit_box,&roof,Vec3::new(q.x,(top.y+base)/2.,q.y),Vec3::new(0.8,top.y-base,0.8));
             for f in [0.20,0.32,0.68,0.80]{let t=len*f;let p=s.a+dir*t;let end=Vec3::new(p.x,h(t)+0.12,p.y);let v=top-end;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.12,0.12,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((top+end)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}
         }
         if s.style==2&&streets.quality>0{
@@ -1280,9 +1283,9 @@ pub fn rebuild_planning(mut tiles:Local<tiles::Tiles>,mut blocks:Local<blocks::B
     for stop in &plan.stops{
         let Some((q,dir))=stop_location(stop.p,stop.mode,&streets)else{continue};if boundary.as_ref().is_none_or(|b|b.contains(&geo::Point::new(q.x as f64,q.y as f64))){metrics.stops+=1;}
         let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let n=Vec2::new(-dir.y,dir.x);let half_width=match stop.mode{2=>0.75,3=>1.0,_=>1.5};let platform=poly(&[q-dir*half-n*half_width,q+dir*half-n*half_width,q+dir*half+n*half_width,q-dir*half+n*half_width]);flat(&mut c,&mut m,&platform,0.18,&paint);
-        if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{let p=q+dir*x+n*(half_width*0.6);box_at(&mut c,&mut m,&roof,Vec3::new(p.x,1.45,p.y),Vec3::new(0.12,2.9,0.12));}c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new((2.*half_width-0.1).max(0.5),0.16,8.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.9,q.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}
+        if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{let p=q+dir*x+n*(half_width*0.6);box_at(&mut c,&unit_box,&roof,Vec3::new(p.x,1.45,p.y),Vec3::new(0.12,2.9,0.12));}c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new((2.*half_width-0.1).max(0.5),0.16,8.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.9,q.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}
         if streets.quality==2&&stop.shelter{let center=Vec3::new(q.x,0.,q.y);let bench=q-n*half_width*0.45;let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));c.spawn((PlanMesh,DetailLod::near(center,180.),Mesh3d(m.add(Cuboid::new(0.45,0.12,3.2))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bench.x,0.65,bench.y).with_rotation(rot)));let bin=q+dir*3.;c.spawn((PlanMesh,DetailLod::near(center,160.),Mesh3d(m.add(Cylinder::new(0.24,0.8))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bin.x,0.58,bin.y)));}
-        if streets.quality>0 {let pole=q-dir*(half-1.);box_at(&mut c,&mut m,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));}
+        if streets.quality>0 {let pole=q-dir*(half-1.);box_at(&mut c,&unit_box,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));}
         obstacles.push(platform);
     }
     for b in plan.pinned.values(){if !b.imported&&!plan.deleted_buildings.contains(&b.key){obstacles.push(b.footprint.clone());fire_blockers.push(b.footprint.clone());let mut appearance=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));appearance.floors.resize(b.count,b.kind);render_building(b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);plan.buildings.push(b.clone());}}
