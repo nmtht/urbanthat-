@@ -52,7 +52,7 @@ pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
 }
 pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
     let mut changed = false;
-    section(ui, "STREET NETWORK");
+    section(ui, "1 · Direction & speed");
     egui::ComboBox::from_id_salt("road_class")
         .selected_text(profile.road_class.label())
         .show_ui(ui, |ui| {
@@ -74,10 +74,10 @@ pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
         profile.speed_limit_kph = (speed > 0).then_some(speed);
         changed = true;
     }
-    section(ui, "CROSS-SECTION");
+    section(ui, "2 · Street width & bands");
     if let Some(cross_section) = &mut profile.section {
         changed |= edit_cross_section(ui, cross_section);
-        section(ui, "DETAILS");
+        section(ui, "3 · Corners & lighting");
         changed |= ui.add(egui::Slider::new(&mut profile.radius, 2.0..=15.0)
             .suffix(" m").text("Corner radius")).changed();
         changed |= ui.checkbox(&mut profile.lamps, "Street lighting").changed();
@@ -112,6 +112,24 @@ fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
     ui.small("Left and right face from the start of the street toward its end.");
     let mut count = section.len();
     let mut changed = false;
+    ui.collapsing("Fit to right-of-way",|ui|{
+        let [lo,hi]=section.bounds();
+        let id=ui.id().with(("width",section.bands().next().map(|b|b.id)));
+        let mut target=ui.data(|d|d.get_temp::<f32>(id)).unwrap_or(hi-lo);
+        ui.add(egui::DragValue::new(&mut target).speed(0.1).range(1.0..=500.).suffix(" m"));
+        ui.data_mut(|d|d.insert_temp(id,target));
+        let mut preview=section.clone();
+        let fits=preview.fit_travel(target);
+        if fits {
+            let w=preview.bands().find(|b|b.kind==BandKind::Travel).unwrap().width;
+            ui.small(format!("Travel lanes → {w:.2} m each. Other widths stay fixed."));
+            if ui.button("Apply lane widths").clicked(){*section=preview;changed=true;}
+        } else {ui.small("Add travel lanes or increase available width.");}
+        if ui.button("Mirror street").on_hover_text("Swap edges and reverse central bands. Traffic direction stays unchanged.").clicked(){
+            std::mem::swap(&mut section.left,&mut section.right);
+            section.center.reverse();changed=true;
+        }
+    });
     for (name, bands) in [
         ("Left · axis to edge", &mut section.left),
         ("Center · left to right", &mut section.center),

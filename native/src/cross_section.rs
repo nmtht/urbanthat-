@@ -284,3 +284,16 @@ pub fn parse_speed_limit(value: &str) -> Option<u16> {
     let speed = (number.trim().parse::<f32>().ok()? * factor).round();
     (1.0..=200.0).contains(&speed).then_some(speed as u16)
 }
+
+impl CrossSection {
+    pub fn fit_travel(&mut self, target:f32)->bool {
+        let lanes=self.bands().filter(|b|b.kind==BandKind::Travel).count();
+        let fixed:f32=self.bands().filter(|b|b.kind!=BandKind::Travel).map(|b|b.width).sum();
+        let width=(target-fixed)/lanes.max(1) as f32;
+        if lanes==0 || !(0.25..=100.).contains(&width) {return false}
+        for b in self.left.iter_mut().chain(&mut self.center).chain(&mut self.right) {
+            if b.kind==BandKind::Travel {b.width=width;}
+        }
+        true
+    }
+}
