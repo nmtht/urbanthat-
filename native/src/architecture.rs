@@ -144,3 +144,39 @@ impl Architecture {
             perceptual_roughness:rough, metallic:metal, ..default()}
     }
 }
+
+pub fn controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool {
+    let mut changed=false;
+    ui.collapsing("Architecture · Building system",|ui|{
+        ui.label("Apply type · keeps floor-specific facade overrides");
+        ui.horizontal_wrapped(|ui|{
+            for (i,label) in TYPES.iter().enumerate() {
+                if ui.button(*label).clicked(){preset(b,i);changed=true;}
+            }
+        });
+        let cfg=&mut b.architecture;
+        ui.label("Street view · High quality · atlas systems 01–15");
+        let mut custom=cfg.pitch>0.;
+        if ui.checkbox(&mut custom,"Custom window rhythm").changed(){
+            cfg.pitch=if custom {3.2} else {0.};changed=true;
+        }
+        if custom {changed|=ui.add(egui::Slider::new(&mut cfg.pitch,1.8..=6.).text("Bay m")).changed();}
+        let mut choose=|ui:&mut egui::Ui,value:&mut u8,labels:&[&str]|{
+            ui.horizontal_wrapped(|ui|{
+                for (i,label) in labels.iter().enumerate(){
+                    changed|=ui.selectable_value(value,i as u8,*label).changed();
+                }
+            });
+        };
+        choose(ui,&mut cfg.projection,&["Auto","Balcony","Loggia","Bay window"]);
+        choose(ui,&mut cfg.frontage,&["Original","Entrance","Storefront"]);
+        choose(ui,&mut cfg.finish,&["Stone","Graphite","Aluminium","Bronze"]);
+        if cfg.projection!=0 {
+            changed|=ui.checkbox(&mut b.balconies,"Enable residential projections").changed();
+            changed|=ui.add(egui::Slider::new(&mut cfg.depth,0.4..=1.8).text("Depth m")).changed();
+        }
+        changed|=ui.checkbox(&mut cfg.technical,"Mechanical penthouse").changed();
+        if ui.button("Reset architectural overrides").clicked(){*cfg=Architecture::default();changed=true;}
+    });
+    changed
+}

@@ -55,6 +55,7 @@ pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
             changed |= ui.selectable_value(&mut b.proposal,role,label).changed();
         }
     });
+    changed |= crate::planning::architecture::controls(ui,b);
     changed |= facade_controls(ui,b);
     changed|=ui.checkbox(&mut b.green_roof,"Green roof").changed();changed|=ui.checkbox(&mut b.balconies,"Balconies").changed();changed|=ui.add(egui::Slider::new(&mut b.glazing,0.2..=0.85).text("Glazing ratio")).changed();
     ui.collapsing("Openings & roof · High", |ui| {
