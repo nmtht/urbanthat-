@@ -316,3 +316,41 @@ fn shift_keeps_edit_but_split_does_not(){
     assert_eq!(list.get(&building_key(&shifted,false)),Some(&99));
     assert!(matches(&[b],&[(rect(Vec2::ZERO,Vec2::new(16.,20.)),320.),(rect(Vec2::new(16.,0.),Vec2::splat(20.)),80.)]).is_empty());
 }
+
+pub(super) fn issues(m:&ZoneMetrics,s:&ZoneSpec)->Vec<String>{
+    let mut notes=Vec::new();
+    if m.invalid{return vec!["Invalid polygon. Repair vertices.".into()]}
+    if m.overlap>0.01{notes.push(format!("Overlap: {:.1} m² allocated elsewhere. Check priority.",m.overlap));}
+    if m.pin_conflicts>0{notes.push(format!("{} pinned objects conflict with boundary, obstacles or height.",m.pin_conflicts));}
+    if m.unmatched>0{notes.push(format!("{} edits could not be matched. Undo to review.",m.unmatched));}
+    if m.net<=0.01{notes.push("No usable area. Check boundary and obstacles.".into());return notes}
+    let green=m.net*f64::from(s.green);
+    if green-m.green>0.1{notes.push(format!("Green deficit {:.1} m² after paths and courts.",green-m.green));}
+    if s.use_type==LandUse::Park{return notes}
+    let cap=m.net*f64::from(s.coverage.min(1.-s.green));
+    if m.footprint>cap+0.1{notes.push(format!("Excess footprint {:.1} m². Review pins.",m.footprint-cap));}
+    let mut floors=capacity(m,s).3;
+    if housing(s){floors=floors.min(s.rules.house_floors as f64);}
+    let target=m.gross*f64::from(s.far);
+    if target>cap*floors+0.1{
+        notes.push(format!("Target FAR {:.2} exceeds theoretical {:.2}. Check coverage, green and height.",s.far,cap*floors/m.gross.max(0.01)));
+    }
+    if m.floor>target+0.1{notes.push(format!("Over target by {:.0} m². Review pins.",m.floor-target));}
+    if target-m.floor>1.{notes.push(format!("Unbuilt {:.0} m². Check parcels, setbacks and floor steps.",target-m.floor));}
+    if m.fire_unconnected>0{notes.push(format!("{} internal drives have no road connection.",m.fire_unconnected));}
+    if m.paths.len()<m.entrance_demand{notes.push(format!("{} buildings without a straight path to a drive.",m.entrance_demand-m.paths.len()));}
+    notes
+}
+
+pub(super) fn report(ui:&mut egui::Ui,m:&ZoneMetrics,s:&ZoneSpec){
+    ui.label(format!("{} parcels · {} entrance paths · {:.0} m² paved",m.parcels.len(),m.paths.len(),m.public_area));
+    if m.migrated>0{ui.label(format!("{} manual edits transferred",m.migrated));}
+    for note in issues(m,s){ui.colored_label(ui.visuals().warn_fg_color,note);}
+}
+
+#[test]
+fn unreachable_target_is_explained(){
+    let m=ZoneMetrics{net:10000.,gross:10000.,..default()};
+    let s=ZoneSpec{coverage:0.4,height:16.,floor:3.2,far:3.5,..default()};
+    assert!(issues(&m,&s).iter().any(|n|n.contains("theoretical 2.00")));
+}
