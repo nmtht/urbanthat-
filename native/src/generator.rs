@@ -5,6 +5,7 @@ use super::*;
 #[serde(default)]
 pub struct Rules {
     pub priority:i16,
+    pub landscape_gaps:bool,
     pub paths:bool,
     pub path_width:f32,
     pub house_width:f32,
@@ -23,7 +24,7 @@ pub struct Rules {
     pub rotation:f32,
 }
 impl Default for Rules {
-    fn default()->Self {Self{priority:0,paths:true,path_width:1.8,house_width:8.,house_depth:12.,house_floors:2,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,sectional:false,section_width:24.,divide:false,frontage:36.,depth:44.,rotation:0.}}
+    fn default()->Self {Self{priority:0,landscape_gaps:false,paths:true,path_width:1.8,house_width:8.,house_depth:12.,house_floors:2,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,sectional:false,section_width:24.,divide:false,frontage:36.,depth:44.,rotation:0.}}
 }
 
 pub(super) fn order(zones:&[Zone])->Vec<usize>{
@@ -36,6 +37,9 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     let mut changed=false;
     ui.group(|ui|{
         ui.strong("Urban Generator 2.0");
+        if s.morphology!=Morphology::Perimeter && s.use_type!=LandUse::Park{
+            changed|=ui.checkbox(&mut s.rules.landscape_gaps,"Plant unbuilt space between buildings").changed();
+        }
         changed|=ui.checkbox(&mut s.rules.paths,"Entrance paths to internal drives").changed();
         if s.rules.paths{
             changed|=ui.add(egui::Slider::new(&mut s.rules.path_width,1.2..=4.).text("Path width m")).changed();
@@ -369,6 +373,7 @@ pub fn demo(plan:&mut Planning,streets:&mut StreetEditor){
     for (i,form) in [Morphology::Perimeter,Morphology::Towers,Morphology::Hybrid,Morphology::Townhouse,Morphology::Detached,Morphology::Corridor].into_iter().enumerate(){
         let a=Vec2::new((i%3) as f32*140.-200.,(i/3) as f32*140.-130.);
         let mut spec=ZoneSpec{caption:form.name().into(),morphology:form,height:32.,far:1.6,green:0.18,..default()};
+        spec.rules.landscape_gaps=matches!(i,1|3|4);
         spec.rules.sectional=i==0;
         spec.rules.variation=if i==0{2}else{0};
         if i==1{spec.rules.form=massing::Form::Podium;}
@@ -430,4 +435,63 @@ fn generated_neighborhood_respects_budgets(){
         }
     }
     assert!(p.metrics.zones.iter().any(|m|!m.paths.is_empty()));
+}
+
+#[test]
+fn pin_does_not_change_zone_net(){
+    let mut p=Planning::default();
+    let mut s=StreetEditor::default();
+    demo(&mut p,&mut s);
+    let mut a=app(p,s);
+    a.update();
+    let mut p=a.world_mut().resource_mut::<Planning>();
+    let zone=p.zones[1].id;
+    let net=p.metrics.zones[1].net;
+    let pin=p.buildings.iter().find(|b|b.owner==Some(zone)).unwrap().clone();
+    let id=p.building_ids[&pin.key];
+    let key=pin.key;
+    p.pinned.insert(key,pin);
+    p.dirty=true;
+    a.update();
+    let p=a.world().resource::<Planning>();
+    assert!((p.metrics.zones[1].net-net).abs()<0.1);
+    assert_eq!(p.building_ids[&key],id);
+    assert_eq!(p.buildings.iter().filter(|b|b.key==key).count(),1);
+}
+
+#[test]
+fn retain_override_after_small_translation(){
+    let mut p=Planning::default();
+    let site=rect(Vec2::ZERO,Vec2::new(95.,80.));
+    p.zones.push(Zone{id:new_id(),poly:ring_points(site.exterior()),spec:ZoneSpec{
+        morphology:Morphology::Point,green:0.,auto_fire:false,..default()
+    }});
+    let mut a=app(p,StreetEditor::default());
+    a.update();
+    let mut p=a.world_mut().resource_mut::<Planning>();
+    let old=p.buildings[0].clone();
+    let id=p.building_ids[&old.key];
+    let mut manual=BuildingSpec::new(old.count,old.kind);
+    manual.style=4;
+    p.building_overrides.insert(old.key,manual);
+    p.locked.insert(id);
+    for v in &mut p.zones[0].poly{v.x+=0.25;}
+    p.dirty=true;
+    a.update();
+    let p=a.world().resource::<Planning>();
+    let key=p.buildings[0].key;
+    assert_ne!(key,old.key);
+    assert_eq!(p.building_overrides[&key].style,4);
+    assert_eq!(p.building_ids[&key],id);
+    assert!(p.locked.contains(&id));
+    assert_eq!(p.metrics.zones[0].migrated,1);
+}
+
+#[test]
+fn load_pre_generator_zone(){
+    let mut json=serde_json::to_value(ZoneSpec::default()).unwrap();
+    json.as_object_mut().unwrap().remove("rules");
+    let restored:ZoneSpec=serde_json::from_value(json).unwrap();
+    assert_eq!(restored.rules.priority,0);
+    assert!(!restored.rules.divide);
 }

@@ -1417,7 +1417,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             }
             let available=MultiPolygon(vec![part.clone()]);
             let already:f64=green_areas.iter().map(|p|p.unsigned_area()).sum();
-            let greens=take_green(&available,(target_green-already).max(0.).min(part.unsigned_area()));green_areas.extend(greens.0.clone());
+            let greens=if spec.rules.landscape_gaps{MultiPolygon(vec![])}else{take_green(&available,(target_green-already).max(0.).min(part.unsigned_area()))};green_areas.extend(greens.0.clone());
             let available=available.difference(&greens);
             for component in &available.0{
                 let (mut access,mut buildable)=local_access(component,spec,axis);
@@ -1500,7 +1500,11 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                 else {kit.court(&mut c,q,axis,spec.court_program);}
             }
         }
-        let greens=MultiPolygon(green_areas).difference(&reserved_access).difference(&frontage).difference(&courts).difference(&paths);
+        let landscape=if spec.rules.landscape_gaps && spec.morphology!=Morphology::Perimeter && spec.use_type!=LandUse::Park{
+            let built=MultiPolygon(plan.buildings[first_building..].iter().map(|b|b.footprint.clone()).collect());
+            net.difference(&built)
+        }else{MultiPolygon(green_areas)};
+        let greens=landscape.difference(&reserved_access).difference(&frontage).difference(&courts).difference(&paths);
         for patch in &greens.0{
             zm.green+=patch.unsigned_area();
             flat(&mut c,&mut m,patch,0.055,&grass_surface);
