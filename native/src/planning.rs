@@ -1,5 +1,5 @@
 #[path="generator.rs"] mod generator;
-pub mod architecture;
+#[path="architecture.rs"] pub mod architecture;
 pub use generator::demo as generator_demo;
 #[path="precision.rs"] mod precision;
 #[path="tiles.rs"] mod tiles;
@@ -894,7 +894,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
         return vec![b.footprint.unsigned_area();b.count]
     }
     let stack=massing::generate(b,spec);
-    if quality==2 && cache.style.solid(spec.proposal.unwrap_or(!b.imported),b.kind,cache.accent).is_none() && stack.len()>1{
+    if quality==2 && spec.architecture.detail==2 && cache.style.solid(spec.proposal.unwrap_or(!b.imported),b.kind,cache.accent).is_none() && stack.len()>1{
         let mut railing=BoxBatch::default();
         for pair in stack.windows(2){massing::rails(&pair[0],&pair[1],pair[1].first as f32*b.floor,&mut railing);}
         let mat=cache.mat(a,[0.28,0.33,0.36],0.65);
