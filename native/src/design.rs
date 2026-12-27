@@ -579,7 +579,7 @@ pub fn morphology(ui: &mut Ui, z: &mut ZoneSpec) -> bool {
         }
     });
     ui.horizontal_wrapped(|ui|{
-        for m in [Towers,Hybrid] {ui.selectable_value(&mut z.morphology,m,m.name());}
+        for m in [Towers,Hybrid,Townhouse,Detached] {ui.selectable_value(&mut z.morphology,m,m.name());}
     });
     old != z.morphology
 }

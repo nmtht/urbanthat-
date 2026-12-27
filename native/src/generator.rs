@@ -5,6 +5,9 @@ use super::*;
 #[serde(default)]
 pub struct Rules {
     pub priority:i16,
+    pub house_width:f32,
+    pub house_depth:f32,
+    pub house_floors:u8,
     pub form:massing::Form,
     pub base:u16,
     pub interval:u16,
@@ -18,7 +21,7 @@ pub struct Rules {
     pub rotation:f32,
 }
 impl Default for Rules {
-    fn default()->Self {Self{priority:0,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,,sectional:false,section_width:24.,,divide:false,frontage:36.,depth:44.,rotation:0.}}
+    fn default()->Self {Self{priority:0,house_width:8.,house_depth:12.,house_floors:2,,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,,sectional:false,section_width:24.,,divide:false,frontage:36.,depth:44.,rotation:0.}}
 }
 
 pub(super) fn order(zones:&[Zone])->Vec<usize>{
@@ -31,6 +34,12 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     let mut changed=false;
     ui.group(|ui|{
         ui.strong("Urban Generator 2.0");
+        if housing(s){
+            changed|=ui.add(egui::Slider::new(&mut s.rules.house_width,5.0..=16.).text("Unit width m")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.house_depth,6.0..=20.).text("Unit depth m")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.house_floors,1..=3).text("Floor cap")).changed();
+            ui.small("Attached homes share side walls. Detached units reserve side yards.");
+        }
         ui.collapsing("Height & massing",|ui|{
             use massing::Form;
             ui.horizontal_wrapped(|ui|{
@@ -169,5 +178,49 @@ pub(super) fn levels(s:&ZoneSpec,fp:&Polygon<f64>,i:usize,average:f64,limit:f64)
         if bounds(&local).is_some_and(|(a,b)|(b-a).x>1.5*(b-a).y){-1.}else{2.}
     }else{0.};
     let extra=if i==0{r.accent as f64}else{0.};
+    let limit=if housing(s){limit.min(r.house_floors.clamp(1,3) as f64)}else{limit};
     (average+extra+swing*r.variation as f64+mixed).max(1.).min(limit)
+}
+
+pub(super) fn housing(s:&ZoneSpec)->bool{
+    matches!(s.morphology,Morphology::Townhouse|Morphology::Detached)
+}
+
+pub(super) fn homes(part:&Polygon<f64>,s:&ZoneSpec,axis:Vec2)->Vec<Polygon<f64>>{
+    let n=axis.perp();
+    let local=map_poly(part,|v|Vec2::new(v.dot(axis),v.dot(n)));
+    let Some((lo,hi))=bounds(&local)else{return vec![]};
+    let side=if s.morphology==Morphology::Townhouse{0.}else{s.setback.max(2.)};
+    let margin=s.setback.max(2.);
+    let w=s.rules.house_width.clamp(5.,16.);
+    let d=s.rules.house_depth.clamp(6.,20.);
+    let span=hi-lo;
+    let nx=((span.x-2.*margin+2.*side)/(w+2.*side)).floor().clamp(0.,128.) as usize;
+    let ny=((span.y-2.*margin+8.)/(d+8.)).floor().clamp(0.,64.) as usize;
+    let mut out=Vec::new();
+    if nx==0||ny==0{return out}
+    let start=lo+(span-Vec2::new(nx as f32*(w+2.*side)-2.*side,ny as f32*(d+8.)-8.))*0.5;
+    for j in 0..ny{
+        for i in 0..nx{
+            let a=start+Vec2::new(i as f32*(w+2.*side),j as f32*(d+8.));
+            let b=a+Vec2::new(w,d);
+            let pad=Vec2::splat((margin-0.01).max(0.));
+            if fits_parcel(&local,&rect(a-pad,b+pad)){
+                out.push(map_poly(&rect(a,b),|v|axis*v.x+n*v.y));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn attached_and_detached_have_distinct_spacing(){
+    let site=rect(Vec2::ZERO,Vec2::new(72.,32.));
+    let mut s=ZoneSpec{morphology:Morphology::Townhouse,..default()};
+    let row=homes(&site,&s,Vec2::X);
+    s.morphology=Morphology::Detached;
+    let detached=homes(&site,&s,Vec2::X);
+    assert!(row.len()>detached.len()&&detached.len()>1);
+    assert!(row[0].intersects(&row[1]));
+    assert!(!detached[0].intersects(&detached[1]));
 }
