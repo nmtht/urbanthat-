@@ -401,6 +401,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.separator();
             if ui.selectable_label(*focus,"Focus").on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
             if ui.button("Search  ⌘K").clicked(){appearance.palette.start();}
+            if ui.button("Precision").clicked(){plan.toggle_precision();}
             if ui.button("Layout").clicked(){appearance.open=true;}
             ui.menu_button("Studio",|ui|{
                 if ui.button("Environment").clicked(){env.open=true;ui.close_menu();}
@@ -677,6 +678,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
         });
     });}
+    }
+    if !state.map_open && !state.terrain_editor.open && !atlas.access.open && atlas.desk!=Desk::Analytics && (atlas.desk!=Desk::Territory||atlas.browser.editing()){
+        plan.precision_ui(ctx,&mut streets);
     }
     if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
     if state.map_open{map_dialog(ctx,&mut state);}

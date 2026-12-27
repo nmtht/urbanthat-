@@ -49,3 +49,97 @@ impl Planning {
         best
     }
 }
+
+#[derive(Default)]
+pub(super) struct Panel {
+    pub(super) open:bool,
+    pub(super) point:Vec2,
+    pub(super) length:f32,
+    pub(super) angle:f32,
+}
+
+fn xy(ui:&mut egui::Ui,p:&mut Vec2){
+    ui.horizontal(|ui|{
+        for (label,v) in [("X ",&mut p.x),("Z ",&mut p.y)]{
+            ui.add(egui::DragValue::new(v).prefix(label).speed(0.1).max_decimals(4).suffix(" m"));
+        }
+    });
+}
+
+fn polar(start:Vec2,length:f32,degrees:f32)->Vec2{
+    start+Vec2::from_angle(degrees.to_radians())*length
+}
+
+impl Planning {
+    pub fn toggle_precision(&mut self){ self.precision.open=!self.precision.open; }
+
+    pub fn precision_ui(&mut self,ctx:&egui::Context,s:&mut StreetEditor){
+        if !self.precision.open{return}
+        let mut panel=std::mem::take(&mut self.precision);
+        let mut open=true;
+        egui::Window::new("Precision").open(&mut open).default_width(310.).resizable(true)
+            .vscroll(true).show(ctx,|ui|{
+            self.numeric(ui,s,&mut panel);
+            if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
+        });
+        panel.open=open;
+        self.precision=panel;
+    }
+
+    fn numeric(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
+        let road=self.tool==PlanTool::None && matches!(s.tool,Tool::Line|Tool::Curve);
+        let closed=matches!(self.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary);
+        if !road && !closed && !matches!(self.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){
+            ui.small("Start a line, curve, structure or polygon to enter coordinates.");
+            return
+        }
+        let draft=if road{&s.draft}else{&self.draft};
+        let count=draft.len();
+        let last=draft.last().copied();
+        ui.strong(format!("Point {} · local metres",count+1));
+        xy(ui,&mut t.point);
+        let mut add=ui.button("Add X/Z").clicked().then_some(t.point);
+        if let Some(origin)=last {
+            ui.small(format!("From {:.3}, {:.3} · 0° +X, 90° +Z",origin.x,origin.y));
+            ui.horizontal(|ui|{
+                ui.add(egui::DragValue::new(&mut t.length).range(0.0..=1e6).speed(0.1).suffix(" m"));
+                ui.add(egui::DragValue::new(&mut t.angle).speed(0.5).suffix("°"));
+            });
+            if count>=2 {
+                let v=origin-draft[count-2];
+                ui.horizontal(|ui|{
+                    for (label,offset) in [("Parallel",0.),("Left",90.),("Right",-90.)]{
+                        if ui.button(label).clicked(){t.angle=v.y.atan2(v.x).to_degrees()+offset;}
+                    }
+                });
+            }
+            if ui.button("Add length / angle").clicked(){add=Some(polar(origin,t.length,t.angle));}
+            if ui.button("Remove last point").clicked(){
+                if road{s.draft.pop();}else{self.draft.pop();}
+                return
+            }
+        }
+        if closed && count>=3 && ui.button("Close polygon").clicked(){
+            if valid(&self.draft){complete(self,s)}else{self.notice="Invalid polygon. Edit the draft.".into()}
+            return
+        }
+        let Some(q)=add else{return};
+        if !q.is_finite()||q.abs().max_element()>1e7||last.is_some_and(|p|p.distance(q)<0.2){
+            self.notice="Check coordinates and minimum length (0.20 m).".into();return
+        }
+        if road {
+            s.draft.push(q);
+            let n=if s.tool==Tool::Line{2}else{3};
+            if s.draft.len()==n{
+                let p=std::mem::take(&mut s.draft);
+                s.add(if n==3{crate::streets::quadratic(p[0],p[1],p[2])}else{p});
+                self.adopt_street(s);
+            }
+        }else{
+            if !closed && last.is_some_and(|a|a.distance(q)<10.){self.notice="Minimum structure length is 10 m.".into();return}
+            self.draft.push(q);
+            if !closed && self.draft.len()==2{complete(self,s)}
+        }
+        t.point=q;
+    }
+}

@@ -102,7 +102,7 @@ impl StreetEditor{
     pub fn cancel_edit(&mut self){self.draft.clear();self.drag_vertex=None;self.selected_junction=None;self.junction_from=None;self.profile_drag=false;self.tool=Tool::Select;}
     pub fn set_tool(&mut self,tool:Tool){if self.tool!=tool{self.tool=tool;self.draft.clear();self.drag_vertex=None;}}
     pub fn delete(&mut self){if let Some(i)=self.selected.take(){self.checkpoint();self.streets.remove(i);self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
-    fn add(&mut self,points:Vec<Vec2>){self.add_with_profile(points,self.default_profile.clone());}
+    pub(crate) fn add(&mut self,points:Vec<Vec2>){self.add_with_profile(points,self.default_profile.clone());}
     fn add_with_profile(&mut self,mut points:Vec<Vec2>,profile:Profile){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{id:new_id(),points,profile,name:format!("Street {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
 }
 #[derive(Component)]pub struct StreetMesh;
