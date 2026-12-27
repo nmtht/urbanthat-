@@ -1,3 +1,4 @@
+#[path="blocks.rs"] mod blocks;
 #[path="spatial.rs"] mod spatial;
 #[path="fixtures.rs"] mod fixtures;
 pub use fixtures::seed_benchmark;
@@ -1142,7 +1143,7 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
     c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
 }
 
-pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
+pub fn rebuild_planning(mut blocks:Local<blocks::Blocks>,mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
     let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
@@ -1291,7 +1292,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
         let mut yards=Vec::new();
         let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let clipped=clip(&p);
         let nearby=index.nearby(&clipped,&obstacles,0);
-        let net=subtract(clipped,&nearby);zm.net=net.unsigned_area();
+        let net=blocks.net(z.id,clipped,nearby);zm.net=net.unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
         let zone_mat=material(&mut a,color,0.97);
         for b in plan.pinned.values().filter(|b|b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)){let area=clip(&b.footprint).unsigned_area();if area>0.01{zm.footprint+=area;let mut app=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));
@@ -1307,7 +1308,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
             if spec.use_type==LandUse::Park{green_areas.push(part.clone());continue}
             if spec.morphology==Morphology::Perimeter{
                 let cap=(max_foot-reserved_foot).max(0.).min(target);
-                let (mut ring,mut access,mut garden)=perimeter_layout(part,spec,cap);
+                let (mut ring,mut access,mut garden)=blocks.perimeter(z.id,part,spec,cap);
                 let connection=if spec.auto_fire{fire_link(&access,&streets,&fire_blockers,fire_width(spec))}else{None};
                 if let Some((link,a0,b0))=connection{access_axes.push((a0,b0));let links=MultiPolygon(vec![link]);ring=MultiPolygon(ring).difference(&links).0;garden=garden.difference(&links);access=access.union(&links);zm.fire_connections+=1;}else if !access.0.is_empty(){zm.fire_unconnected+=1;}
                 reserved_foot+=ring.iter().map(|p|p.unsigned_area()).sum::<f64>();
@@ -1333,7 +1334,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
                 if let Some(pad)=turning_pad(component,&access){let pad=MultiPolygon(vec![pad]);buildable=buildable.difference(&pad);access=access.union(&pad);zm.fire_turning+=1;}
                 reserved_access=reserved_access.union(&access);
                 for area in access.0{zm.fire_area+=clip(&area).intersection(&MultiPolygon(vec![p.clone()])).unsigned_area();flat(&mut c,&mut m,&area,0.135,&asphalt_surface);}
-                for block in &buildable.0{footprints.extend(candidates(block,spec,axis,max_foot.min(target),&mut seed));}
+                for block in &buildable.0{footprints.extend(blocks.lots(z.id,block,spec,axis,max_foot.min(target),&mut seed));}
             }
         }
         if !reserved_access.0.is_empty(){footprints=footprints.into_iter().flat_map(|p|MultiPolygon(vec![p]).difference(&reserved_access).0).filter(|p|p.unsigned_area()>=16.).collect();}
