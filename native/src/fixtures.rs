@@ -49,3 +49,38 @@ fn engine_load() {
         println!("ENGINE n={n} cold_ms={cold:.2} edit_median_ms={:.2} edit_max_ms={:.2}",samples[2],samples[4]);
     }
 }
+
+#[test]
+fn edit_keeps_neighbor_meshes_and_plan_releases_volumes() {
+    let mut app=App::new();
+    app.init_resource::<Atlas>().init_resource::<StreetEditor>()
+        .init_resource::<Planning>().init_resource::<Environment>()
+        .init_resource::<VisualLibrary>().init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update,rebuild_planning);
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::District;
+    app.world_mut().resource_mut::<StreetEditor>().quality=0;
+    seed_benchmark(&mut app.world_mut().resource_mut::<Planning>(),1000);
+    let residents=|app:&mut App|{
+        let w=app.world_mut();
+        let mut q=w.query_filtered::<Entity,With<tiles::Resident>>();
+        q.iter(w).collect::<std::collections::HashSet<_>>()
+    };
+    app.update();
+    let before=residents(&mut app);
+    assert!(!before.is_empty());
+    let mut p=app.world_mut().resource_mut::<Planning>();
+    p.imported_buildings[10].1+=2.;
+    p.dirty=true;
+    app.update();
+    let edited=residents(&mut app);
+    let common=before.intersection(&edited).count();
+    assert!(common>before.len()/2 && common<before.len());
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::Plan;
+    app.update();
+    assert!(residents(&mut app).is_empty());
+    assert_eq!(app.world().resource::<Planning>().buildings.len(),1000);
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::District;
+    app.update();
+    assert_eq!(residents(&mut app).len(),edited.len());
+}

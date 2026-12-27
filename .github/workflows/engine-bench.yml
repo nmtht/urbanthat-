@@ -16,8 +16,25 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev libxkbcommon-dev libxi-dev libx11-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
-      - run: cargo test --manifest-path native/Cargo.toml --locked engine_load -- --ignored --nocapture
+      - name: Compare baseline and current engine on the same runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/native/target"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 5ada9f01231f829c1db3e56a31ff05ac12cae71d
+          for tree in "$RUNNER_TEMP/baseline" "$PWD"; do
+            echo "Revision $(git -C "$tree" rev-parse HEAD)"
+            touch "$tree/native/src/main.rs"
+            cargo test --manifest-path "$tree/native/Cargo.toml" --locked engine_load -- --ignored --nocapture | tee -a results.txt
+          done
+          test "$(grep -c '^ENGINE n=' results.txt)" = 6
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planning-timings
+          path: results.txt
