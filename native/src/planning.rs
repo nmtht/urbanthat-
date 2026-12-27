@@ -1140,7 +1140,7 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
 }
 
 pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
-    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;for e in &old{c.entity(e).despawn_recursive();}
+    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
@@ -1437,6 +1437,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
     let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&access_axes);metrics.network=network.stats;plan.network=network;
     atlas.rebuild(plan,&env.visual);
+    crate::performance::rebuilt(started,plan.buildings.len());
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
 }
 fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{

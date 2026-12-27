@@ -1,3 +1,4 @@
+mod performance;
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
 use bevy_egui::{EguiPlugin, EguiSet};

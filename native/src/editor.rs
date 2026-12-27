@@ -317,6 +317,7 @@ impl Performance {
         egui::Window::new("Performance").open(&mut self.open).resizable(false).show(ctx,|ui|{
             ui.monospace(format!("{:.1} FPS   {:.1} ms/frame",1000./mean,mean));
             ui.small(format!("Peak over {} frames   {:.1} ms",self.frames.len(),worst));
+            crate::performance::panel(ui,&self.frames);
             if self.switch_ms > 0. {
                 ui.label(format!("Workspace → next UI tick   {:.1} ms",self.switch_ms));
             }
