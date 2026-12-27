@@ -1,3 +1,4 @@
+#[path="generator.rs"] mod generator;
 #[path="precision.rs"] mod precision;
 #[path="tiles.rs"] mod tiles;
 #[path="blocks.rs"] mod blocks;
@@ -38,9 +39,9 @@ impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Resident
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster}
 impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
-pub struct ZoneSpec{#[serde(default)] pub caption:String,#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
+pub struct ZoneSpec{#[serde(default)] pub rules:generator::Rules,#[serde(default)] pub caption:String,#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
 fn courtyard_default()->bool{true}
-impl Default for ZoneSpec{fn default()->Self{Self{caption:String::new(),court_program:2,palette:0,courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
+impl Default for ZoneSpec{fn default()->Self{Self{rules:default(),caption:String::new(),court_program:2,palette:0,courtyard:true,use_type:LandUse::Residential,far:2.,height:21.,setback:3.,green:0.25,coverage:0.55,lot:16.,floor:3.2,tree_spacing:8.,morphology:Morphology::Perimeter,fire_width:6.,seed:17,random_trees:true,perimeter_depth:12.,auto_fire:true}}}
 impl ZoneSpec{fn preset(kind:LandUse)->Self{let mut p=Self{use_type:kind,..default()};match kind{LandUse::Mixed=>{p.far=3.;p.height=30.;p.green=0.2;},LandUse::Commercial=>{p.far=4.;p.height=42.;p.green=0.15;},LandUse::Industrial=>{p.far=0.8;p.height=12.;p.lot=30.;},LandUse::Park=>{p.far=0.;p.green=1.;p.coverage=0.;},LandUse::Public=>{p.far=1.2;p.height=18.;p.green=0.4;},_=>{}}p}}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
@@ -48,7 +49,7 @@ pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
 pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:Profile,span:f32,pier_width:f32,deck:f32,grade:f32,railing:bool,style:u8}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Stop{id:u64,p:Vec2,mode:u8,shelter:bool}
 #[derive(Default,Clone)]
-pub struct ZoneMetrics{pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
+pub struct ZoneMetrics{pub overlap:f64,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
 pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -1343,10 +1344,17 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     plan.walks.clear();
     let mut plantings=Vec::new();
     let mut index=spatial::Index::new(if plan.zones.is_empty(){&[]}else{&obstacles});
-    for z in &plan.zones{
+    let prior_start=obstacles.len();
+    metrics.zones.resize(plan.zones.len(),ZoneMetrics::default());
+    for zi in generator::order(&plan.zones){
+        let z=&plan.zones[zi];
+        if !precision::simple_ring(&z.poly){metrics.zones[zi].invalid=true;continue}
         let first_building=plan.buildings.len();
         let mut yards=Vec::new();
-        let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let clipped=clip(&p);
+        let p=poly(&z.poly);let spec=&z.spec;let raw=clip(&p);
+        let prior=index.nearby(&raw,&obstacles,prior_start);
+        let clipped=subtract(raw.clone(),&prior);
+        let mut zm=ZoneMetrics{gross:clipped.unsigned_area(),overlap:(raw.unsigned_area()-clipped.unsigned_area()).max(0.),fire_width:fire_width(spec),..default()};
         let nearby=index.nearby(&clipped,&obstacles,0);
         let net=blocks.net(z.id,clipped,nearby);zm.net=net.unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
@@ -1471,7 +1479,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             plantings.extend(sites.into_iter().map(|(q,s)|(q,s,spec.palette)));
         }
         index.append(obstacles.len(),&p);
-        obstacles.push(p);metrics.zones.push(zm);
+        obstacles.push(p);metrics.zones[zi]=zm;
     }
     plan.index_tree_clearance();
     for (q,scale,palette) in plantings.into_iter().filter(|(q,_,_)|plan.can_place_tree(*q)){
@@ -1528,6 +1536,7 @@ fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
     let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{let caption=std::mem::take(&mut p.caption);*p=ZoneSpec::preset(kind);p.caption=caption;change=true;}
     change|=ui.add(egui::TextEdit::singleline(&mut p.caption).hint_text("Map label").char_limit(48)).changed();
     change|=crate::design::morphology(ui,p);
+    change|=generator::controls(ui,p);
     ui.collapsing("Fire access",|ui|{
     change|=ui.checkbox(&mut p.auto_fire,"Auto-connect fire access to streets").changed();
     change|=ui.add(egui::Slider::new(&mut p.fire_width,3.5..=8.).suffix(" m").text("Fire access width")).changed();ui.small(format!("SP 4.13130 design minimum {:.1} m; facade distance reference {:.0}–{:.0} m",fire_min_width(p.height),fire_clearance(p.height),if p.height>28.{10.}else{8.}));
@@ -1588,7 +1597,9 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             else{ui.collapsing("Change object",|ui|plan.browse(ui,desk,streets));}
             plan.selection_ui(ui,streets);ui.separator();if plan.is_locked(streets){ui.label("Locked — unlock to edit properties");return}match plan.selected{
             Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{plan.pinned.insert(key,b.clone());}else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
-            Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
+            Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();if m.invalid{ui.colored_label(ui.visuals().error_fg_color,"Invalid zone geometry");}
+                if m.overlap>0.01{ui.label(format!("Allocated to higher priority zones {:.1} m²",m.overlap));}
+                ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
             Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
             Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},
             Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));let resized=super::editor::diagram(ui,&mut p);if super::editor::street_profile_ui(ui,&mut p)||resized{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));

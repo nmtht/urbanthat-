@@ -194,7 +194,8 @@ impl Atlas {
         self.access.stale = true;
         self.cache.clear();
         self.anchors.clear();
-        for (i, z) in plan.zones.iter().enumerate() {
+        for i in generator::order(&plan.zones).into_iter().rev() {
+            let z=&plan.zones[i];
             if !plan.layers.visible(z.id){continue}
             let ink = USES
                 .iter()
