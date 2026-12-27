@@ -17,7 +17,7 @@ pub(super) struct Solid {
 pub(super) type Input=BTreeMap<Tile,Vec<Solid>>;
 
 pub(super) fn collect(input:&mut Input,b:&BuildingRecord,mid:Vec2,color:[f32;3],district:bool,roof:[f32;3]) {
-    let tile=((mid.x/120.).floor() as i32,(mid.y/120.).floor() as i32);
+    let tile=((mid.x/240.).floor() as i32,(mid.y/240.).floor() as i32);
     input.entry(tile).or_default().push(Solid{
         polygon:b.footprint.clone(),height:b.height,mid,
         wall:if district{([222,217,204],255,true)}else{(BuildingRenderCache::key(color,0.88).0,224,false)},
@@ -50,14 +50,14 @@ struct Output {
     base:BoxBatch,
 }
 
-fn build(items:&[Solid])->Output {
+fn build(items:&[Solid],terrain:bool)->Output {
     let mut out=Output::default();
     for item in items {
         let (mut wall,mut roof)=(BoxBatch::default(),BoxBatch::default());
         extrude_building(&item.polygon,0.,item.height,&mut wall,&mut roof);
         out.surface.entry(item.wall).or_default().append(wall,item.mid);
         out.surface.entry(item.roof).or_default().append(roof,item.mid);
-        out.base.append(foundation(&item.polygon),item.mid);
+        if terrain {out.base.append(foundation(&item.polygon),item.mid);}
     }
     out
 }
@@ -86,9 +86,15 @@ pub struct Tiles {
     unit:Option<Handle<Mesh>>,
     pending:usize,
     pub scale:Option<Scale>,
+    pub terrain:bool,
 }
 
 impl Tiles {
+    pub(super) fn set_terrain(&mut self,active:bool,c:&mut Commands){
+        self.terrain=active;
+        self.sync(Input::new(),c);
+    }
+
     pub(super) fn unit(&mut self, meshes:&mut Assets<Mesh>)->Handle<Mesh>{
         self.unit.get_or_insert_with(||meshes.add(Cuboid::new(1.,1.,1.))).clone()
     }
@@ -117,8 +123,9 @@ impl Tiles {
         if self.pending==0{return}
         // Bound in-flight mesh memory. A small update can complete in one frame.
         let sync=cfg!(test)||self.entries.len()<=16;
-        let mut slots=48usize.saturating_sub(self.entries.values().filter(|e|e.pending.is_some()).count());
-        let mut budget=if sync{usize::MAX}else{16};
+        let terrain=self.terrain;
+        let mut slots=96usize.saturating_sub(self.entries.values().filter(|e|e.pending.is_some()).count());
+        let start=std::time::Instant::now();
         for entry in self.entries.values_mut(){
             if !entry.entities.is_empty(){continue}
             if entry.pending.is_none(){
@@ -127,7 +134,7 @@ impl Tiles {
                 let work=entry.input.clone();
                 let run=move ||{
                     if Arc::strong_count(&work)>1 {
-                        let _=send.send(build(&work));
+                        let _=send.send(build(&work,terrain));
                     }
                 };
                 entry.pending=Some(Mutex::new(recv));
@@ -141,7 +148,7 @@ impl Tiles {
             let output=match result{
                 Ok(value)=>value,
                 Err(mpsc::TryRecvError::Empty)=>continue,
-                Err(mpsc::TryRecvError::Disconnected)=>build(&entry.input),
+                Err(mpsc::TryRecvError::Disconnected)=>build(&entry.input,terrain),
             };
             entry.pending=None;
             self.pending-=1;
@@ -152,11 +159,25 @@ impl Tiles {
                 if mass {c.entity(entity).insert(Massing);}
                 entry.entities.push(entity);
             }
+            if terrain {
             let mat=self.plinth.get_or_insert_with(||a.add(StandardMaterial{base_color:Color::srgb(0.44,0.44,0.42),cull_mode:None,..default()})).clone();
             entry.entities.push(upload(output.base,c,m,mat,true));
-            budget-=1;
-            if budget==0 {break}
+            }
+            if !sync && start.elapsed().as_millis()>=8 {break}
         }
         crate::performance::queue(self.pending);
     }
+}
+
+#[test]
+fn flat_sites_skip_geometry_below_ground() {
+    let block=Solid{
+        polygon:rect(Vec2::ZERO,Vec2::splat(18.)),height:12.,mid:Vec2::splat(9.),
+        wall:([222,217,204],255,true),roof:([96,96,96],232,false),
+    };
+    let flat=build(std::slice::from_ref(&block),false);
+    let terrain=build(&[block],true);
+    assert!(flat.base.positions.is_empty());
+    assert!(!terrain.base.positions.is_empty());
+    assert_eq!(flat.surface.len(),terrain.surface.len());
 }

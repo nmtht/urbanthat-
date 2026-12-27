@@ -3,7 +3,7 @@ name: Engine benchmark
 on:
   push:
     branches: [feature/09-performance-engine]
-    paths: ['native/src/fixtures.rs', '.github/workflows/engine-bench.yml']
+    paths: ['native/src/fixtures.rs', 'native/src/tiles.rs', '.github/workflows/engine-bench.yml']
   workflow_dispatch:
 permissions:
   contents: read
