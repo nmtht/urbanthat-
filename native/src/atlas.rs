@@ -523,6 +523,7 @@ impl Atlas {
                 }
             }
         }
+        plan.outlines(streets,|points,closed|path(points,2.,ACCENT,closed));
         let selection = plan
             .drag
             .as_ref()

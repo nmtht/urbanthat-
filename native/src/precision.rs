@@ -52,6 +52,9 @@ impl Planning {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) height:f32,
+    pub(super) far:f32,
+    pub(super) speed:u16,
     pub(super) measuring:bool,
     pub(super) ruler:Vec<Vec2>,
     pub(super) offset:f32,
@@ -92,6 +95,7 @@ impl Planning {
             self.vertex_ui(ui,s,&mut panel);
             self.boolean_ui(ui,s,&mut panel);
             self.ruler_ui(ui,s,&mut panel);
+            self.batch_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
         panel.open=open;
@@ -349,5 +353,79 @@ impl Planning {
             }else{ui.monospace(format!("Length {len:.3} m"));}
             if let Some(a)=angle{ui.monospace(format!("Last corner {a:.2}°"));}
         });
+    }
+}
+
+impl Planning {
+    fn choose(&mut self,s:&mut StreetEditor,ids:Vec<u64>){
+        self.clear_selection();
+        self.set_tool(PlanTool::Select);
+        s.cancel_edit();
+        s.set_tool(Tool::Select);
+        self.selected=ids.last().and_then(|id|self.pick_id(*id,s));
+        self.multi=ids;
+        s.selected=match self.selected{Some(Pick::Street(i))=>Some(i),_=>None};
+    }
+
+    fn batch_ui(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
+        ui.collapsing("Batch · Shift-click to toggle",|ui|{
+            ui.horizontal_wrapped(|ui|{
+                if ui.button("All zones").clicked(){self.choose(s,self.zones.iter().map(|z|z.id).collect());}
+                if ui.button("All roads").clicked(){let ids=s.streets.iter().map(|r|r.id).collect();self.choose(s,ids);}
+                if ui.button("Clear").clicked(){self.choose(s,vec![]);}
+            });
+            let ids=self.selected_ids(s);
+            let targets:std::collections::BTreeSet<_>=ids.iter().copied().filter(|id|!self.locked.contains(id)).collect();
+            ui.label(format!("{} selected · {} locked",ids.len(),ids.len()-targets.len()));
+            let zones=self.zones.iter().filter(|z|targets.contains(&z.id)).count();
+            if zones>0{
+                ui.label(format!("{zones} editable zones"));
+                t.height=t.height.clamp(3.2,90.);
+                ui.horizontal(|ui|{
+                    ui.add(egui::DragValue::new(&mut t.height).speed(0.1).range(3.2..=90.).suffix(" m"));
+                    if ui.button("Set height").clicked(){self.batch_zones(&targets,Some(t.height),None);}
+                });
+                ui.horizontal(|ui|{
+                    ui.add(egui::DragValue::new(&mut t.far).speed(0.05).range(0.0..=8.));
+                    if ui.button("Set FAR").clicked(){self.batch_zones(&targets,None,Some(t.far));}
+                });
+            }
+            if s.streets.iter().any(|r|targets.contains(&r.id)){
+                ui.horizontal(|ui|{
+                    t.speed=t.speed.clamp(1,200);
+                    ui.add(egui::DragValue::new(&mut t.speed).range(1..=200).suffix(" km/h"));
+                    if ui.button("Set street speed").clicked(){
+                        s.checkpoint();
+                        for r in &mut s.streets{if targets.contains(&r.id){r.profile.speed_limit_kph=Some(t.speed);}}
+                        s.dirty=true;
+                    }
+                });
+            }
+        });
+    }
+
+    fn batch_zones(&mut self,ids:&std::collections::BTreeSet<u64>,height:Option<f32>,far:Option<f32>){
+        for z in &mut self.zones{
+            if !ids.contains(&z.id)||self.locked.contains(&z.id){continue}
+            if let Some(h)=height{z.spec.height=h;}
+            if let Some(f)=far{z.spec.far=f;}
+            self.dirty=true;
+        }
+    }
+
+    pub(super) fn outlines(&self,s:&StreetEditor,mut draw:impl FnMut(&[Vec2],bool)){
+        for &id in &self.multi{
+            let pick=self.pick_id(id,s);
+            if pick==self.selected{continue}
+            match pick{
+                Some(Pick::Zone(i))=>draw(&self.zones[i].poly,true),
+                Some(Pick::Parking(i))=>draw(&self.parking[i],true),
+                Some(Pick::Street(i))=>draw(&s.streets[i].points,false),
+                Some(Pick::Structure(i))=>draw(&[self.structures[i].a,self.structures[i].b],false),
+                Some(Pick::Boundary)=>draw(&self.boundary,true),
+                Some(Pick::Building(k))=>if let Some(b)=self.buildings.iter().find(|b|b.key==k){draw(&ring_points(b.footprint.exterior()),true)},
+                _=>{}
+            }
+        }
     }
 }

@@ -438,6 +438,10 @@ pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEd
         return;
     }
     if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){
+        if !atlas.map(){plan.outlines(&streets,|pts,closed|{
+            for w in pts.windows(2){projection::line(&mut gizmos,&import,v(w[0]),v(w[1]),c);}
+            if closed&&pts.len()>2{projection::line(&mut gizmos,&import,v(pts[0]),v(pts[pts.len()-1]),c);}
+        });}
         let pts=plan.drag.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||plan.vertices(&streets));
         let height=match plan.selected{Some(Pick::Structure(i))=>{let s=&plan.structures[i];if s.kind==PlanTool::Tunnel{0.4}else{s.height+s.deck+0.3}},Some(Pick::Building(key))=>plan.buildings.iter().find(|b|b.key==key).map(|b|b.height+0.2).unwrap_or(0.4),_=>0.4};
         let pos=|p:Vec2|Vec3::new(p.x,height,p.y);
