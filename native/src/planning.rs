@@ -435,6 +435,12 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
 }
 pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos,import:Res<ImportState>){
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
+    if let Some((_,_,path))=&plan.network.route {
+        for &idx in path {
+            let e=plan.network.edges[idx];
+            projection::line(&mut gizmos,&import,v(plan.network.nodes[e.start].0),v(plan.network.nodes[e.end].0),Color::srgb(1.,0.35,0.02));
+        }
+    }
     if plan.precision.open{
         let mut points=plan.precision.ruler.clone();
         if plan.precision.measuring{points.extend(plan.hover);}
@@ -1948,4 +1954,12 @@ pub fn seed_landscape(plan:&mut Planning,streets:&mut StreetEditor){
     }});
     streets.replace(vec![Street{id:new_id(),name:"Garden Walk".into(),points:vec![Vec2::new(-72.,55.),Vec2::new(72.,55.)],
         layer:0,profile:Profile{green:2.5,sidewalk:3.,..default()}}]);
+}
+
+pub fn mobility_demo(plan:&mut Planning,st:&StreetEditor){
+    for p in [Vec2::new(-18.,8.),Vec2::new(8.,-8.)] {
+        if let Some((q,_))=stop_location(p,0,st){
+            plan.stops.push(Stop{id:new_id(),p:q,mode:0,shelter:true});
+        }
+    }
 }

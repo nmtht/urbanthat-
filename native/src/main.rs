@@ -63,7 +63,7 @@ fn main() {
     if let Err(e)=starter_assets::install_starter(){eprintln!("Bundled asset preparation failed: {e}");}
     let args:Vec<_>=std::env::args().collect();if args.iter().any(|a|a=="--install-assets"){std::process::exit(if pack_cli(args.iter().any(|a|a=="--high")){0}else{1});}
     if let Err(e)=std::fs::create_dir_all(asset_root()){eprintln!("Asset directory: {e}");}
-    let preview=args.iter().any(|a|a=="--architecture-demo"||a=="--visual-test"||a=="--visual-smoke");
+    let preview=args.iter().any(|a|a=="--mobility-demo"||a=="--architecture-demo"||a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();
     if args.iter().any(|a|a=="--engine-smoke") && args.iter().any(|a|a=="--benchmark=10000"){
@@ -247,6 +247,10 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         edit.set_radius(b,a,Some(8.0));
         streets.junction_edits.push(edit);
         seed_visual_test(&mut plan);if std::env::args().any(|a|a=="--precision-panel"){plan.toggle_precision();}orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;
+        if std::env::args().any(|a|a=="--mobility-demo"){
+            orbit.target=Vec3::new(-34.,0.,0.);orbit.pitch=1.23;orbit.distance=74.;
+            planning::mobility_demo(&mut plan,&streets);
+        }
         if std::env::args().any(|a|a=="--park-view"){
             orbit.target=Vec3::new(0.,6.,-18.);orbit.yaw=2.93;orbit.pitch=0.68;orbit.distance=50.;
         }

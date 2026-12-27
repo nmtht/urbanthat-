@@ -317,3 +317,17 @@ impl CrossSection {
         true
     }
 }
+
+#[test]
+fn mobility_section_width_and_edges(){
+    let mut s=CrossSection::from_legacy(&Profile::default());
+    assert!(s.active_edges());
+    assert!(!s.active_edges());
+    let saved=s.clone();
+    assert!(!s.fit_travel(1.));
+    assert_eq!(s,saved);
+    assert!(s.fit_travel(16.));
+    let [l,r]=s.bounds();
+    assert!((r-l-16.).abs()<0.001);
+    assert!(s.valid());
+}

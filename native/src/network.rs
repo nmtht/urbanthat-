@@ -265,6 +265,37 @@ mod tests {
         assert_eq!(g.stats.components, 2);
     }
     #[test]
+    fn overlap_splits_both_ends() {
+        let g=build_network(&[street(Vec2::ZERO,100.*Vec2::X,0),street(25.*Vec2::X,75.*Vec2::X,0)],&[],&[]);
+        assert_eq!((g.stats.nodes,g.stats.edges,g.stats.ends,g.stats.branches),(4,4,2,0));
+    }
+    #[test]
+    fn turn_ban_is_directional() {
+        let mut s=StreetEditor::default();
+        s.replace(vec![street(-50.*Vec2::X,50.*Vec2::X,0),street(Vec2::ZERO,50.*Vec2::Y,0)]);
+        let g=build_network(&s.streets,&[],&[]);
+        let a=ApproachKey{street:s.streets[0].id,reversed:true};
+        let b=ApproachKey{street:s.streets[1].id,reversed:false};
+        assert!(g.drive(&s,0,3).is_some());
+        s.junction_edits.push(JunctionEdit{id:new_id(),anchor:Vec2::ZERO,approaches:vec![a,b,ApproachKey{reversed:false,..a}],
+            prohibited:[(a,b)].into(),corners:vec![],refuges:default(),turn_lanes:default(),no_crosswalk:default()});
+        assert!(g.drive(&s,0,3).is_none());
+        assert!(g.drive(&s,3,0).is_some());
+    }
+    #[test]
+    fn long_one_way_route(){
+        let mut s=StreetEditor::default();
+        let mut r=street(Vec2::ZERO,Vec2::X,0);
+        r.points=(0..=10000).map(|i|Vec2::X*(i as f32*10.)).collect();
+        r.profile.direction=Direction::Forward;
+        r.profile.speed_limit_kph=Some(36);
+        s.replace(vec![r]);
+        let g=build_network(&s.streets,&[],&[]);
+        let (m,t,path)=g.drive(&s,0,10000).unwrap();
+        assert_eq!((m,t,path.len()),(100000.,10000.,10000));
+        assert!(g.drive(&s,10000,0).is_none());
+    }
+    #[test]
     fn t_junction_splits_axis() {
         let roads = [
             street(Vec2::ZERO, Vec2::new(100., 0.), 0),
