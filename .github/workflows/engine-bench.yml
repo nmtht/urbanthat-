@@ -2,8 +2,8 @@ name: Engine benchmark
 # Measure synchronous completion of all tiles in both test binaries.
 on:
   push:
-    branches: [feature/09-performance-engine]
-    paths: ['native/src/fixtures.rs', 'native/src/tiles.rs', '.github/workflows/engine-bench.yml']
+    branches: [feature/10-precision-editor, feature/09-performance-engine]
+    paths: ['native/src/precision.rs', 'native/src/fixtures.rs', 'native/src/tiles.rs', '.github/workflows/engine-bench.yml']
   workflow_dispatch:
 permissions:
   contents: read

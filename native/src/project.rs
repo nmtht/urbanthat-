@@ -406,3 +406,27 @@ mod session_tests {
         assert!(app.world().resource::<Events<AppExit>>().is_empty());
     }
 }
+
+#[test]
+fn precision_array_is_one_reversible_edit(){
+    let mut plan=Planning::default();
+    let mut streets=StreetEditor::default();
+    let mut env=Environment::default();
+    let mut import=ImportState::default();
+    let id=plan.precision_fixture(&mut streets);
+    let bytes=|p:&Planning,s:&StreetEditor,e:&Environment,i:&ImportState|
+        serde_json::to_vec(&ProjectData::capture(s,p,e,i)).unwrap();
+    let before=bytes(&plan,&streets,&env,&import);
+    let mut session=ProjectSession::default();
+    session.reset_history(before.clone(),true);
+    plan.precision_fixture_edit(&mut streets,id);
+    let after=bytes(&plan,&streets,&env,&import);
+    let json:serde_json::Value=serde_json::from_slice(&after).unwrap();
+    assert_eq!(json["planning"]["layers"]["member"].as_object().unwrap().len(),4);
+    session.observe(after.clone());
+    session.replay(false).unwrap().unwrap().apply(&mut streets,&mut plan,&mut env,&mut import);
+    assert_eq!(bytes(&plan,&streets,&env,&import),before);
+    assert!(!session.can_undo());
+    session.replay(true).unwrap().unwrap().apply(&mut streets,&mut plan,&mut env,&mut import);
+    assert_eq!(bytes(&plan,&streets,&env,&import),after);
+}

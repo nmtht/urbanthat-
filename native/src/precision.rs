@@ -196,7 +196,7 @@ impl Planning {
             xy(ui,&mut t.xy);
             let mut changed=false;
             if ui.button("Set vertex").clicked(){v[i]=t.xy;changed=true}
-            if !fixed && !changed && v.len()>if closed{3}else{2} && ui.button("Delete vertex").clicked(){
+            if !fixed && !changed && v.len()>(if closed{3}else{2}) && ui.button("Delete vertex").clicked(){
                 v.remove(i);changed=true;
             }
             if !changed && (closed||i+1<v.len()){
@@ -624,5 +624,88 @@ impl Planning {
         self.choose(s,next);
         self.dirty=true;
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+fn square(x:f32)->Vec<Vec2>{
+    vec![Vec2::new(x,0.),Vec2::new(x+20.,0.),Vec2::new(x+20.,20.),Vec2::new(x,20.)]
+}
+
+#[cfg(test)]
+impl Planning{
+    pub(crate) fn precision_fixture(&mut self,s:&mut StreetEditor)->u64{
+        let id=new_id();
+        self.zones.push(Zone{id,poly:square(0.),spec:default()});
+        self.choose(s,vec![id]);
+        id
+    }
+    pub(crate) fn precision_fixture_edit(&mut self,s:&mut StreetEditor,id:u64){
+        let layer=new_id();
+        self.layers.names.insert(layer,"Test layer".into());
+        self.layers.member.insert(id,layer);
+        self.transform_delta=Vec2::new(30.,0.);
+        self.array(s,&Panel::default(),3).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn exact_point_and_corner(){
+        let a=Vec2::new(2.,3.);
+        let b=polar(a,30.,0.);
+        let c=polar(b,40.,90.);
+        assert!(c.distance(Vec2::new(32.,43.))<0.0001);
+        let (p,area,angle)=measures(&[a,b,c],true);
+        assert!((p-120.).abs()<0.001);
+        assert!((area.unwrap()-600.).abs()<0.001);
+        assert!((angle.unwrap()-90.).abs()<0.001);
+    }
+    #[test]
+    fn bounds_and_self_snapping(){
+        let mut p=Planning::default();let mut s=StreetEditor::default();
+        p.precision_fixture(&mut s);
+        s.snap_midpoints=true;s.snap_radius=1.;
+        let q=Vec2::new(10.,0.4);
+        assert_eq!(p.precise(q,&s,None,true),Vec2::new(10.,0.));
+        assert_eq!(p.precise(q,&s,p.selected,true),q);
+        assert_eq!(p.precise(Vec2::new(-1.1,0.),&s,None,true),Vec2::new(-1.1,0.));
+        s.snap_enabled=false;
+        assert_eq!(p.precise(q,&s,None,true),q);
+    }
+    #[test]
+    fn split_offset_union_difference(){
+        let a=poly(&square(0.));let b=poly(&square(10.));
+        for (op,n,area) in [(Op::Split(Vec2::splat(10.),90.),2,400.),(Op::Union,1,600.),(Op::Difference,1,200.),(Op::Offset(-2.),1,256.)]{
+            let parts=operate(&a,Some(&b),op).unwrap();
+            assert_eq!(parts.len(),n);
+            let sum=parts.iter().map(|v|poly(v).unsigned_area()).sum::<f64>();
+            assert!((sum-area).abs()<0.01);
+        }
+        let larger=operate(&a,None,Op::Offset(2.)).unwrap();
+        assert!(poly(&larger[0]).unsigned_area()>570.);
+        let hole=rect(Vec2::splat(4.),Vec2::splat(16.));
+        assert!(operate(&a,Some(&hole),Op::Difference).is_err());
+    }
+    #[test]
+    fn locked_batch_and_array(){
+        let mut p=Planning::default();let mut s=StreetEditor::default();
+        let a=p.precision_fixture(&mut s);let b=p.precision_fixture(&mut s);
+        p.choose(&mut s,vec![a,b]);p.locked.insert(b);
+        p.batch_zones(&[a,b].into(),Some(37.),None);
+        assert_eq!(p.zones[0].spec.height,37.);
+        assert_ne!(p.zones[1].spec.height,37.);
+        assert!(p.array(&mut s,&Panel::default(),2).is_err());
+        assert_eq!(p.zones.len(),2);
+    }
+    #[test]
+    fn mirror_rotate_and_validate(){
+        let q=Vec2::new(2.,3.);
+        assert!(mapped(q,Vec2::ZERO,Vec2::ZERO,90.,Some(0.)).distance(Vec2::new(3.,2.))<0.0001);
+        let mut pts=square(0.);pts.insert(1,Vec2::new(10.,0.));
+        assert!(simple_ring(&pts));
+        pts[1]=pts[0];assert!(!simple_ring(&pts));
     }
 }
