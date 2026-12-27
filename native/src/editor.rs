@@ -461,7 +461,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 }
             }
             ui.separator();ui.small(format!("{} streets",streets.streets.len()));
-            if narrow {ui.small(&project.path);}
+            if narrow {
+                let name = std::path::Path::new(&project.path).file_stem()
+                    .and_then(|s| s.to_str()).unwrap_or("Untitled");
+                ui.add_sized([128., 18.], egui::Label::new(egui::RichText::new(name).small()).truncate())
+                    .on_hover_text(&project.path);
+            }
             if state.status!="Empty project"{ui.small(&state.status);}ui.separator();ui.small(&project.message);
             ui.small("© OpenStreetMap contributors");
         });
@@ -496,7 +501,20 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let nav=|ui:&mut egui::Ui|{
         if float_tools {ui.set_min_width(177.);}
         section(ui,"WORKSPACE");
-        if let Some(next)=atlas.desk.navigation(ui){command=Some(Action::Go(next));}
+        if narrow || ui.available_height() < 520. {
+            egui::ComboBox::from_id_salt("workspace_switcher")
+                .width(ui.available_width())
+                .selected_text(atlas.desk.title())
+                .show_ui(ui, |ui| {
+                    ui.set_min_width(160.);
+                    if let Some(next) = atlas.desk.navigation(ui) {
+                        command = Some(Action::Go(next));
+                        ui.close_menu();
+                    }
+                });
+        } else if let Some(next) = atlas.desk.navigation(ui) {
+            command = Some(Action::Go(next));
+        }
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
@@ -644,7 +662,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let report=desk==Desk::Analytics;
     let props_rect=design::panel(ctx,if report{"Reports"}else{"Properties"},mirror,float_props,if report{430.}else{335.},appearance.position(index+1),|ui|{
         ui.add_space(8.);
-        ui.heading(desk.title());
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(desk.title());
+            ui.weak(if report { "Reports" } else { "Properties" });
+        });
         ui.separator();
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
         if desk==Desk::Territory {

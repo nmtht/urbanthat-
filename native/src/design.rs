@@ -451,7 +451,14 @@ pub fn panel(
 ) -> Option<Rect> {
     let tools = id == "Tools";
     let min = if tools { 175. } else { 275. };
-    let max = if tools { 265. } else { 540. };
+    let limit = if tools { 265_f32 } else { 540_f32 };
+    let max = if float {
+        limit.min(ctx.available_rect().width() - 32.).max(min)
+    } else {
+        let share = if tools { 0.22 } else { 0.40 };
+        limit.min(ctx.screen_rect().width() * share).max(min)
+    };
+    let width = width.clamp(min, max);
     if float {
         let screen = ctx.available_rect();
         let x = if left {
@@ -462,7 +469,9 @@ pub fn panel(
         // The first sizing pass uses egui's provisional area width. Restore
         // position once more after measuring, then leave dragging to egui.
         let key = egui::Id::new(("float", id, left));
-        let pos = saved.unwrap_or(pos2(x, screen.top() + 14.));
+        let mut pos = saved.unwrap_or(pos2(x, screen.top() + 14.));
+        pos.x = pos.x.clamp(screen.left(), (screen.right() - width).max(screen.left()));
+        pos.y = pos.y.clamp(screen.top(), (screen.bottom() - 60.).max(screen.top()));
         let restore = ctx.data_mut(|d| {
             let passes = d.get_temp_mut_or_default::<u8>(key.with("restore"));
             *passes = passes.saturating_add(1);
@@ -474,7 +483,7 @@ pub fn panel(
         }
         window
             .default_pos(pos)
-            .default_size(vec2(width - 16., screen.height().min(560.) - 80.))
+            .default_size(vec2(width - 16., (screen.height().min(560.) - 80.).max(140.)))
             .min_width(min)
             .max_width(max)
             .max_height((screen.height() - 70.).max(140.))
