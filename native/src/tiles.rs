@@ -1,0 +1,135 @@
+use super::*;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, mpsc};
+
+type Tile = (i32,i32);
+type Paint = ([u8;3],u8);
+#[derive(Component)]
+pub struct Resident;
+#[derive(Clone,PartialEq)]
+pub(super) struct Solid {
+    polygon: Polygon<f64>,
+    height: f32,
+    mid: Vec2,
+    wall: Paint,
+    roof: Paint,
+}
+pub(super) type Input=BTreeMap<Tile,Vec<Solid>>;
+
+pub(super) fn collect(input:&mut Input,b:&BuildingRecord,mid:Vec2,color:[f32;3]) {
+    let tile=((mid.x/120.).floor() as i32,(mid.y/120.).floor() as i32);
+    input.entry(tile).or_default().push(Solid{
+        polygon:b.footprint.clone(),height:b.height,mid,
+        wall:BuildingRenderCache::key(color,0.88),
+        roof:BuildingRenderCache::key(color,0.91),
+    });
+}
+
+fn foundation(polygon:&Polygon<f64>)->BoxBatch {
+    let mut plinth=BoxBatch::default();
+    for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()){
+        for edge in ring.0.windows(2){
+            let a=Vec2::new(edge[0].x as f32,edge[0].y as f32);
+            let d=Vec2::new(edge[1].x as f32,edge[1].y as f32)-a;
+            if d.length_squared()<0.0001{continue}
+            let steps=(d.length()/3.).ceil().min(1024.) as usize;
+            let n=Vec3::new(d.y,0.,-d.x).normalize();
+            let at=|i:usize,y:f32|{let p=a+d*(i as f32/steps as f32);Vec3::new(p.x,y,p.y)};
+            for i in 0..steps{
+                add_quad(&mut plinth,[at(i,-0.05),at(i+1,-0.05),at(i+1,0.),at(i,0.)],n);
+            }
+        }
+    }
+
+    plinth
+}
+
+#[derive(Default)]
+struct Output {
+    surface:BTreeMap<Paint,BoxBatch>,
+    base:BoxBatch,
+}
+
+fn build(items:&[Solid])->Output {
+    let mut out=Output::default();
+    for item in items {
+        let (mut wall,mut roof)=(BoxBatch::default(),BoxBatch::default());
+        extrude_building(&item.polygon,0.,item.height,&mut wall,&mut roof);
+        out.surface.entry(item.wall).or_default().append(wall,item.mid);
+        out.surface.entry(item.roof).or_default().append(roof,item.mid);
+        out.base.append(foundation(&item.polygon),item.mid);
+    }
+    out
+}
+
+fn upload(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<StandardMaterial>,base:bool)->Entity {
+    let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,batch.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,batch.normals)
+        .with_inserted_indices(Indices::U32(batch.indices));
+    let mut e=c.spawn((Resident,PlanMesh,BuildingVisual,batch.anchors,Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));
+    if base { e.insert(projection::Plinth); }
+    e.id()
+}
+
+struct Entry {
+    input:Arc<Vec<Solid>>,
+    entities:Vec<Entity>,
+    pending:Option<Mutex<mpsc::Receiver<Output>>>,
+}
+
+#[derive(Default)]
+pub struct Tiles {
+    entries:BTreeMap<Tile,Entry>,
+}
+
+impl Tiles {
+    pub(super) fn sync(&mut self,desired:Input,c:&mut Commands){
+        self.entries.retain(|tile,entry|{
+            if desired.contains_key(tile){return true}
+            for id in entry.entities.drain(..){c.entity(id).despawn_recursive();}
+            false
+        });
+        for (tile,items) in desired {
+            if self.entries.get(&tile).is_some_and(|e|e.input.as_ref()==&items){continue}
+            // Replacing the receiver disconnects the previous generation. A late
+            // result can never overwrite this tile, even after undo or open.
+            let (send,recv)=mpsc::sync_channel(1);
+            let input=Arc::new(items);
+            let work=input.clone();
+            let run=move ||{
+                if Arc::strong_count(&work)>1 {
+                    let _=send.send(build(&work));
+                }
+            };
+            let entities=self.entries.remove(&tile).map(|e|e.entities).unwrap_or_default();
+            self.entries.insert(tile,Entry{input,entities,pending:Some(Mutex::new(recv))});
+            if cfg!(test) {run()} else {
+                bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {run()}).detach();
+            }
+        }
+    }
+
+    pub(super) fn poll(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>){
+        let mut budget=if cfg!(test){usize::MAX}else{16};
+        for entry in self.entries.values_mut(){
+            let Some(rx)=&entry.pending else {continue};
+            let result=rx.lock().unwrap().try_recv();
+            let output=match result{
+                Ok(value)=>value,
+                Err(mpsc::TryRecvError::Empty)=>continue,
+                Err(mpsc::TryRecvError::Disconnected)=>build(&entry.input),
+            };
+            entry.pending=None;
+            for id in entry.entities.drain(..){c.entity(id).despawn_recursive();}
+            for ((rgb,r),batch) in output.surface{
+                let mat=material(a,rgb.map(|v|v as f32/255.),r as f32/255.);
+                entry.entities.push(upload(batch,c,m,mat,false));
+            }
+            let mat=a.add(StandardMaterial{base_color:Color::srgb(0.44,0.44,0.42),cull_mode:None,..default()});
+            entry.entities.push(upload(output.base,c,m,mat,true));
+            budget-=1;
+            if budget==0 {break}
+        }
+    }
+}

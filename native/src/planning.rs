@@ -1,3 +1,4 @@
+#[path="tiles.rs"] mod tiles;
 #[path="blocks.rs"] mod blocks;
 #[path="spatial.rs"] mod spatial;
 #[path="fixtures.rs"] mod fixtures;
@@ -758,6 +759,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 }
 #[derive(Default)]
 struct BuildingRenderCache{
+    solids:tiles::Input,
     style:Style,accent:[u8;3],
     profiles:usize,
     openings:usize,
@@ -814,7 +816,11 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
     let Some((lo,hi))=bounds(&b.footprint) else {return vec![]};
     let mid=(lo+hi)*0.5;
     if (spec.operations.is_empty() && spec.composition.form==massing::Form::Block) || b.count==1{
-        render_tier(b,spec,c,m,a,quality,season,cache,mid,0,b.count);
+        if quality==0 && cache.style==Style::Architectural {
+            tiles::collect(&mut cache.solids,b,mid,spec.palette());
+        } else {
+            render_tier(b,spec,c,m,a,quality,season,cache,mid,0,b.count);
+        }
         return vec![b.footprint.unsigned_area();b.count]
     }
     let stack=massing::generate(b,spec);
@@ -1143,8 +1149,8 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
     c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(material)));
 }
 
-pub fn rebuild_planning(mut blocks:Local<blocks::Blocks>,mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<PlanMesh>>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
-    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
+pub fn rebuild_planning(mut tiles:Local<tiles::Tiles>,mut blocks:Local<blocks::Blocks>,mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,(With<PlanMesh>,Without<tiles::Resident>)>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
+    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{tiles.poll(&mut c,&mut m,&mut a);return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
@@ -1425,6 +1431,8 @@ pub fn rebuild_planning(mut blocks:Local<blocks::Blocks>,mut atlas:ResMut<Atlas>
         spawn_tree(&mut c,&library,&env.visual,streets.quality,false,pos,scale,trunk,crown,bark,tree,Transform::from_translation(pos+Vec3::Y*1.2*scale).with_scale(Vec3::splat(scale)),Transform::from_translation(pos+Vec3::Y*3.2*scale).with_scale(Vec3::new(1.8,2.3,1.8)*scale));
     }
     for b in &plan.buildings{plan.building_ids.entry(b.key).or_insert_with(new_id);}
+    tiles.sync(std::mem::take(&mut building_cache.solids),&mut c);
+    tiles.poll(&mut c,&mut m,&mut a);
     let mass=std::mem::take(&mut building_cache.massing);
     if !mass.indices.is_empty(){
         let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default())
