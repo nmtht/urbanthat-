@@ -268,3 +268,51 @@ pub(super) fn entrances(buildings:&[BuildingRecord],land:&MultiPolygon<f64>,acce
     }
     result
 }
+
+pub(super) fn authored(plan:&Planning)->std::collections::BTreeMap<u64,Vec<BuildingRecord>>{
+    let mut result=std::collections::BTreeMap::<u64,Vec<BuildingRecord>>::new();
+    for b in &plan.buildings{
+        let Some(zone)=b.owner else{continue};
+        if b.imported||plan.deleted_buildings.contains(&b.key)||plan.pinned.contains_key(&b.key){continue}
+        let marked=plan.building_ids.get(&b.key).is_some_and(|id|
+            plan.groups.contains_key(id)||plan.locked.contains(id)||plan.layers.member.contains_key(id));
+        if marked||plan.building_overrides.contains_key(&b.key){
+            result.entry(zone).or_default().push(b.clone());
+        }
+    }
+    result
+}
+
+// Require one-to-one overlap. Reject splits, merges and matches to a known footprint.
+pub(super) fn matches(old:&[BuildingRecord],new:&[(Polygon<f64>,f64)])->std::collections::BTreeMap<u64,u64>{
+    let mut proposals=std::collections::BTreeMap::new();
+    let mut touched=std::collections::BTreeMap::<u64,usize>::new();
+    for b in old{
+        let mut candidate=None;
+        let mut count=0;
+        let area=b.footprint.unsigned_area();
+        for (fp,size) in new{
+            if !fp.intersects(&b.footprint){continue}
+            let common=fp.intersection(&b.footprint).unsigned_area();
+            if common<0.01{continue}
+            count+=1;
+            let key=building_key(fp,false);
+            *touched.entry(key).or_default()+=1;
+            if common>=0.75*area.max(*size){candidate=Some(key);}
+        }
+        if let Some(key)=candidate.filter(|_|count==1){
+            if key!=b.key{proposals.insert(key,b.key);}
+        }
+    }
+    proposals.retain(|key,_|touched.get(key)==Some(&1));
+    proposals
+}
+
+#[test]
+fn shift_keeps_edit_but_split_does_not(){
+    let b=BuildingRecord{key:99,owner:Some(1),footprint:rect(Vec2::ZERO,Vec2::splat(20.)),height:12.,floor:3.,count:4,kind:0,imported:false};
+    let shifted=rect(Vec2::X,Vec2::splat(20.)+Vec2::X);
+    let list=matches(std::slice::from_ref(&b),&[(shifted.clone(),400.)]);
+    assert_eq!(list.get(&building_key(&shifted,false)),Some(&99));
+    assert!(matches(&[b],&[(rect(Vec2::ZERO,Vec2::new(16.,20.)),320.),(rect(Vec2::new(16.,0.),Vec2::splat(20.)),80.)]).is_empty());
+}

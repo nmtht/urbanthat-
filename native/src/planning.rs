@@ -49,7 +49,7 @@ pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
 pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:Profile,span:f32,pier_width:f32,deck:f32,grade:f32,railing:bool,style:u8}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Stop{id:u64,p:Vec2,mode:u8,shelter:bool}
 #[derive(Default,Clone)]
-pub struct ZoneMetrics{pub paths:Vec<[Vec2;2]>,pub public_area:f64,pub entrance_demand:usize,pub parcels:Vec<Vec<Vec2>>,pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
+pub struct ZoneMetrics{pub migrated:usize,pub unmatched:usize,pub paths:Vec<[Vec2;2]>,pub public_area:f64,pub entrance_demand:usize,pub parcels:Vec<Vec<Vec2>>,pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
 pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -1221,7 +1221,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     if tiles.scale!=Some(atlas.scale){tiles.scale=Some(atlas.scale);plan.dirty=true;}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{tiles.poll(&mut c,&mut m,&mut a);return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let unit_box=tiles.unit(&mut m);
-    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{scale:atlas.scale,style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
+    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{scale:atlas.scale,style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];let prior_edits=generator::authored(plan);plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
     if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
     let mut obstacles=plan.road_cache.clone();
@@ -1441,19 +1441,36 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         }
         let mut chosen=vec![];let mut used=0.;
         for fp in footprints{let area=fp.unsigned_area();if area>0.01&&used+area<=max_foot+0.01&&used+area<=target+0.01{used+=area;chosen.push((fp,area));}}
+        let prior=prior_edits.get(&z.id).map(Vec::as_slice).unwrap_or_default();
+        let transfers=generator::matches(prior,&chosen);
+        let mut retained=std::collections::BTreeSet::new();
         let initial_floor=zm.floor;let mut remaining_area=used;
         for (ordinal,(fp,area)) in chosen.into_iter().enumerate(){
             let budget=(target-(zm.floor-initial_floor)).max(0.);
             let desired=(budget/remaining_area.max(1.)+1e-7).floor().max(1.).min(max_floors);
             remaining_area=(remaining_area-area).max(0.);
             let floors=(budget/area+1e-7).floor().min(generator::levels(spec,&fp,ordinal,desired,max_floors));if floors<1.{continue}
-            let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||generator::appearance(Some(spec),count,kind));appearance.floors.resize(count,kind);let plates=render_building(&b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);
+            let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}
+            retained.insert(key);
+            if let Some(&old)=transfers.get(&key){
+                if !plan.building_ids.contains_key(&key)&&!plan.building_overrides.contains_key(&key){
+                    if let Some(id)=plan.building_ids.remove(&old){
+                        plan.building_ids.insert(key,id);
+                        if let Some(edit)=plan.building_overrides.remove(&old){plan.building_overrides.insert(key,edit);}
+                        if plan.selected==Some(Pick::Building(old)){plan.selected=Some(Pick::Building(key));}
+                        retained.insert(old);
+                        zm.migrated+=1;
+                    }
+                }
+            }
+            let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||generator::appearance(Some(spec),count,kind));appearance.floors.resize(count,kind);let plates=render_building(&b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);
             zm.floor+=plates.iter().sum::<f64>();
             for (&usage,plate) in appearance.floors.iter().zip(plates){metrics.floor_uses[usage as usize]+=plate;}
             fire_blockers.push(b.footprint.clone());plan.buildings.push(b);
             zm.footprint+=area;zm.buildings+=1;
         }
         
+        zm.unmatched=prior.iter().filter(|b|!retained.contains(&b.key)).count();
         let frontage=if spec.morphology==Morphology::Perimeter{
             let strips=area_union(plan.buildings[first_building..].iter().flat_map(|b|
                 frontage_strips(&b.footprint,&sidewalk_edges,(spec.setback+1.5).clamp(2.,10.)).0));
