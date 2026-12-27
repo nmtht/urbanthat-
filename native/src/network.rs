@@ -52,6 +52,12 @@ pub struct NetworkGraph {
     pub query:String,
     pub closed:HashSet<usize>,
     pub decks:HashMap<usize,(Direction,Option<u16>)>,
+    pub deck_index:HashMap<usize,usize>,
+    pub deck_names:HashMap<usize,&'static str>,
+    pub modes:HashMap<usize,[bool;2]>,
+    pub reach:Vec<(usize,usize,f32)>,
+    mode:usize,
+    minutes:u32,
     matches:Option<Vec<(usize,String)>>,
     itinerary:String,
 }
@@ -204,10 +210,11 @@ pub fn build_network(
             }
         }
     }
-    for &(a, b) in structures {
+    for (index,&(a, b)) in structures.iter().enumerate() {
         let u = node(a, 0, &mut graph.nodes, &mut index);
         let v = node(b, 0, &mut graph.nodes, &mut index);
         if u != v {
+            graph.deck_index.insert(graph.edges.len(),index);
             graph.edges.push(NetworkEdge {
                 start: u,
                 end: v,
@@ -348,12 +355,22 @@ mod tests {
 // State includes the inbound edge so a blocked turn does not close the whole node.
 impl NetworkGraph {
     pub fn drive(&self, streets:&StreetEditor, start:usize, end:usize)->Option<(f32,f32,Vec<usize>)> {
+        self.search(streets,start,end,None,&mut Vec::new())
+    }
+
+    fn eligible(&self,i:usize)->bool{
+        if self.mode==0 {return !self.closed.contains(&i)}
+        self.modes.get(&i).is_some_and(|flags|flags[self.mode-1])
+    }
+
+    fn search(&self, streets:&StreetEditor, start:usize, end:usize, limit:Option<u64>,
+        reach:&mut Vec<(usize,usize,f32)>)->Option<(f32,f32,Vec<usize>)>{
         use std::{cmp::Reverse,collections::BinaryHeap};
         if start>=self.nodes.len() || end>=self.nodes.len(){return None}
         let motor:HashSet<_>=streets.streets.iter().filter(|s|s.profile.band_count(BandKind::Travel)>0).map(|s|s.id).collect();
         let mut adj=vec![Vec::new();self.nodes.len()];
         for (i,e) in self.edges.iter().enumerate(){
-            if self.closed.contains(&i) || e.street.is_some_and(|s|!motor.contains(&s.id)){continue}
+            if !self.eligible(i) || self.mode==0 && e.street.is_some_and(|s|!motor.contains(&s.id)){continue}
             for (u,v) in [(e.start,e.end),(e.end,e.start)] {
                 if let Some((dir,_))=self.decks.get(&i) {
                     if (*dir==Direction::Forward && u!=e.start)||(*dir==Direction::Reverse && u!=e.end){continue}
@@ -376,7 +393,7 @@ impl NetworkGraph {
         queue.push(Reverse((0u64,source)));
         while let Some(Reverse((cost,state @ (u,last))))=queue.pop(){
             if best[&state]!=cost {continue}
-            if u==end {
+            if limit.is_none() && u==end {
                 let mut path=Vec::new();
                 let mut k=state;
                 let mut meters=0.;
@@ -397,7 +414,14 @@ impl NetworkGraph {
                     }
                 }
                 let speed=e.street.map_or_else(||self.decks.get(&i).and_then(|d|d.1).unwrap_or(15),|s|s.speed_limit_kph.unwrap_or(40)).max(1);
-                let next=cost+(3600.*e.length/speed as f32).ceil() as u64;
+                let speed=match self.mode {1=>16,2=>50,_=>speed};
+                let duration=(3600.*e.length/speed as f32).ceil().max(1.) as u64;
+                let next=cost+duration;
+                if let Some(budget)=limit {
+                    if cost>=budget {continue}
+                    reach.push((i,u,((budget-cost) as f32/duration as f32).min(1.)));
+                    if next>budget {continue}
+                }
                 let key=(v,i);
                 if next<*best.get(&key).unwrap_or(&u64::MAX) {
                     best.insert(key,next);prev.insert(key,state);queue.push(Reverse((next,key)));
@@ -411,8 +435,21 @@ impl NetworkGraph {
 impl NetworkGraph {
     pub fn panel(&mut self,ui:&mut bevy_egui::egui::Ui,streets:&StreetEditor) {
         use bevy_egui::egui;
-        ui.small("Full scene · choose street nodes. Free flow, no queues. Defaults 40 km/h on roads, 15 km/h on access links and structures.");
+        let old_mode=self.mode;
+        ui.horizontal_wrapped(|ui|{
+            for (i,label) in ["Drive","Cycle","Rail"].iter().enumerate(){
+                ui.selectable_value(&mut self.mode,i,*label);
+            }
+        });
+        if old_mode!=self.mode {
+            self.anchors=[None;2]; self.route=None; self.matches=None; self.reach.clear();
+        }
+        ui.small(["Free flow · posted speeds or 40 km/h on roads, 15 on access links and decks",
+            "Dedicated cycle tracks · 16 km/h · follows corridor direction",
+            "Rail and tram corridors · 50 km/h · no waiting time"][self.mode]);
+        ui.small("Full network · choose A for reach, B for a route. Green = reachable links. Orange = route.");
         let old=self.anchors;
+        let time_changed=ui.add(egui::Slider::new(&mut self.minutes,0..=60).text("Reach · min")).changed();
         ui.horizontal_wrapped(|ui|{
             for (i,key) in ["A","B"].iter().enumerate(){
                 ui.label(format!("{key} · {}",self.anchors[i].map_or("—".into(),|x|x.to_string())));
@@ -424,15 +461,15 @@ impl NetworkGraph {
         if changed || self.matches.is_none(){
             let filter=self.query.trim().to_lowercase();
             let number=filter.parse::<usize>().ok();
-            let names:HashMap<_,_>=streets.streets.iter().filter(|s|s.profile.band_count(BandKind::Travel)>0)
+            let names:HashMap<_,_>=streets.streets.iter().filter(|s|self.mode!=0||s.profile.band_count(BandKind::Travel)>0)
                 .map(|s|(s.id,s.name.as_str())).collect();
             let mut rows=Vec::new();
             let mut seen=HashSet::new();
             'scan: for (i,edge) in self.edges.iter().enumerate() {
-                if self.closed.contains(&i){continue}
+                if !self.eligible(i){continue}
                 let name=match edge.street {
                     Some(r)=>if let Some(&name)=names.get(&r.id){name}else{continue},
-                    None=>"Access / structure",
+                    None=>self.deck_names.get(&i).copied().unwrap_or("Access"),
                 };
                 let hit=filter.is_empty() || name.to_lowercase().contains(&filter);
                 for v in [edge.start,edge.end] {
@@ -456,12 +493,23 @@ impl NetworkGraph {
             if rows.len()>80 {ui.small("First 80 matches · refine search");}
             if rows.is_empty(){ui.small("No motor nodes found");}
         });
+        if time_changed || old[0]!=self.anchors[0] {
+            self.reach.clear();
+            if let Some(a)=self.anchors[0].filter(|_|self.minutes>0){
+                let mut lines=Vec::new();
+                self.search(streets,a,a,Some(self.minutes as u64*60000),&mut lines);
+                lines.sort_unstable_by(|a,b|(a.0,a.1).cmp(&(b.0,b.1)).then(b.2.total_cmp(&a.2)));
+                lines.dedup_by_key(|x|(x.0,x.1));
+                self.reach=lines;
+            }
+        }
+        if self.minutes>0 && self.anchors[0].is_some() && self.reach.is_empty(){ui.label("No outgoing links in this mode.");}
         if old!=self.anchors {
             self.route=match self.anchors {[Some(a),Some(b)]=>self.drive(streets,a,b),_=>None};
             self.itinerary.clear();
             if let Some((_,_,path))=&self.route {
                 let names:HashMap<_,_>=streets.streets.iter().map(|s|(s.id,s.name.as_str())).collect();
-                let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or("Access / structure")).collect::<Vec<_>>();
+                let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or_else(||self.deck_names.get(&i).copied().unwrap_or("Access"))).collect::<Vec<_>>();
                 steps.dedup();
                 self.itinerary=steps.join(" → ");
             }

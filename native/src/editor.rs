@@ -544,6 +544,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         if desk==Desk::Analytics{
             section(ui,"REPORT");
             for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
+            if ui.button("Pedestrian access → map").on_hover_text("Walk times, routes, barriers and reachable stops").clicked(){command=Some(Action::Access);}
             plan.overview(ui);ui.separator();ui.small("Reports follow the project boundary. Select a design workspace to resume editing.");
             return
         }

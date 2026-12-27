@@ -435,11 +435,27 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
 }
 pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos,import:Res<ImportState>){
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
-    if let Some((_,_,path))=&plan.network.route {
-        for &idx in path {
-            let e=plan.network.edges[idx];
-            projection::line(&mut gizmos,&import,v(plan.network.nodes[e.start].0),v(plan.network.nodes[e.end].0),Color::srgb(1.,0.35,0.02));
+    let mut trace=|idx:usize,start:usize,fraction:f32,color:Color,lift:f32|{
+        let e=plan.network.edges[idx];
+        let a=plan.network.nodes[start].0;
+        let b=plan.network.nodes[if start==e.start{e.end}else{e.start}].0;
+        let deck=plan.network.deck_index.get(&idx).map(|&i|&plan.structures[i]);
+        let len=a.distance(b);
+        let point=|u:f32|{
+            let h=deck.filter(|s|s.kind!=PlanTool::Tunnel).map_or(0.,|s|{
+                ramp_height(u*len,len,(150.*s.height/s.grade.max(1.)).min(len*0.45),s.height)
+            });
+            v(a.lerp(b,u))+Vec3::Y*(h+lift)
+        };
+        let steps=if deck.is_some(){32}else{1};
+        for k in 0..steps{
+            projection::line(&mut gizmos,&import,point(fraction*k as f32/steps as f32),
+                point(fraction*(k+1) as f32/steps as f32),color);
         }
+    };
+    for &(i,u,f) in &plan.network.reach{trace(i,u,f,Color::srgb(0.06,0.82,0.47),0.12);}
+    if let Some((_,_,path))=&plan.network.route {
+        for &idx in path {trace(idx,plan.network.edges[idx].start,1.,Color::srgb(1.,0.35,0.02),0.23);}
     }
     if plan.precision.open{
         let mut points=plan.precision.ruler.clone();
@@ -1637,20 +1653,34 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
     let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let mut network=build_network(&streets.streets,&links,&access_axes);
-    let mut idx=network.edges.len();
-    for s in plan.structures.iter().rev(){
-        if s.a.distance(s.b)<0.35 {continue}
-        idx=idx.saturating_sub(1);
-        if s.profile.band_count(BandKind::Travel)==0 {network.closed.insert(idx);}
-        network.decks.insert(idx,(s.profile.direction,s.profile.speed_limit_kph));
+    let flags=|p:&Profile|[p.band_count(BandKind::Cycle)>0,
+        p.band_count(BandKind::Rail)+p.band_count(BandKind::Tram)>0];
+    let profiles:std::collections::HashMap<_,_>=streets.streets.iter().map(|s|(s.id,flags(&s.profile))).collect();
+    for (idx,edge) in network.edges.iter_mut().enumerate(){
+        if let Some(&j)=network.deck_index.get(&idx){
+            let s=&plan.structures[j];
+            if s.profile.band_count(BandKind::Travel)==0 {network.closed.insert(idx);}
+            network.decks.insert(idx,(s.profile.direction,s.profile.speed_limit_kph));
+            network.deck_names.insert(idx,match s.kind{PlanTool::Tunnel=>"Tunnel",PlanTool::Viaduct=>"Viaduct",_=>"Bridge"});
+            network.modes.insert(idx,flags(&s.profile));
+            let len=s.a.distance(s.b);
+            let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);
+            let step=len/64.;
+            edge.length=(1..=64).map(|k|{
+                let h=|i:i32|ramp_height(step*i as f32,len,ramp,s.height);
+                step.hypot(h(k)-h(k-1))
+            }).sum();
+        }else if let Some(rule)=edge.street{
+            if let Some(f)=profiles.get(&rule.id){network.modes.insert(idx,*f);}
+        }
     }
     metrics.network=network.stats;plan.network=network;
     atlas.rebuild(plan,&env.visual);
     crate::performance::rebuilt(started,plan.buildings.len());
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
 }
-fn landing(p:Vec2,streets:&StreetEditor)->Option<Vec2>{
-    streets.streets.iter().filter(|s|s.layer==0 && s.profile.band_count(BandKind::Travel)>0)
+fn landing(p:Vec2,streets:&StreetEditor,deck:&Profile)->Option<Vec2>{
+    streets.streets.iter().filter(|s|s.layer==0 && [BandKind::Travel,BandKind::Sidewalk,BandKind::Cycle,BandKind::Rail,BandKind::Tram].into_iter().any(|b|deck.band_count(b)>0 && s.profile.band_count(b)>0))
         .flat_map(|s|s.points.windows(2)).map(|w|closest(p,w[0],w[1]))
         .filter(|q|q.distance(p)<=12.).min_by(|a,b|a.distance_squared(p).total_cmp(&b.distance_squared(p)))
 }
@@ -1802,11 +1832,11 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}let s=&plan.structures[i];
                 let (mut a,mut b)=(s.a,s.b);
                 for (label,p) in [("Start",&mut a),("End",&mut b)]{
-                    if let Some(q)=landing(*p,streets){
+                    if let Some(q)=landing(*p,streets,&s.profile){
                         let gap=q.distance(*p);
                         if gap<0.35 {ui.small(format!("{label} · connected"));}
                         else if ui.button(format!("Snap {label} to street · {gap:.1} m")).clicked(){*p=q;}
-                    }else{ui.small(format!("{label} · no motor street within 12 m"));}
+                    }else{ui.small(format!("{label} · no compatible street within 12 m"));}
                 }
                 if a!=s.a || b!=s.b {plan.move_structure(i,a,b,streets);}
                 ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
@@ -1862,7 +1892,7 @@ pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
             return
         }
         if plan.stats_tab==0{
-            ui.collapsing("Drive · route A → B",|ui|plan.network.panel(ui,streets));
+            egui::CollapsingHeader::new("Routes & isochrones").default_open(true).show(ui,|ui|plan.network.panel(ui,streets));
             let [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]=plan.mobility_cache;
             let junctions=streets.junctions_inside(boundary.as_ref());
             ui.label(egui::RichText::new(format!("{:.2} km",len/1000.)).font(crate::appearance::medium(27.)));ui.label(format!("{junctions} junctions · {} stops · {lights:.0} estimated lamps",plan.metrics.stops));ui.label(format!("{:.2} ha gross right-of-way",area/10000.));

@@ -172,20 +172,14 @@ impl Graph {
         let roads: HashMap<_, _> = streets.streets.iter().map(|s| (s.id, &s.profile)).collect();
         let mut arms = vec![Vec::new(); plan.network.nodes.len()];
         let mut ends = Vec::new();
-        for edge in &plan.network.edges {
+        for (edge_id,edge) in plan.network.edges.iter().enumerate() {
             let (p, layer) = plan.network.nodes[edge.start];
             let q = plan.network.nodes[edge.end].0;
             if layer != 0 {
                 continue;
             }
             let profile = edge.street.and_then(|s| roads.get(&s.id).copied());
-            let bridge = if profile.is_none() {
-                plan.structures
-                    .iter()
-                    .find(|s| s.a.distance(p) < 0.36 && s.b.distance(q) < 0.36)
-            } else {
-                None
-            };
+            let bridge = plan.network.deck_index.get(&edge_id).map(|&i|&plan.structures[i]);
             let profile = profile.or_else(|| bridge.map(|s| &s.profile));
             let d = (q - p).normalize_or_zero();
             let mut offsets = [None, None];
