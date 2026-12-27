@@ -58,6 +58,22 @@ struct Way { geometry:Option<Vec<Coord>>, tags:Option<std::collections::HashMap<
 #[derive(Deserialize)]
 struct Coord { lat:f64, lon:f64 }
 
+fn window_brand(
+    windows: NonSend<bevy::winit::WinitWindows>,
+    primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    mut done: Local<bool>,
+) {
+    if *done { return; }
+    let Ok(entity) = primary.get_single() else { return };
+    let Some(window) = windows.get_window(entity) else { return };
+    let pixels = image::load_from_memory(include_bytes!("../packaging/s256.png"))
+        .expect("embedded ut! icon").into_rgba8();
+    let (w,h) = pixels.dimensions();
+    let icon = winit::window::Icon::from_rgba(pixels.into_raw(),w,h).expect("RGBA icon");
+    window.set_window_icon(Some(icon));
+    *done = true;
+}
+
 fn main() {
     #[cfg(feature="photo-starter")]
     if let Err(e)=starter_assets::install_starter(){eprintln!("Bundled asset preparation failed: {e}");}
@@ -74,6 +90,7 @@ fn main() {
         close_when_requested:false,
         primary_window:Some(Window { title:"urban that!".into(), resolution:(1440_f32,900_f32).into(), ..default() }), ..default()
     })).add_plugins((EguiPlugin,rendering::DrawingPlugin))
+    .add_systems(Update, window_brand)
     .init_resource::<rendering::Studio>()
     .insert_resource(Appearance::load())
     .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))

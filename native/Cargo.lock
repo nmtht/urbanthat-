@@ -5227,6 +5227,7 @@ dependencies = [
  "svg2pdf",
  "tiff 0.10.3",
  "ureq",
+ "winit",
  "zip",
 ]
 

@@ -1,4 +1,6 @@
 [Setup]
+SetupIconFile=ut.ico
+UninstallDisplayIcon={app}\urbanthat-native.exe
 AppId=UrbanThatPreview
 AppName=Urban That Preview
 AppVersion=0.1.0

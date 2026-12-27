@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+winit = { version = "0.30", default-features = false }
 bevy = { version = "0.15.3", default-features = false, features = [
     "bevy_winit", "x11", "multi_threaded", "bevy_gizmos", "bevy_gltf",
     "bevy_pbr", "tonemapping_luts", "hdr", "png", "jpeg", "ktx2", "zstd", "serialize"
