@@ -128,3 +128,19 @@ pub fn preset(b:&mut BuildingSpec, i:usize) {
     b.glazing=glazing;
     b.architecture=Architecture {pitch,projection,depth,frontage,technical,finish,detail:2};
 }
+
+impl Architecture {
+    pub fn material(&self, glass:bool) -> StandardMaterial {
+        let (rgb,rough,metal)=match (self.finish,glass) {
+            (1,false)=>([0.21,0.22,0.23],0.35,0.82),
+            (2,false)=>([0.76,0.79,0.81],0.28,0.68),
+            (3,false)=>([0.68,0.42,0.21],0.46,0.75),
+            (_,false)=>([0.7,0.68,0.62],0.78,0.),
+            (3,true)=>([0.31,0.36,0.35],0.17,0.22),
+            (2,true)=>([0.32,0.48,0.55],0.12,0.18),
+            (_,true)=>([0.16,0.27,0.32],0.19,0.16),
+        };
+        StandardMaterial {base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),
+            perceptual_roughness:rough, metallic:metal, ..default()}
+    }
+}

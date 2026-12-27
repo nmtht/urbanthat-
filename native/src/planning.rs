@@ -822,6 +822,7 @@ struct BuildingRenderCache{
     scale:Scale,
     style:Style,accent:[u8;3],
     profiles:usize,
+    finishes:std::collections::HashMap<(u8,bool),Handle<StandardMaterial>>,
     openings:usize,
     foundations:BoxBatch,
     massing:BoxBatch,
@@ -1013,7 +1014,7 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
                     let (_,sill,half)=crate::facade::opening(id,glazing);
                     let width=len/repeats;
                     for j in 0..repeats as usize {
-                        face.sill(&mut balconies,(j as f32+0.5)*width,width*(half as f32+1.)/64.,top-(top-bottom)*sill as f32/64.);
+                        face.sill(&mut parts.trim,(j as f32+0.5)*width,width*(half as f32+1.)/64.,top-(top-bottom)*sill as f32/64.);
                     }
                 }
                 let batch=cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default();
@@ -1041,8 +1042,12 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
         }
     }
     if quality==1 {cache.add(mid,color.map(|channel|channel*0.72),0.9,8,false,lines);}
-    for (mesh,rgb,rough) in [(parts.trim,[0.7,0.68,0.62],0.65),(parts.glass,[0.21,0.36,0.43],0.16)] {
-        if !mesh.indices.is_empty(){spawn_detail(mesh,c,m,cache.mat(a,rgb,rough),center,220.,true);}
+    for (mesh,glass) in [(parts.trim,false),(parts.glass,true)] {
+        if !mesh.indices.is_empty(){
+            let mat=cache.finishes.entry((spec.architecture.finish,glass))
+                .or_insert_with(||a.add(spec.architecture.material(glass))).clone();
+            spawn_detail(mesh,c,m,mat,center,220.,true);
+        }
     }
     if !balconies.indices.is_empty() {
         let balcony=cache.mat(a,[0.58,0.60,0.60],0.65);
