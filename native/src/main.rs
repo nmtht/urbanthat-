@@ -192,6 +192,12 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         project.autosave=false;
         return;
     }
+    if std::env::args().any(|a|a=="--generator-demo"){
+        generator_demo(&mut plan,&mut streets);
+        streets.quality=2;orbit.distance=510.;orbit.pitch=0.98;orbit.yaw=0.22;orbit.target=Vec3::ZERO;
+        atlas.locked=Some(Scale::Street);project.autosave=false;
+        return;
+    }
     if std::env::args().any(|a|a=="--landscape-demo"){
         seed_landscape(&mut plan,&mut streets);
         orbit.distance=38.;orbit.pitch=0.83;orbit.target=Vec3::ZERO;

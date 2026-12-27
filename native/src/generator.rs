@@ -354,3 +354,80 @@ fn unreachable_target_is_explained(){
     let s=ZoneSpec{coverage:0.4,height:16.,floor:3.2,far:3.5,..default()};
     assert!(issues(&m,&s).iter().any(|n|n.contains("theoretical 2.00")));
 }
+
+pub fn demo(plan:&mut Planning,streets:&mut StreetEditor){
+    let mut roads=Vec::new();
+    for x in [-210.,-70.,70.,210.]{
+        roads.push(vec![Vec2::new(x,-150.),Vec2::new(x,150.)]);
+    }
+    for y in [-140.,0.,140.]{
+        roads.push(vec![Vec2::new(-220.,y),Vec2::new(220.,y)]);
+    }
+    streets.replace(roads.into_iter().enumerate().map(|(i,points)|Street{
+        id:new_id(),name:format!("Demo {}",i+1),points,profile:Profile::default(),layer:0
+    }).collect());
+    for (i,form) in [Morphology::Perimeter,Morphology::Towers,Morphology::Hybrid,Morphology::Townhouse,Morphology::Detached,Morphology::Corridor].into_iter().enumerate(){
+        let a=Vec2::new((i%3) as f32*140.-200.,(i/3) as f32*140.-130.);
+        let mut spec=ZoneSpec{caption:form.name().into(),morphology:form,height:32.,far:1.6,green:0.18,..default()};
+        spec.rules.sectional=i==0;
+        spec.rules.variation=if i==0{2}else{0};
+        if i==1{spec.rules.form=massing::Form::Podium;}
+        if i==2{spec.rules.form=massing::Form::Terrace;}
+        if housing(&spec){spec.height=9.6;spec.far=0.65;}
+        if i==5{spec.rules.divide=true;spec.rules.frontage=48.;}
+        plan.zones.push(Zone{id:new_id(),poly:ring_points(rect(a,a+Vec2::splat(120.)).exterior()),spec});
+    }
+    plan.dirty=true;
+}
+
+#[cfg(test)]
+fn app(plan:Planning,streets:StreetEditor)->App{
+    let mut app=App::new();
+    app.insert_resource(plan).insert_resource(streets)
+        .init_resource::<Atlas>().init_resource::<Environment>().init_resource::<VisualLibrary>()
+        .init_resource::<Assets<Mesh>>().init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update,rebuild_planning);
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::Plan;
+    app
+}
+
+#[test]
+fn priority_changes_allocation_not_total(){
+    let mut plan=Planning::default();
+    for x in [0.,50.]{
+        let shape=rect(Vec2::new(x,0.),Vec2::new(x+100.,100.));
+        plan.zones.push(Zone{id:new_id(),poly:ring_points(shape.exterior()),spec:ZoneSpec::preset(LandUse::Park)});
+    }
+    let mut a=app(plan,StreetEditor::default());
+    for i in [1usize,0]{
+        let mut p=a.world_mut().resource_mut::<Planning>();
+        p.zones[i].spec.rules.priority+=2+i.abs_diff(1) as i16;
+        p.dirty=true;
+        a.update();
+        let m=&a.world().resource::<Planning>().metrics.zones;
+        assert!((m[i].gross-10000.).abs()<0.1);
+        assert!((m[1-i].gross-5000.).abs()<0.1);
+    }
+}
+
+#[test]
+fn generated_neighborhood_respects_budgets(){
+    let mut p=Planning::default();
+    let mut s=StreetEditor::default();
+    demo(&mut p,&mut s);
+    let mut a=app(p,s);
+    a.update();
+    let p=a.world().resource::<Planning>();
+    assert_eq!(p.metrics.zones.len(),6);
+    for (z,m) in p.zones.iter().zip(&p.metrics.zones){
+        assert!(m.buildings>0,"empty {}",z.spec.caption);
+        assert!(m.floor<=m.gross*z.spec.far as f64+0.1);
+        assert!(m.footprint<=m.net*z.spec.coverage as f64+0.1);
+        assert!(m.green+m.footprint<=m.net+0.5);
+        for b in p.buildings.iter().filter(|b|b.owner==Some(z.id)){
+            assert!(b.height<=z.spec.height+0.01);
+            assert!(b.footprint.difference(&poly(&z.poly)).unsigned_area()<0.01);
+        }
+    }
+    assert!(p.metrics.zones.iter().any(|m|!m.paths.is_empty()));
+}

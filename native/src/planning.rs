@@ -1,4 +1,5 @@
 #[path="generator.rs"] mod generator;
+pub use generator::demo as generator_demo;
 #[path="precision.rs"] mod precision;
 #[path="tiles.rs"] mod tiles;
 #[path="blocks.rs"] mod blocks;
