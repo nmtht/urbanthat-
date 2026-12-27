@@ -1,4 +1,6 @@
 use super::*;
+#[path="roundabout.rs"]
+mod roundabout;
 use bevy::window::PrimaryWindow;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -447,6 +449,28 @@ impl StreetEditor {
         if approaches.iter().any(|key| locked.contains(&key.street)) {
             ui.label("Unlock the connected streets to edit this junction.");
             return;
+        }
+        let id=ui.make_persistent_id(("ring",node.p.x.to_bits(),node.p.y.to_bits()));
+        let mut radius=ui.data(|d|d.get_temp::<f32>(id)).unwrap_or(20.);
+        let mut converted=None;
+        ui.collapsing("Convert junction",|ui|{
+            if ui.add(egui::Slider::new(&mut radius,12.0..=48.).text("Axis radius").suffix(" m")).changed(){
+                ui.data_mut(|d|{d.insert_temp(id,radius);d.remove::<String>(id.with("error"));});
+            }
+            ui.small("Splits roads into editable approaches. One-way circulation. Turbo adds two inner spiral paths. Undo restores the junction.");
+            for (turbo,label) in [(false,"Roundabout"),(true,"Turbo roundabout")]{
+                if ui.add_enabled(!turbo || approaches.len()==4,egui::Button::new(label)).clicked(){
+                    match roundabout::convert(self,&node,radius,turbo){
+                        Ok(roads)=>converted=Some(roads),
+                        Err(msg)=>ui.data_mut(|d|d.insert_temp(id.with("error"),msg.to_string())),
+                    }
+                }
+            }
+            if let Some(msg)=ui.data(|d|d.get_temp::<String>(id.with("error"))){ui.label(msg);}
+        });
+        if let Some(roads)=converted{
+            self.streets=roads;self.selected=None;self.selected_junction=None;
+            self.junction_from=None;self.dirty=true;return;
         }
         let existing = self.junction_edits.iter().find(|saved| {
             node.edit.as_ref().is_some_and(|applied| applied.id == saved.id)
