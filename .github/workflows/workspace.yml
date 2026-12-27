@@ -43,6 +43,21 @@ jobs:
             import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/$2.png"
           }
           show_tool "ramp" ramp
+          click_point() {
+            xdotool mousemove "$1" "$2"
+            sleep 1
+            xdotool mousedown 1
+            sleep 0.4
+            xdotool mouseup 1
+            sleep 2
+          }
+          click_point 1000 518
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/start.png"
+          click_point 785 240
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/bend.png"
+          click_point 661 113
+          sleep 5
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/end.png"
           show_tool "bridge" bridge
           show_tool "street network" network
           show_tool "pedestrian access" walking
@@ -55,4 +70,7 @@ jobs:
             ${{ runner.temp }}/bridge.png
             ${{ runner.temp }}/network.png
             ${{ runner.temp }}/walking.png
+            ${{ runner.temp }}/start.png
+            ${{ runner.temp }}/bend.png
+            ${{ runner.temp }}/end.png
           if-no-files-found: error
