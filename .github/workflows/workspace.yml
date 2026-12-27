@@ -33,11 +33,24 @@ jobs:
           xdotool windowsize "$id" 1024 640
           sleep 8
           import -window root -crop 1024x640+0+0 "$RUNNER_TEMP/narrow.png"
-          xdotool key ctrl+k
+          xdotool keydown ctrl
+          sleep 1
+          xdotool key k
+          sleep 1
+          xdotool keyup ctrl
           sleep 3
           xdotool type --delay 160 bridge
           sleep 5
           import -window root -crop 1024x640+0+0 "$RUNNER_TEMP/search.png"
+          xdotool key Escape
+          sleep 2
+          xdotool mousemove 350 16
+          sleep 1
+          xdotool click 1
+          sleep 2
+          xdotool type --delay 220 bridge
+          sleep 3
+          import -window root -crop 1024x640+0+0 "$RUNNER_TEMP/click.png"
           SH
       - uses: actions/upload-artifact@v4
         with:
@@ -46,4 +59,5 @@ jobs:
             ${{ runner.temp }}/workspace.png
             ${{ runner.temp }}/narrow.png
             ${{ runner.temp }}/search.png
+            ${{ runner.temp }}/click.png
           if-no-files-found: error
