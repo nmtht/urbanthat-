@@ -282,7 +282,10 @@ impl Graph {
             }
         }
         for s in &plan.stops {
-            let p = stop_location(s.p, s.mode, streets).map_or(s.p, |x| x.0);
+            let Some((p,_))=stop_location(s.p,s.mode,streets) else {
+                g.pins.push((format!("S{}",s.id),s.p,None));
+                continue;
+            };
             g.pin(format!("S{}", s.id), p, None, plan, streets, import);
         }
         for (i, b) in plan.buildings.iter().enumerate() {

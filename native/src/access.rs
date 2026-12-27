@@ -129,6 +129,32 @@ impl Access {
             }
         }
         ui.separator();
+        ui.collapsing("Transit · walking transfers",|ui|{
+            let modes:std::collections::HashMap<_,_>=plan.stops.iter()
+                .map(|s|(format!("S{}",s.id),s.mode as usize)).collect();
+            let mut rows:Vec<_>=self.graph.pins.iter().filter_map(|(name,p,id)|{
+                let mode=*modes.get(name)?;
+                let time=id.and_then(|v|self.times.get(v).copied()).unwrap_or(f32::INFINITY);
+                Some((time,name,*p,id.is_some(),mode))
+            }).collect();
+            rows.sort_by(|a,b|a.0.total_cmp(&b.0));
+            ui.small("A sets the origin. B shows the walk to a platform. Times exclude waiting and riding.");
+            let mut pick=None;
+            egui::ScrollArea::vertical().id_salt("transfers").max_height(190.).show(ui,|ui|{
+                for (time,name,p,online,mode) in rows {
+                    ui.horizontal_wrapped(|ui|{
+                        if ui.add_enabled(online,egui::Button::new("A")).clicked(){pick=Some((true,p));}
+                        if ui.add_enabled(online,egui::Button::new("B")).clicked(){pick=Some((false,p));}
+                        let status=if !online {"offline".into()} else if time.is_finite(){format!("{:.1} min",time/60.)} else if self.start.is_some() {"unreachable".into()} else {"ready".into()};
+                        ui.label(format!("{} · {status}",["Bus","BRT","Tram","Rail"][mode.min(3)])).on_hover_text(name.as_str());
+                    });
+                }
+            });
+            if let Some((origin,p))=pick {
+                if origin {self.start=Some(p);} else {self.end=Some(p);}
+                self.solve();
+            }
+        });
         ui.label("Reachable entrances / stops");
         ui.horizontal(|ui| {
             for (i, color) in BANDS.iter().enumerate() {
