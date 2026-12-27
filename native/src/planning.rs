@@ -49,7 +49,7 @@ pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
 pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:Profile,span:f32,pier_width:f32,deck:f32,grade:f32,railing:bool,style:u8}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Stop{id:u64,p:Vec2,mode:u8,shelter:bool}
 #[derive(Default,Clone)]
-pub struct ZoneMetrics{pub overlap:f64,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
+pub struct ZoneMetrics{pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
 pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -1356,15 +1356,23 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let clipped=subtract(raw.clone(),&prior);
         let mut zm=ZoneMetrics{gross:clipped.unsigned_area(),overlap:(raw.unsigned_area()-clipped.unsigned_area()).max(0.),fire_width:fire_width(spec),..default()};
         let nearby=index.nearby(&clipped,&obstacles,0);
-        let net=blocks.net(z.id,clipped,nearby);zm.net=net.unsigned_area();
+        let owned:Vec<_>=plan.pinned.values().filter(|b|!b.imported&&b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)).collect();
+        let base=if owned.is_empty(){None}else{
+            let fixed:Vec<_>=nearby.iter().filter(|p|!owned.iter().any(|b|&b.footprint==*p)).cloned().collect();
+            Some(subtract(clipped.clone(),&fixed))
+        };
+        let net=blocks.net(z.id,clipped.clone(),nearby);
+        zm.net=base.as_ref().unwrap_or(&net).unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
         let zone_mat=material(&mut a,color,0.97);
-        for b in plan.pinned.values().filter(|b|b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)){let area=clip(&b.footprint).unsigned_area();if area>0.01{zm.footprint+=area;let mut app=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));
+        for b in owned{
+            let area=clipped.intersection(&MultiPolygon(vec![b.footprint.clone()])).unsigned_area();
+            if base.as_ref().is_some_and(|land|MultiPolygon(vec![b.footprint.clone()]).difference(land).unsigned_area()>0.01)||b.height>spec.height+0.001{zm.pin_conflicts+=1;}if area>0.01{zm.footprint+=area;let mut app=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));
             app.floors.resize(b.count,b.kind);
-            let areas=massing::areas(&massing::generate(b,&app),|p|clip(p).unsigned_area());
+            let areas=massing::areas(&massing::generate(b,&app),|p|clipped.intersection(&MultiPolygon(vec![p.clone()])).unsigned_area());
             zm.floor+=areas.iter().sum::<f64>();
             for (&usage,plate) in app.floors.iter().zip(areas){metrics.floor_uses[usage as usize]+=plate;}zm.buildings+=1;}}
-        let target=(zm.gross*spec.far as f64-zm.floor).max(0.);let max_foot=(zm.net*(spec.coverage.min(1.-spec.green)) as f64-zm.footprint).max(0.);let target_green=zm.net*spec.green as f64;let max_floors=(f64::from(spec.height)/f64::from(spec.floor)).floor();
+        let (target,max_foot,target_green,max_floors)=generator::capacity(&zm,spec);
         let mut footprints=vec![];let mut green_areas=vec![];let mut reserved_access=MultiPolygon(vec![]);let mut reserved_foot=0.;let mut seed=spec.seed;
         let axis=longest_axis(&p);
         for part in &net.0{
@@ -1409,8 +1417,12 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         }
         let mut chosen=vec![];let mut used=0.;
         for fp in footprints{let area=fp.unsigned_area();if area>0.01&&used+area<=max_foot+0.01&&used+area<=target+0.01{used+=area;chosen.push((fp,area));}}
-        let initial_floor=zm.floor;let desired=(target/used.max(1.)).floor().max(1.).min(max_floors);
-        for (fp,area) in chosen{let floors=((target-(zm.floor-initial_floor))/area).floor().min(desired);if floors<1.{continue}
+        let initial_floor=zm.floor;let mut remaining_area=used;
+        for (fp,area) in chosen{
+            let budget=(target-(zm.floor-initial_floor)).max(0.);
+            let desired=(budget/remaining_area.max(1.)+1e-7).floor().max(1.).min(max_floors);
+            remaining_area=(remaining_area-area).max(0.);
+            let floors=(budget/area+1e-7).floor().min(desired);if floors<1.{continue}
             let height=floors as f32*spec.floor;let key=building_key(&fp,false);if plan.deleted_buildings.contains(&key)||plan.pinned.contains_key(&key){continue}let kind=match spec.use_type{LandUse::Residential=>0,LandUse::Mixed=>3,LandUse::Commercial=>1,LandUse::Industrial=>5,LandUse::Public=>4,_=>0};let count=floors as usize;let b=BuildingRecord{key,owner:Some(z.id),footprint:fp,height,floor:spec.floor,count,kind,imported:false};let mut appearance=plan.building_overrides.get(&key).cloned().unwrap_or_else(||BuildingSpec::new(count,kind));appearance.floors.resize(count,kind);let plates=render_building(&b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut building_cache);
             zm.floor+=plates.iter().sum::<f64>();
             for (&usage,plate) in appearance.floors.iter().zip(plates){metrics.floor_uses[usage as usize]+=plate;}
@@ -1456,7 +1468,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                             plan.walks.push([a,b].map(|p|Vec2::new(p.x as f32,p.y as f32)));
                         }
                     }
-                    for strip in patch.intersection(&path).0{flat(&mut c,&mut m,&strip,0.077,&gravel);}
+                    for strip in patch.intersection(&path).0{zm.green=(zm.green-strip.unsigned_area()).max(0.);flat(&mut c,&mut m,&strip,0.077,&gravel);}
                     sites.retain(|(p,_)|(*p-center).dot(normal).abs()>1.95);
                     for i in -((reach/32.).ceil() as i32).min(100)..=((reach/32.).ceil() as i32).min(100){
                         let dir=if i%2==0{axis}else{-axis};

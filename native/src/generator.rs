@@ -25,3 +25,18 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     });
     changed
 }
+
+pub(super) fn capacity(m:&ZoneMetrics,s:&ZoneSpec)->(f64,f64,f64,f64){
+    let green=f64::from(s.green).clamp(0.,1.);
+    let cover=f64::from(s.coverage).clamp(0.,1.-green);
+    let floors=((s.height as f64/s.floor.max(0.1) as f64)+1e-6).floor().clamp(0.,512.);
+    ((m.gross*f64::from(s.far)-m.floor).max(0.),
+     (m.net*cover-m.footprint).max(0.),m.net*green,floors)
+}
+
+#[test]
+fn pin_charged_once(){
+    let m=ZoneMetrics{gross:10000.,net:10000.,footprint:2000.,floor:8000.,..default()};
+    let s=ZoneSpec{far:2.,coverage:0.5,green:0.25,height:16.,floor:3.2,..default()};
+    assert_eq!(capacity(&m,&s),(12000.,3000.,2500.,5.));
+}
