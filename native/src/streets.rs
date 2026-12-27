@@ -116,8 +116,11 @@ impl StreetEditor{
         if let Some(p)=region{self.junction_points.iter().filter(|v|p.intersects(&geo::Point::new(v.x as f64,v.y as f64))).count()}else{self.junction_count}
     }
     pub fn snap_point(&self,p:Vec2,skip:Option<usize>,edges:bool)->Vec2{
-        if !self.snap_enabled{return p}let mut best=p;let mut distance=self.snap_radius;
-        let mut offer=|q:Vec2,priority:f32|{let d=p.distance(q)*priority;if d<distance{best=q;distance=d;}};
+        self.snap_candidate(p,skip,edges).0
+    }
+    pub(crate) fn snap_candidate(&self,p:Vec2,skip:Option<usize>,edges:bool)->(Vec2,f32){
+        if !self.snap_enabled{return (p,0.)}let mut best=p;let mut distance=self.snap_radius;
+        let mut offer=|q:Vec2,priority:f32|{let d=p.distance(q)*priority;if p.distance(q)<=self.snap_radius&&d<distance{best=q;distance=d;}};
         if self.snap_intersections{for &q in &self.junction_points{offer(q,0.65);}}
         if self.snap_grid{offer((p/self.grid_step).round()*self.grid_step,1.);}
         for (i,s) in self.streets.iter().enumerate(){if Some(i)==skip||s.layer!=0{continue}
@@ -125,7 +128,7 @@ impl StreetEditor{
             for w in s.points.windows(2){if self.snap_midpoints{offer((w[0]+w[1])*0.5,0.85);}if self.snap_center{offer(closest(p,w[0],w[1]),1.);}
                 if edges&&self.snap_edges{let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);for side in s.profile.bounds(){offer(closest(p,w[0]+n*side,w[1]+n*side),0.9);}}
             }
-        }best
+        }(best,distance)
     }
 }
 pub fn select(p: Vec2, streets: &[Street]) -> Option<usize> {
@@ -237,12 +240,12 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
                             }
                         } else {plan.notice="Click near an existing motor street to connect the ramp.".into();}
                     },
-                    Tool::Freehand=>{state.draft=vec![state.snap_point(p,None,false)];},
+                    Tool::Freehand=>{state.draft=vec![plan.snap_transport(p,&state)];},
                     Tool::Vertex=>{if let Some(i)=state.selected{let idx=state.streets[i].points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))).map(|(i,_)|i);if let Some(j)=idx{if state.streets[i].points[j].distance(p)<8.{state.checkpoint();state.drag_vertex=Some(j);}}}else{state.selected=select(p,&state.streets);state.dirty=true;}}
                 }
             }
             if mouse.pressed(MouseButton::Left)&&state.tool==Tool::Freehand&&!state.draft.is_empty()&&state.draft.last().unwrap().distance(p)>3.&&state.draft.len()<512{state.draft.push(p);}
-            if mouse.pressed(MouseButton::Left)&&state.tool==Tool::Vertex{if let (Some(i),Some(j))=(state.selected,state.drag_vertex){let q=state.snap_point(p,Some(i),false);state.streets[i].points[j]=q;}}
+            if mouse.pressed(MouseButton::Left)&&state.tool==Tool::Vertex{if let (Some(i),Some(j))=(state.selected,state.drag_vertex){let q=plan.snap_street_vertex(p,&state,i);state.streets[i].points[j]=q;}}
         }
     }
     if mouse.just_released(MouseButton::Left){

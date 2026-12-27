@@ -1,3 +1,4 @@
+#[path="precision.rs"] mod precision;
 #[path="tiles.rs"] mod tiles;
 #[path="blocks.rs"] mod blocks;
 #[path="spatial.rs"] mod spatial;
@@ -50,7 +51,7 @@ pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:P
 pub struct ZoneMetrics{pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
 pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
-#[derive(Clone,Copy)]
+#[derive(Clone,Copy,PartialEq,Eq)]
 enum Pick{Zone(usize),Parking(usize),Structure(usize),Stop(usize),Street(usize),Boundary,Building(u64)}
 #[derive(Clone,Default)]
 struct ParkingCheck {
@@ -181,7 +182,7 @@ impl Planning {
 }
 impl Planning{
     pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.pick_parking_entrance=None;self.tool=t;self.draft.clear();self.drag=None;if !matches!(t,PlanTool::Select|PlanTool::Vertex){self.selected=None;self.multi.clear();}}}
-    pub fn snap_transport(&self,p:Vec2,streets:&StreetEditor)->Vec2{let q=streets.snap_point(p,None,false);if !streets.snap_enabled{return q}let mut best=q;let mut dist=streets.snap_radius;for s in &self.structures{for v in [s.a,s.b]{let d=p.distance(v);if d<dist{best=v;dist=d;}}}best}
+    pub fn snap_transport(&self,p:Vec2,streets:&StreetEditor)->Vec2{self.precise(p,streets,None,false)}
     fn move_structure(&mut self,index:usize,start:Vec2,end:Vec2,streets:&mut StreetEditor){
         if start.distance(end)<10.{self.notice="Structure must be at least 10 m long.".into();return}
         let old=[self.structures[index].a,self.structures[index].b];let new=[start,end];
@@ -348,11 +349,11 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
             atlas.browser.snap(&import.link,p,streets.snap_radius)
         }else{p}
     });
-    plan.hover=pointer.and_then(|p|if plan.tool==PlanTool::Stop{stop_location(p,plan.stop_mode,streets).map(|v|v.0)}else{Some(if matches!(plan.tool,PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel){plan.snap_transport(p,streets)}else{streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary))})});
+    plan.hover=pointer.and_then(|p|if plan.tool==PlanTool::Stop{stop_location(p,plan.stop_mode,streets).map(|v|v.0)}else{Some(plan.precise(p,streets,plan.drag.as_ref().and(plan.selected),matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary)))});
     let Some(p)=pointer else{return};
     if mouse.pressed(MouseButton::Right){return}
     if plan.tool==PlanTool::Vertex&&mouse.pressed(MouseButton::Left){
-        if let Some((j,points))=&mut plan.drag{let skip=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};points[*j]=if matches!(plan.selected,Some(Pick::Street(_))){let q=streets.snap_point(p,skip,false);let mut best=q;for s in &plan.structures{for v in [s.a,s.b]{if streets.snap_enabled&&p.distance(v)<streets.snap_radius{best=v;}}}best}else{streets.snap_point(p,skip,!matches!(plan.selected,Some(Pick::Structure(_))))};return}
+        if let Some((j,points))=&mut plan.drag{points[*j]=plan.hover.unwrap_or(p);return}
     }
     if !mouse.just_pressed(MouseButton::Left){return}
     if let Some(id)=plan.pick_parking_entrance.take() {
@@ -392,10 +393,10 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
     if plan.tool==PlanTool::Stop{
         if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{id:new_id(),p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Click a compatible street or rail corridor with enough platform length.".into();}return
     }
-    let mut q=if matches!(plan.tool,PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel){plan.snap_transport(p,streets)}else{streets.snap_point(p,None,matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary))};
+    let q=plan.hover.unwrap_or(p);
     if matches!(plan.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary){
         if let Some(first)=plan.draft.first().copied(){if plan.draft.len()>=3&&q.distance(first)<streets.snap_radius.max(1.5){complete(plan,streets);return}}
-        for z in &plan.zones{for v in &z.poly{if streets.snap_enabled&&v.distance(q)<streets.snap_radius{q=*v;}}}
+
     }
     if plan.draft.last().is_none_or(|v|v.distance(q)>0.2){plan.draft.push(q);}
     if plan.draft.len()==2&&matches!(plan.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){complete(plan,streets);}
