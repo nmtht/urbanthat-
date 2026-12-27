@@ -822,6 +822,7 @@ struct BuildingRenderCache{
     scale:Scale,
     style:Style,accent:[u8;3],
     profiles:usize,
+    architectural_bays:usize,
     finishes:std::collections::HashMap<(u8,bool),Handle<StandardMaterial>>,
     openings:usize,
     foundations:BoxBatch,
@@ -909,6 +910,7 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
     massing::areas(&stack,Area::unsigned_area)
 }
 fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>,quality:u8,season:u8,cache:&mut BuildingRenderCache,mid:Vec2,first:usize,end_floor:usize) {
+    let quality=if spec.architecture.detail==0 {0} else {quality};
     let (mut wall,mut roof) = (BoxBatch::default(),BoxBatch::default());
     extrude_building(&b.footprint,first as f32*b.floor,b.height,&mut wall,&mut roof);
     if first==0{
@@ -969,7 +971,7 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
     cache.add(mid,roof_color,0.91,if quality<2||season==3{8}else if spec.green_roof{2}else{7},false,roof);
     if quality==0 {return;}
     let mut lines=BoxBatch::default();
-    if quality==2 && end_floor==b.count {envelope::roof_details(b,spec,center,cache,c,m,a);}
+    if quality==2 && spec.architecture.detail==2 && end_floor==b.count {envelope::roof_details(b,spec,center,cache,c,m,a);}
     let mut balconies=BoxBatch::default();
     let mut parts=architecture::Parts::default();
     let glazing=((spec.glazing.clamp(0.2,0.85)-0.2)*10.).round() as u8;
@@ -1007,10 +1009,14 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
                 let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
                 let repeats=spec.architecture.bays(len,bay);
                 let face=architecture::Wall{origin:at(0.,0.,0.),along:tangent,out:normal};
-                if k==0 && index==0 && spec.architecture.frontage>0 {
+                let cfg=&spec.architecture;
+                let custom=cfg.pitch>0. || cfg.projection!=0 || cfg.frontage!=0;
+                let detailed=cfg.detail==2 && (!custom || cache.architectural_bays+repeats as usize<=6000);
+                if detailed && custom {cache.architectural_bays+=repeats as usize;}
+                if detailed && k==0 && index==0 && cfg.frontage>0 {
                     face.shop(&mut parts,len,top,Some(i)==front,spec.architecture.frontage==2);
                 }
-                if !(k==0 && spec.architecture.frontage>0) && spec.architecture.pitch>0. && top-bottom>1.8 && len>=1.8 && repeats<=120. {
+                if detailed && !(k==0 && spec.architecture.frontage>0) && spec.architecture.pitch>0. && top-bottom>1.8 && len>=1.8 && repeats<=120. {
                     let (_,sill,half)=crate::facade::opening(id,glazing);
                     let width=len/repeats;
                     for j in 0..repeats as usize {
@@ -1019,18 +1025,18 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
                 }
                 let batch=cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default();
                 let depth=spec.recess.clamp(0.,0.6);
-                if depth>0.005 && len>=1.4 && top-bottom>=1.8 && repeats<=256. && cache.openings+repeats as usize<=24000 {
+                if detailed && depth>0.005 && len>=1.4 && top-bottom>=1.8 && repeats<=256. && cache.openings+repeats as usize<=24000 {
                     batch.recessed(at,normal,tangent,len,bottom,top,repeats as usize,id,glazing,depth,mid);
                     cache.openings+=repeats as usize;
                 }else{
                     batch.add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.),mid);
                 }
-                if spec.architecture.projection>0 && spec.balconies && usage==0 && k>0 && len>=2. && top-bottom>1.8 {
+                if detailed && spec.architecture.projection>0 && spec.balconies && usage==0 && k>0 && len>=2. && top-bottom>1.8 {
                     let step=len/repeats;
                     for j in (0..repeats.min(120.) as usize).step_by(2) {
                         face.extension(&mut parts,&spec.architecture,(j as f32+0.5)*step,step*0.39,bottom,top-bottom);
                     }
-                } else if spec.architecture.projection==0&&spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
+                } else if detailed && spec.architecture.projection==0&&spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
                     let spacing=len/repeats;
                     for j in (0..repeats.min(120.) as usize).step_by(2) {
                         let x=(j as f32+0.5)*spacing; let half=spacing*0.31; let y=bottom+0.22;

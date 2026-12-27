@@ -168,6 +168,7 @@ pub fn controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool {
                 }
             });
         };
+        choose(ui,&mut cfg.detail,&["Massing","Architecture","Presentation"]);
         choose(ui,&mut cfg.projection,&["Auto","Balcony","Loggia","Bay window"]);
         choose(ui,&mut cfg.frontage,&["Original","Entrance","Storefront"]);
         choose(ui,&mut cfg.finish,&["Stone","Graphite","Aluminium","Bronze"]);
