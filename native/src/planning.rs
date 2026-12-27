@@ -1,4 +1,5 @@
 #[path="generator.rs"] mod generator;
+pub mod architecture;
 pub use generator::demo as generator_demo;
 #[path="precision.rs"] mod precision;
 #[path="tiles.rs"] mod tiles;
@@ -79,7 +80,7 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|b.operations.len()>=massing::LIMIT||b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>2||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|!b.architecture.valid()||b.operations.len()>=massing::LIMIT||b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
 pub fn sample_facades(plan:&mut Planning,first:u8){
