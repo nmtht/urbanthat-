@@ -51,6 +51,9 @@ pub struct NetworkGraph {
     pub route:Option<(f32,f32,Vec<usize>)>,
     pub query:String,
     pub closed:HashSet<usize>,
+    pub decks:HashMap<usize,(Direction,Option<u16>)>,
+    matches:Option<Vec<(usize,String)>>,
+    itinerary:String,
 }
 fn cell(p: Vec2, step: f32) -> (i32, i32) {
     ((p.x / step).floor() as i32, (p.y / step).floor() as i32)
@@ -283,6 +286,16 @@ mod tests {
         assert!(g.drive(&s,3,0).is_some());
     }
     #[test]
+    fn deck_rules(){
+        let s=StreetEditor::default();
+        let mut g=build_network(&[],&[(Vec2::ZERO,100.*Vec2::X)],&[]);
+        g.decks.insert(0,(Direction::Reverse,Some(36)));
+        assert!(g.drive(&s,0,1).is_none());
+        assert_eq!(g.drive(&s,1,0).unwrap().1,10.);
+        g.closed.insert(0);
+        assert!(g.drive(&s,1,0).is_none());
+    }
+    #[test]
     fn long_one_way_route(){
         let mut s=StreetEditor::default();
         let mut r=street(Vec2::ZERO,Vec2::X,0);
@@ -342,10 +355,20 @@ impl NetworkGraph {
         for (i,e) in self.edges.iter().enumerate(){
             if self.closed.contains(&i) || e.street.is_some_and(|s|!motor.contains(&s.id)){continue}
             for (u,v) in [(e.start,e.end),(e.end,e.start)] {
+                if let Some((dir,_))=self.decks.get(&i) {
+                    if (*dir==Direction::Forward && u!=e.start)||(*dir==Direction::Reverse && u!=e.end){continue}
+                }
                 if e.allows(u,v){adj[u].push((i,v));}
             }
         }
-        let rules:Vec<_>=streets.applied_rules().collect();
+        let mut rules=HashMap::<_,Vec<_>>::new();
+        for (p,r) in streets.applied_rules() {
+            if r.prohibited.is_empty(){continue}
+            let (x,y)=cell(p,2.);
+            for i in x-1..=x+1 {for j in y-1..=y+1 {
+                rules.entry((i,j)).or_default().push((p,r));
+            }}
+        }
         let mut queue=BinaryHeap::new();
         let source=(start,self.edges.len());
         let mut best=HashMap::from([(source,0u64)]);
@@ -370,10 +393,10 @@ impl NetworkGraph {
                     if let Some(from)=incoming.street {
                         let pair=(ApproachKey{street:from.id,reversed:incoming.end==u},
                             ApproachKey{street:to.id,reversed:e.end==u});
-                        if rules.iter().any(|(p,r)|p.distance(self.nodes[u].0)<0.5 && r.prohibited.contains(&pair)){continue}
+                        if rules.get(&cell(self.nodes[u].0,2.)).into_iter().flatten().any(|(p,r)|p.distance(self.nodes[u].0)<0.5 && r.prohibited.contains(&pair)){continue}
                     }
                 }
-                let speed=e.street.map_or(15,|s|s.speed_limit_kph.unwrap_or(40)).max(1);
+                let speed=e.street.map_or_else(||self.decks.get(&i).and_then(|d|d.1).unwrap_or(15),|s|s.speed_limit_kph.unwrap_or(40)).max(1);
                 let next=cost+(3600.*e.length/speed as f32).ceil() as u64;
                 let key=(v,i);
                 if next<*best.get(&key).unwrap_or(&u64::MAX) {
@@ -397,34 +420,55 @@ impl NetworkGraph {
             if ui.button("Swap").clicked(){self.anchors.swap(0,1);}
             if ui.button("Clear").clicked(){self.anchors=[None;2];}
         });
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Street name or node number"));
-        let filter=self.query.trim().to_lowercase();
-        let names:HashMap<_,_>=streets.streets.iter().map(|s|(s.id,s.name.as_str())).collect();
-        let mut seen=HashSet::new();
-        egui::ScrollArea::vertical().id_salt("road_nodes").max_height(165.).show(ui,|ui|{
-            for edge in &self.edges {
-                let name=edge.street.and_then(|r|names.get(&r.id).copied()).unwrap_or("Access / structure");
+        let changed=ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Street name or node number")).changed();
+        if changed || self.matches.is_none(){
+            let filter=self.query.trim().to_lowercase();
+            let number=filter.parse::<usize>().ok();
+            let names:HashMap<_,_>=streets.streets.iter().filter(|s|s.profile.band_count(BandKind::Travel)>0)
+                .map(|s|(s.id,s.name.as_str())).collect();
+            let mut rows=Vec::new();
+            let mut seen=HashSet::new();
+            'scan: for (i,edge) in self.edges.iter().enumerate() {
+                if self.closed.contains(&i){continue}
+                let name=match edge.street {
+                    Some(r)=>if let Some(&name)=names.get(&r.id){name}else{continue},
+                    None=>"Access / structure",
+                };
+                let hit=filter.is_empty() || name.to_lowercase().contains(&filter);
                 for v in [edge.start,edge.end] {
-                    if !filter.is_empty() && filter!=v.to_string() && !name.to_lowercase().contains(&filter){continue}
-                    if !seen.insert(v){continue}
+                    if (!hit && number!=Some(v)) || !seen.insert(v){continue}
                     let (p,layer)=self.nodes[v];
-                    ui.horizontal_wrapped(|ui|{
-                        if ui.small_button("A").clicked(){self.anchors[0]=Some(v);}
-                        if ui.small_button("B").clicked(){self.anchors[1]=Some(v);}
-                        ui.label(format!("#{v} {name} · {:.0}, {:.0} · L{layer}",p.x,p.y));
-                    });
-                    if seen.len()>=80 {ui.small("First 80 matches · refine search");return}
+                    rows.push((v,format!("#{v} {name} · {:.0}, {:.0} · L{layer}",p.x,p.y)));
+                    if rows.len()==81 {break 'scan}
                 }
             }
+            self.matches=Some(rows);
+        }
+        let rows=self.matches.as_deref().unwrap_or_default();
+        egui::ScrollArea::vertical().id_salt("road_nodes").max_height(165.).show(ui,|ui|{
+            for (v,label) in rows.iter().take(80){
+                ui.horizontal_wrapped(|ui|{
+                    if ui.small_button("A").clicked(){self.anchors[0]=Some(*v);}
+                    if ui.small_button("B").clicked(){self.anchors[1]=Some(*v);}
+                    ui.label(label.as_str());
+                });
+            }
+            if rows.len()>80 {ui.small("First 80 matches · refine search");}
+            if rows.is_empty(){ui.small("No motor nodes found");}
         });
         if old!=self.anchors {
             self.route=match self.anchors {[Some(a),Some(b)]=>self.drive(streets,a,b),_=>None};
+            self.itinerary.clear();
+            if let Some((_,_,path))=&self.route {
+                let names:HashMap<_,_>=streets.streets.iter().map(|s|(s.id,s.name.as_str())).collect();
+                let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or("Access / structure")).collect::<Vec<_>>();
+                steps.dedup();
+                self.itinerary=steps.join(" → ");
+            }
         }
-        if let Some((distance,time,path))=&self.route {
+        if let Some((distance,time,_))=&self.route {
             ui.strong(format!("{distance:.0} m · {:.1} min",time/60.));
-            let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or("Access / structure")).collect::<Vec<_>>();
-            steps.dedup();
-            ui.label(steps.join(" → "));
-        }else if self.anchors.iter().all(Option::is_some){ui.label("No legal route between these nodes");}
+            ui.label(self.itinerary.as_str());
+        }else if self.anchors.iter().all(Option::is_some){ui.label("No route found under current rules");}
     }
 }

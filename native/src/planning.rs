@@ -1638,6 +1638,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         if s.a.distance(s.b)<0.35 {continue}
         idx=idx.saturating_sub(1);
         if s.profile.band_count(BandKind::Travel)==0 {network.closed.insert(idx);}
+        network.decks.insert(idx,(s.profile.direction,s.profile.speed_limit_kph));
     }
     metrics.network=network.stats;plan.network=network;
     atlas.rebuild(plan,&env.visual);
