@@ -25,3 +25,36 @@ impl Architecture {
             && self.frontage <= 2 && self.finish <= 3 && self.detail <= 2
     }
 }
+
+impl Architecture {
+    pub(super) fn bays(&self, len: f32, standard: f32) -> f32 {
+        let pitch = if self.pitch > 0. { self.pitch } else { standard };
+        (len / pitch).round().clamp(1., 4096.)
+    }
+}
+
+// Local facade coordinates: along the wall, up, out.
+pub(super) struct Wall {
+    pub origin: Vec3,
+    pub along: Vec3,
+    pub out: Vec3,
+}
+impl Wall {
+    pub fn solid(&self, mesh: &mut BoxBatch, x:[f32;2], y:[f32;2], z:[f32;2]) {
+        let axes = [self.along, Vec3::Y, self.out];
+        let bounds = [x,y,z];
+        for i in 0..3 {
+            for side in 0..2 {
+                let p = |a:usize,b:usize| {
+                    let j=(i+1)%3;
+                    let k=(i+2)%3;
+                    self.origin + axes[i]*bounds[i][side] + axes[j]*bounds[j][a] + axes[k]*bounds[k][b]
+                };
+                add_quad(mesh,[p(0,0),p(1,0),p(1,1),p(0,1)],axes[i]*if side==0 {-1.} else {1.});
+            }
+        }
+    }
+    pub fn sill(&self, trim:&mut BoxBatch, x:f32, w:f32, low:f32) {
+        self.solid(trim,[x-w,x+w],[low-0.085,low],[0.,0.14]);
+    }
+}

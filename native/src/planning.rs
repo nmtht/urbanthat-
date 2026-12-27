@@ -999,7 +999,15 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
                     continue;
                 }
                 let bay=[2.8,2.5,3.6,2.4,4.5][id as usize/3];
-                let repeats=(len/bay).round().max(1.);
+                let repeats=spec.architecture.bays(len,bay);
+                let face=architecture::Wall{origin:at(0.,0.,0.),along:tangent,out:normal};
+                if spec.architecture.pitch>0. && top-bottom>1.8 && len>=1.8 && repeats<=120. {
+                    let (_,sill,half)=crate::facade::opening(id,glazing);
+                    let width=len/repeats;
+                    for j in 0..repeats as usize {
+                        face.sill(&mut balconies,(j as f32+0.5)*width,width*(half as f32+1.)/64.,top-(top-bottom)*sill as f32/64.);
+                    }
+                }
                 let batch=cache.facades.entry((tiles.0,tiles.1,id,glazing,tint)).or_default();
                 let depth=spec.recess.clamp(0.,0.6);
                 if depth>0.005 && len>=1.4 && top-bottom>=1.8 && repeats<=256. && cache.openings+repeats as usize<=24000 {
