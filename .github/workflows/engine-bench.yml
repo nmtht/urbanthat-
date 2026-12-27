@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TARGET_DIR="$PWD/native/target"
-          git worktree add --detach "$RUNNER_TEMP/baseline" 5ada9f01231f829c1db3e56a31ff05ac12cae71d
+          git worktree add --detach "$RUNNER_TEMP/baseline" 2634d0a89aff8bce4897f1d7ede1a01b85e352a0
           for tree in "$RUNNER_TEMP/baseline" "$PWD"; do
             echo "Revision $(git -C "$tree" rev-parse HEAD)"
             touch "$tree/native/src/main.rs"

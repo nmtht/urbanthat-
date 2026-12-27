@@ -240,7 +240,7 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         let mut edit = JunctionEdit { id:new_id(),anchor:junction,approaches,no_crosswalk:[b].into(),corners:vec![],prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(), };
         edit.set_radius(b,a,Some(8.0));
         streets.junction_edits.push(edit);
-        seed_visual_test(&mut plan);orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;
+        seed_visual_test(&mut plan);if std::env::args().any(|a|a=="--precision-panel"){plan.toggle_precision();}orbit.target=Vec3::new(0.,2.,0.);orbit.yaw=0.25;orbit.pitch=0.56;orbit.distance=95.;project.autosave=false;
         if std::env::args().any(|a|a=="--park-view"){
             orbit.target=Vec3::new(0.,6.,-18.);orbit.yaw=2.93;orbit.pitch=0.68;orbit.distance=50.;
         }

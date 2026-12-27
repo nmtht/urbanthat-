@@ -98,6 +98,7 @@ impl Planning {
         let mut open=true;
         egui::Window::new("Precision").open(&mut open).default_width(310.).resizable(true)
             .vscroll(true).show(ctx,|ui|{
+            if panel.measuring && ui.button("Stop measuring · Esc").clicked(){panel.measuring=false;}
             self.numeric(ui,s,&mut panel);
             self.vertex_ui(ui,s,&mut panel);
             self.boolean_ui(ui,s,&mut panel);
@@ -107,6 +108,7 @@ impl Planning {
             self.transform_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
+        if !open{panel.measuring=false;}
         panel.open=open;
         self.precision=panel;
     }
@@ -369,6 +371,7 @@ impl Planning {
 impl Planning {
     fn choose(&mut self,s:&mut StreetEditor,ids:Vec<u64>){
         self.clear_selection();
+        self.draft.clear();
         self.set_tool(PlanTool::Select);
         s.cancel_edit();
         s.set_tool(Tool::Select);
@@ -424,6 +427,21 @@ impl Planning {
     }
 
     pub(super) fn outlines(&self,s:&StreetEditor,mut draw:impl FnMut(&[Vec2],bool)){
+        if self.multi.len()>64{
+            let mut ids:std::collections::HashSet<_>=self.multi.iter().copied().collect();
+            if let Some(active)=self.selected.and_then(|p|self.object_id(p,s)){ids.remove(&active);}
+            for z in &self.zones{if ids.contains(&z.id){draw(&z.poly,true);}}
+            for (p,id) in self.parking.iter().zip(&self.parking_ids){if ids.contains(id){draw(p,true);}}
+            for road in &s.streets{if ids.contains(&road.id){draw(&road.points,false);}}
+            for o in &self.structures{if ids.contains(&o.id){draw(&[o.a,o.b],false);}}
+            if ids.contains(&self.boundary_id){draw(&self.boundary,true);}
+            for b in &self.buildings{
+                if self.building_ids.get(&b.key).is_some_and(|id|ids.contains(id)){
+                    draw(&ring_points(b.footprint.exterior()),true);
+                }
+            }
+            return
+        }
         for &id in &self.multi{
             let pick=self.pick_id(id,s);
             if pick==self.selected{continue}
@@ -483,6 +501,11 @@ impl Planning {
                 if let Some(&id)=self.building_ids.get(&b.key){add(id,format!("Building {}",i+1));}
             }
             let selected=self.selected_ids(s);
+            let selected_set:std::collections::HashSet<_>=selected.iter().copied().collect();
+            ui.horizontal(|ui|{
+                if ui.button("Lock selection").clicked(){self.locked.extend(selected.iter().copied());}
+                if ui.button("Unlock selection").clicked(){for id in &selected{self.locked.remove(id);}}
+            });
             let mut layers=vec![(0,"Unassigned".to_owned())];
             layers.extend(self.layers.names.clone());
             for (layer,name) in layers{
@@ -513,7 +536,7 @@ impl Planning {
                     egui::ScrollArea::vertical().id_salt(layer).max_height(190.).show_rows(ui,20.,items.len(),|ui,range|{
                         for i in range{
                             let (id,label)=&items[i];
-                            if ui.selectable_label(selected.contains(id),label.as_str()).on_hover_text(id.to_string()).clicked(){
+                            if ui.selectable_label(selected_set.contains(id),label.as_str()).on_hover_text(id.to_string()).clicked(){
                                 let mut ids=if ui.input(|k|k.modifiers.shift){selected.clone()}else{vec![]};
                                 if ids.contains(id){ids.retain(|x|x!=id)}else{ids.push(*id)}
                                 self.choose(s,ids);
@@ -591,6 +614,10 @@ impl Planning {
                 let points:Vec<_>=v.iter().copied().map(map).collect();
                 if points.iter().any(|p|!p.is_finite()||p.abs().max_element()>1e7){return Err("Outside coordinate range.")}
                 if matches!(pick,Pick::Street(_)){
+                    if copies==0 && self.structures.iter().any(|o|
+                        [v[0],v[v.len()-1]].iter().any(|q|q.distance(o.a)<0.35||q.distance(o.b)<0.35)){
+                        return Err("Connected structure. Edit street endpoints individually.")
+                    }
                     if points.windows(2).any(|w|w[0].distance(w[1])<0.15){return Err("Street segment too short.")}
                 }else if !simple_ring(&points){return Err("Invalid output ring.")}
                 if copies>0 && points==*v{return Err("Copy coincides with original.")}
@@ -707,5 +734,37 @@ mod tests{
         let mut pts=square(0.);pts.insert(1,Vec2::new(10.,0.));
         assert!(simple_ring(&pts));
         pts[1]=pts[0];assert!(!simple_ring(&pts));
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+    #[test]
+    fn large_selection_prunes_removed_objects_and_draws_each_neighbor_once(){
+        let mut p=Planning::default();
+        let mut s=StreetEditor::default();
+        let id=p.precision_fixture(&mut s);
+        p.precision_fixture_edit(&mut s,id);
+        p.transform_delta=Vec2::new(0.,30.);
+        p.array(&mut s,&Panel::default(),30).unwrap();
+        p.multi.push(new_id());
+        assert_eq!(p.selected_ids(&s).len(),90);
+        let mut paths=0;
+        p.outlines(&s,|_,closed|{assert!(closed);paths+=1;});
+        assert_eq!(paths,89);
+    }
+    #[test]
+    fn split_preserves_identity_and_layer_and_union_reclaims_membership(){
+        let mut p=Planning::default();let mut s=StreetEditor::default();
+        let id=p.precision_fixture(&mut s);
+        let layer=new_id();p.layers.names.insert(layer,"Site".into());p.layers.member.insert(id,layer);
+        assert_eq!(p.zone_op(0,&[id],Op::Split(Vec2::splat(10.),0.)).unwrap(),2);
+        let other=p.zones[1].id;
+        assert_eq!(p.layers.member.get(&other),Some(&layer));
+        assert_eq!(p.zone_op(0,&[id,other],Op::Union).unwrap(),1);
+        assert_eq!(p.zones[0].id,id);
+        assert!(!p.layers.member.contains_key(&other));
+        assert!((poly(&p.zones[0].poly).unsigned_area()-400.).abs()<0.01);
     }
 }

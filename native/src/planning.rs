@@ -116,7 +116,19 @@ impl Planning {
         if id==self.boundary_id&&!self.boundary.is_empty(){return Some(Pick::Boundary)}
         self.buildings.iter().find(|b|self.building_ids.get(&b.key)==Some(&id)).map(|b|Pick::Building(b.key))
     }
-    fn selected_ids(&self,streets:&StreetEditor)->Vec<u64>{let mut ids=self.multi.clone();if let Some(id)=self.selected.and_then(|p|self.object_id(p,streets)){if !ids.contains(&id){ids.push(id);}}ids.retain(|id|self.pick_id(*id,streets).is_some());ids}
+    fn selected_ids(&self,streets:&StreetEditor)->Vec<u64>{let mut ids=self.multi.clone();if let Some(id)=self.selected.and_then(|p|self.object_id(p,streets)){if !ids.contains(&id){ids.push(id);}}if ids.len()>64{
+            let mut live=std::collections::HashSet::new();
+            live.extend(streets.streets.iter().map(|r|r.id));
+            live.extend(self.zones.iter().map(|z|z.id));
+            live.extend(self.stops.iter().map(|x|x.id));
+            live.extend(self.structures.iter().map(|x|x.id));
+            live.extend(self.parking_ids.iter().copied());
+            live.extend(self.buildings.iter().filter_map(|b|self.building_ids.get(&b.key).copied()));
+            if !self.boundary.is_empty(){live.insert(self.boundary_id);}
+            ids.retain(|id|live.contains(id));
+        }else{ids.retain(|id|self.pick_id(*id,streets).is_some());}
+        ids
+    }
     fn is_locked(&self,streets:&StreetEditor)->bool{self.selected.and_then(|p|self.object_id(p,streets)).is_some_and(|id|self.locked.contains(&id))}
     pub fn duplicate_selected(&mut self,streets:&mut StreetEditor){self.transform_selection(streets,true);}
     pub fn copy_selection(&mut self,streets:&StreetEditor){
@@ -182,7 +194,7 @@ impl Planning {
     }
 }
 impl Planning{
-    pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.pick_parking_entrance=None;self.tool=t;self.draft.clear();self.drag=None;if !matches!(t,PlanTool::Select|PlanTool::Vertex){self.selected=None;self.multi.clear();}}}
+    pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.precision.measuring=false;self.pick_parking_entrance=None;self.tool=t;self.draft.clear();self.drag=None;if !matches!(t,PlanTool::Select|PlanTool::Vertex){self.selected=None;self.multi.clear();}}}
     pub fn snap_transport(&self,p:Vec2,streets:&StreetEditor)->Vec2{self.precise(p,streets,None,false)}
     fn move_structure(&mut self,index:usize,start:Vec2,end:Vec2,streets:&mut StreetEditor){
         if start.distance(end)<10.{self.notice="Structure must be at least 10 m long.".into();return}

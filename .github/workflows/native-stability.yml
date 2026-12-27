@@ -88,7 +88,7 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: |
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --visual-smoke "$RUNNER_TEMP/frame.png"
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --precision-panel --visual-smoke "$RUNNER_TEMP/frame.png"
           test "$(stat -c%s "$RUNNER_TEMP/frame.png")" -gt 10000
           file "$RUNNER_TEMP/frame.png" | grep 'PNG image data'
           timeout 300s xvfb-run -a ./target/debug/urbanthat-native --benchmark=10000 --engine-smoke | tee "$RUNNER_TEMP/engine.log"
