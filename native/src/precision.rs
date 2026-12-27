@@ -52,6 +52,11 @@ impl Planning {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) pivot:Vec2,
+    pub(super) custom:bool,
+    pub(super) mirror:bool,
+    pub(super) axis:f32,
+    pub(super) copies:usize,
     pub(super) name:String,
     pub(super) filter:String,
     pub(super) height:f32,
@@ -99,6 +104,7 @@ impl Planning {
             self.ruler_ui(ui,s,&mut panel);
             self.batch_ui(ui,s,&mut panel);
             self.tree_ui(ui,s,&mut panel);
+            self.transform_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
         panel.open=open;
@@ -517,5 +523,106 @@ impl Planning {
                 });
             }
         });
+    }
+}
+
+fn mapped(q:Vec2,center:Vec2,delta:Vec2,angle:f32,mirror:Option<f32>)->Vec2{
+    let mut v=q-center;
+    if let Some(axis)=mirror{
+        let d=Vec2::from_angle(axis.to_radians());
+        v=2.*v.dot(d)*d-v;
+    }
+    center+Vec2::from_angle(angle.to_radians()).rotate(v)+delta
+}
+
+impl Planning {
+    fn transform_ui(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
+        if !self.has_selection(){return}
+        ui.collapsing("Move · rotate · mirror · array",|ui|{
+            ui.small("Zones, parking and streets · per step");
+            xy(ui,&mut self.transform_delta);
+            ui.add(egui::DragValue::new(&mut self.transform_angle).prefix("Rotate ").suffix("°"));
+            ui.checkbox(&mut t.custom,"Custom pivot");
+            if t.custom{xy(ui,&mut t.pivot);}
+            ui.checkbox(&mut t.mirror,"Reflect before rotation");
+            if t.mirror{ui.add(egui::DragValue::new(&mut t.axis).prefix("Axis ").suffix("°"));}
+            t.copies=t.copies.clamp(1,100);
+            ui.add(egui::DragValue::new(&mut t.copies).range(1..=100).prefix("Copies "));
+            let mut action=None;
+            ui.horizontal(|ui|{
+                if ui.button("Transform originals").clicked(){action=Some(0);}
+                if ui.button("Create copies").clicked(){action=Some(t.copies);}
+            });
+            if let Some(n)=action{
+                self.notice=match self.array(s,t,n){
+                    Ok(count)=>format!("{count} objects transformed"),
+                    Err(e)=>e.into(),
+                };
+            }
+        });
+    }
+
+    fn array(&mut self,s:&mut StreetEditor,t:&Panel,copies:usize)->Result<usize,&'static str>{
+        let ids=self.selected_ids(s);
+        if ids.is_empty()||copies>100{return Err("Check selection and array size.")}
+        if ids.iter().any(|id|self.locked.contains(id)){return Err("Unlock all selected objects first.")}
+        if copies>1 && self.transform_delta==Vec2::ZERO && self.transform_angle%360.==0.{return Err("Set a nonzero step.")}
+        let mut sources=vec![];
+        let mut center=Vec2::ZERO;
+        let mut count=0;
+        for id in ids {
+            let Some(pick)=self.pick_id(id,s) else{return Err("Missing object")};
+            let v=match pick{
+                Pick::Street(i)=>&s.streets[i].points,
+                Pick::Zone(i)=>&self.zones[i].poly,
+                Pick::Parking(i)=>&self.parking[i],
+                _=>return Err("Use selection actions for other object types."),
+            };
+            for &p in v{center+=p;count+=1;}
+            sources.push((id,pick,v.clone()));
+        }
+        if count==0{return Err("No geometry.")}
+        center=if t.custom{t.pivot}else{center/count as f32};
+        let mut edits=vec![];
+        for step in 1..=copies.max(1){
+            let f=step as f32;
+            let map=|v|mapped(v,center,self.transform_delta*f,self.transform_angle*f,t.mirror.then_some(t.axis));
+            for (id,pick,v) in &sources{
+                let points:Vec<_>=v.iter().copied().map(map).collect();
+                if points.iter().any(|p|!p.is_finite()||p.abs().max_element()>1e7){return Err("Outside coordinate range.")}
+                if matches!(pick,Pick::Street(_)){
+                    if points.windows(2).any(|w|w[0].distance(w[1])<0.15){return Err("Street segment too short.")}
+                }else if !simple_ring(&points){return Err("Invalid output ring.")}
+                if copies>0 && points==*v{return Err("Copy coincides with original.")}
+                let entrance=self.parking_entrances.get(id).copied().map(map);
+                edits.push((*id,*pick,points,entrance));
+            }
+        }
+        let mut next=Vec::new();
+        if sources.iter().any(|(_,p,_)|matches!(p,Pick::Street(_))){s.checkpoint();s.dirty=true;}
+        for (old,pick,v,entrance) in edits{
+            let id=if copies==0{old}else{new_id()};
+            match pick{
+                Pick::Zone(i)=>{
+                    if copies==0{self.zones[i].poly=v}
+                    else{self.zones.push(Zone{id,poly:v,spec:self.zones[i].spec.clone()});}
+                }
+                Pick::Parking(i)=>{
+                    if copies==0{self.parking[i]=v}else{self.parking.push(v);self.parking_ids.push(id);}
+                    if let Some(q)=entrance{self.parking_entrances.insert(id,q);}
+                }
+                Pick::Street(i)=>{
+                    if copies==0{s.streets[i].points=v}
+                    else{let mut road=s.streets[i].clone();road.points=v;road.id=id;s.streets.push(road);}
+                }
+                _=>unreachable!(),
+            }
+            self.layers.inherit(old,id);
+            next.push(id);
+        }
+        let n=next.len();
+        self.choose(s,next);
+        self.dirty=true;
+        Ok(n)
     }
 }

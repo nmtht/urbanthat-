@@ -164,7 +164,7 @@ impl Planning {
                 Pick::Stop(i)=>{let mut o=self.stops[i].clone();let Some((q,_))=stop_location(map(o.p),o.mode,streets)else{continue};o.id=new;o.p=q;if copy{self.stops.push(o)}else{self.stops[i]=o}},
                 Pick::Boundary=>{if copy{continue}self.boundary=self.boundary.iter().copied().map(map).collect();},
                 Pick::Building(k)=>{let Some(mut b)=self.buildings.iter().find(|b|b.key==k).cloned()else{continue};let old_fp=b.footprint.clone();b.footprint=map_poly(&b.footprint,map);b.owner=None;b.imported=false;b.key=new_id();let spec=self.building_overrides.get(&k).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));if self.buildings.iter().any(|o|o.key!=k&&o.footprint.intersects(&b.footprint))||road_obstacles(streets).iter().any(|o|o.intersects(&b.footprint))||(copy&&old_fp.intersects(&b.footprint)){continue}if !copy{self.deleted_buildings.insert(k);self.pinned.remove(&k);}if !copy{self.building_ids.remove(&k);}self.building_ids.insert(b.key,new);self.building_overrides.insert(b.key,spec);self.pinned.insert(b.key,b);},
-            }next.push(new);
+            }self.layers.inherit(id,new);next.push(new);
         }
         self.multi=next;self.selected=None;self.dirty=true;
     }
