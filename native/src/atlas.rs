@@ -360,6 +360,10 @@ impl Atlas {
             for (zi,z) in plan.zones.iter().enumerate() {
                 if !plan.layers.visible(z.id){continue}
                 if let Some(m)=plan.metrics.zones.get(zi){
+                    for line in &m.paths{
+                        path(line,1.5,Ink::from_rgb(146,99,65),false);
+                        paint.circle_filled(project(line[0]),2.1,Ink::from_rgb(146,99,65));
+                    }
                     for lot in &m.parcels {path(lot,0.8,Ink::from_black_alpha(95),true);}
                 }
                 if theme == Theme::Land && z.spec.use_type == LandUse::Park {

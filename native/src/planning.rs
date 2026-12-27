@@ -49,7 +49,7 @@ pub struct Zone{pub id:u64,poly:Vec<Vec2>,spec:ZoneSpec}
 pub struct Structure{pub id:u64,a:Vec2,b:Vec2,height:f32,kind:PlanTool,profile:Profile,span:f32,pier_width:f32,deck:f32,grade:f32,railing:bool,style:u8}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Stop{id:u64,p:Vec2,mode:u8,shelter:bool}
 #[derive(Default,Clone)]
-pub struct ZoneMetrics{pub parcels:Vec<Vec<Vec2>>,pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
+pub struct ZoneMetrics{pub paths:Vec<[Vec2;2]>,pub public_area:f64,pub entrance_demand:usize,pub parcels:Vec<Vec<Vec2>>,pub overlap:f64,pub pin_conflicts:usize,pub invalid:bool,pub gross:f64,pub net:f64,pub floor:f64,pub footprint:f64,pub green:f64,pub buildings:usize,pub fire_area:f64,pub fire_connections:usize,pub fire_unconnected:usize,pub fire_turning:usize,pub fire_width:f32}
 #[derive(Default,Clone)]
 pub struct PlanMetrics{pub zones:Vec<ZoneMetrics>,pub parking_area:f64,pub stalls:usize,pub accessible_stalls:usize,pub parking_lots:Vec<[usize;2]>,parking_access:Vec<ParkingCheck>,pub elevated:f32,pub tunnel:f32,pub stops:usize,pub structure_links:usize,pub network:NetworkStats,pub floor_uses:[f64;6]}
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -1463,7 +1463,18 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             subtract(region,&local)
         }else{MultiPolygon(vec![])};
         for apron in &frontage.0 {flat(&mut c,&mut m,apron,0.159,&paving);}
-        let courts=area_union(yards).difference(&reserved_access).difference(&frontage);
+        let routes=if spec.rules.paths{
+            zm.entrance_demand=plan.buildings.len()-first_building;
+            generator::entrances(&plan.buildings[first_building..],&net,&reserved_access,spec.rules.path_width)
+        }else{vec![]};
+        for &(line,_) in &routes{
+            zm.paths.push(line);
+            plan.walks.push(line);
+        }
+        let paths=area_union(routes.into_iter().map(|(_,p)|p)).difference(&reserved_access).difference(&frontage);
+        for patch in &paths.0{flat(&mut c,&mut m,patch,0.154,&paving);}
+        let courts=area_union(yards).difference(&reserved_access).difference(&frontage).difference(&paths);
+        zm.public_area=courts.unsigned_area()+frontage.unsigned_area()+paths.unsigned_area();
         for patch in &courts.0 {
             flat(&mut c,&mut m,patch,0.071,&court_surface);
             if let Some(q)=court_center(patch,axis,spec.court_program){
@@ -1471,7 +1482,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                 else {kit.court(&mut c,q,axis,spec.court_program);}
             }
         }
-        let greens=MultiPolygon(green_areas).difference(&reserved_access).difference(&frontage).difference(&courts);
+        let greens=MultiPolygon(green_areas).difference(&reserved_access).difference(&frontage).difference(&courts).difference(&paths);
         for patch in &greens.0{
             zm.green+=patch.unsigned_area();
             flat(&mut c,&mut m,patch,0.055,&grass_surface);

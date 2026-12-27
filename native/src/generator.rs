@@ -5,6 +5,8 @@ use super::*;
 #[serde(default)]
 pub struct Rules {
     pub priority:i16,
+    pub paths:bool,
+    pub path_width:f32,
     pub house_width:f32,
     pub house_depth:f32,
     pub house_floors:u8,
@@ -21,7 +23,7 @@ pub struct Rules {
     pub rotation:f32,
 }
 impl Default for Rules {
-    fn default()->Self {Self{priority:0,house_width:8.,house_depth:12.,house_floors:2,,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,,sectional:false,section_width:24.,,divide:false,frontage:36.,depth:44.,rotation:0.}}
+    fn default()->Self {Self{priority:0,paths:true,path_width:1.8,house_width:8.,house_depth:12.,house_floors:2,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,sectional:false,section_width:24.,divide:false,frontage:36.,depth:44.,rotation:0.}}
 }
 
 pub(super) fn order(zones:&[Zone])->Vec<usize>{
@@ -34,6 +36,10 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     let mut changed=false;
     ui.group(|ui|{
         ui.strong("Urban Generator 2.0");
+        changed|=ui.checkbox(&mut s.rules.paths,"Entrance paths to internal drives").changed();
+        if s.rules.paths{
+            changed|=ui.add(egui::Slider::new(&mut s.rules.path_width,1.2..=4.).text("Path width m")).changed();
+        }
         if housing(s){
             changed|=ui.add(egui::Slider::new(&mut s.rules.house_width,5.0..=16.).text("Unit width m")).changed();
             changed|=ui.add(egui::Slider::new(&mut s.rules.house_depth,6.0..=20.).text("Unit depth m")).changed();
@@ -223,4 +229,42 @@ fn attached_and_detached_have_distinct_spacing(){
     assert!(row.len()>detached.len()&&detached.len()>1);
     assert!(row[0].intersects(&row[1]));
     assert!(!detached[0].intersects(&detached[1]));
+}
+
+pub(super) fn entrances(buildings:&[BuildingRecord],land:&MultiPolygon<f64>,access:&MultiPolygon<f64>,width:f32)->Vec<([Vec2;2],Polygon<f64>)>{
+    let mut result=Vec::new();
+    if access.0.is_empty(){return result}
+    let mut targets=vec![];
+    for p in &access.0{
+        for ring in std::iter::once(p.exterior()).chain(p.interiors().iter()){
+            for w in ring.0.windows(2){
+                targets.push((Vec2::new(w[0].x as f32,w[0].y as f32),Vec2::new(w[1].x as f32,w[1].y as f32)));
+            }
+        }
+    }
+    let half=width.clamp(1.2,4.)*0.5;
+    for b in buildings{
+        let mut options=Vec::new();
+        for w in b.footprint.exterior().0.windows(2){
+            let a=Vec2::new(w[0].x as f32,w[0].y as f32);
+            let d=Vec2::new(w[1].x as f32,w[1].y as f32);
+            if a.distance(d)<width+0.5{continue}
+            let start=(a+d)*0.5;
+            for &(u,v) in &targets{
+                let end=crate::streets::closest(start,u,v);
+                let dist=start.distance(end);
+                if (0.25..=45.).contains(&dist){options.push((dist,start,end));}
+            }
+        }
+        options.sort_by(|a,b|a.0.total_cmp(&b.0));
+        for (_,start,end) in options.into_iter().take(24){
+            let normal=(end-start).normalize().perp()*half;
+            let path=poly(&[start-normal,end-normal,end+normal,start+normal]);
+            if buildings.iter().any(|o|o.footprint.intersects(&path)&&o.footprint.intersection(&path).unsigned_area()>0.01){continue}
+            if MultiPolygon(vec![path.clone()]).difference(land).unsigned_area()>0.02{continue}
+            result.push(([start,end],path));
+            break
+        }
+    }
+    result
 }
