@@ -23,6 +23,9 @@ pub struct BuildingAnchors(pub Vec<(usize, Vec2)>);
 #[derive(Component)]
 pub struct Plinth;
 
+#[derive(Component)]
+pub struct PortalAxis(pub Vec2,pub Vec2);
+
 pub fn project_city(
     mut commands: Commands,
     import: Res<ImportState>,
@@ -38,6 +41,7 @@ pub fn project_city(
             Option<&Source>,
             Option<&BuildingAnchors>,
             Has<Plinth>,
+            Option<&PortalAxis>,
         ),
         Or<(With<StreetMesh>, With<PlanMesh>, With<CityGeometry>)>,
     >,
@@ -53,7 +57,7 @@ pub fn project_city(
     if !active && !changed {
         return;
     }
-    for (entity, mut transform, mesh, tree, source, anchors, plinth) in &mut objects {
+    for (entity, mut transform, mesh, tree, source, anchors, plinth, portal) in &mut objects {
         if source.is_some() && !changed {
             continue;
         }

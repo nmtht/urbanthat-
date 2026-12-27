@@ -682,3 +682,74 @@ fn contours_follow_grid(){
         assert!((z-z.round()).abs()<0.001);
     }
 }
+
+fn blended_grade(samples:&[f32],amount:f32)->Vec<GradePoint>{
+    let end=samples.len()-1;
+    (0..=16).map(|i|{
+        let fraction=i as f32/16.;
+        let target=samples[0]+(samples[end]-samples[0])*fraction;
+        let z=samples[i*end/16];
+        GradePoint{fraction,height:z+(target-z)*amount}
+    }).collect()
+}
+
+// The preview only lives in UI memory. A single explicit commit edits the DEM.
+pub fn grade_assistant(ui:&mut egui::Ui,import:&mut ImportState,street:&Street)->bool{
+    if !import.terrain.has_grid() || street.layer!=0 || street.points.len()<2{return false}
+    let mut tunnel=false;
+    ui.push_id(("grading",street.id),|ui|ui.collapsing("Terrain · straighten grade",|ui|{
+        let origin=import.origin;
+        let Some(samples)=(0..=96).map(|i|import.terrain.height(station(&street.points,i as f32/96.),origin))
+            .collect::<Option<Vec<f32>>>() else {ui.label("Missing elevations along the street.");return};
+        let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();
+        if len<1.{return}
+        let key=ui.id().with(import.terrain_revision);
+        let mut amount=ui.data(|d|d.get_temp::<f32>(key)).unwrap_or(0.);
+        if ui.add(egui::Slider::new(&mut amount,0.0..=100.).text("Straighten").suffix("%")).changed(){
+            ui.data_mut(|d|d.insert_temp(key,amount));
+        }
+        let grade=blended_grade(&samples,amount/100.);
+        let ground:Vec<_>=samples.iter().copied().map(Some).collect();
+        profile_plot(ui,&ground,Some(&grade),import.terrain.reference.unwrap_or_default(),len);
+        let mut cut=0_f32;let mut fill=0_f32;
+        for (i,&z) in samples.iter().enumerate(){
+            let dz=z-design(&grade,i as f32/96.);
+            cut=cut.max(dz);fill=fill.max(-dz);
+        }
+        let peak=grade.windows(2).map(|w|(w[1].height-w[0].height).abs()*1600./len).fold(0.,f32::max);
+        let original=samples.windows(2).map(|w|(w[1]-w[0]).abs()*9600./len).fold(0.,f32::max);
+        ui.label(format!("Peak {original:.1}% → {peak:.1}% · max cut {cut:.1} m · fill {fill:.1} m"));
+        ui.small("Ends fixed. 100% gives constant slope. Applying reshapes nearby ground including crossings. Check the result on your DEM.");
+        if ui.add_enabled(amount>0.,egui::Button::new("Apply cut and fill")).clicked(){
+            if let Some(grid)=import.terrain.grid.as_mut(){
+                let count=sculpt::corridor(grid,origin,street,&grade);
+                if count>0{
+                    import.terrain.grades.insert(street.id,grade);
+                    import.terrain_revision=import.terrain_revision.wrapping_add(1);
+                }
+                ui.data_mut(|d|d.insert_temp(key.with("result"),count));
+                import.terrain_editor.status=format!("{count} terrain samples changed");
+            }
+        }
+        if ui.data(|d|d.get_temp::<usize>(key.with("result")))==Some(0){
+            ui.label("No cells changed. Check DEM resolution.");
+        }
+        if cut>3. {ui.small("Deep cut. Compare a tunnel before removing terrain.");}
+        if len>=10. {
+            ui.small("Tunnel replaces the straight street, keeps the surface intact and connects only at the two portals.");
+            tunnel=ui.button("Convert straight street to tunnel").clicked();
+        }
+    }));
+    tunnel
+}
+
+#[test]
+fn straightening_preserves_ends_and_reduces_peak(){
+    let mut s=vec![0.;97];s[48]=20.;s[96]=8.;
+    let g=blended_grade(&s,1.);
+    assert_eq!(g.first().unwrap().height,0.);
+    assert_eq!(g.last().unwrap().height,8.);
+    assert_eq!(g[8].height,4.);
+    assert_eq!(blended_grade(&s,0.5)[8].height,12.);
+}
+impl TerrainProject {pub fn remove_grade(&mut self,id:u64){self.grades.remove(&id);}}

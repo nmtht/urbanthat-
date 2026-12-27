@@ -1364,15 +1364,19 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             // Underground physical alignment with a schematic surface overlay. Terrain portals are not excavated.
             let steps=(len/if streets.quality==0{10.}else if streets.quality==1{5.}else{3.}).ceil().clamp(2.,200.) as usize;
             let shell=a.add(StandardMaterial{base_color:Color::srgba(0.12,0.52,0.76,0.38),alpha_mode:AlphaMode::Blend,double_sided:true,cull_mode:None,..default()});
-            spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,0.,width,-0.35,0.,h);
-            for side in [-1.,1.] {
-                spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,side*width/2.,0.24,0.,s.height.min(5.),h);
+            // The bore follows portal elevations. Only the translucent locator drapes over the hill.
+            let clearance=if s.profile.rail>0{6.5}else if s.profile.lanes>0{5.}else{3.};
+            for (off,w,lo,hi) in [(0.,width,-0.35,0.),(-width/2.,0.24,0.,clearance),
+                (width/2.,0.24,0.,clearance),(0.,width,clearance,clearance+0.3)]{
+                if let Some(mesh)=sweep_section(s.a,dir,len,steps,off,w,lo,hi,h){
+                    c.spawn((PlanMesh,projection::PortalAxis(s.a,s.b),Mesh3d(m.add(mesh)),MeshMaterial3d(shell.clone())));
+                }
             }
             if plan.show_tunnels{
                 let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
                 for (i,p) in [s.a,s.b].into_iter().enumerate(){let v=if i==0{dir}else{-dir};let q=p+v*1.5;
-                    c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.7,q.y).with_rotation(rot)));
-                    for side in [-1.,1.]{let q=q+n*side*(width/2.);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.35,2.7,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,1.35,q.y).with_rotation(rot)));}
+                    c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,clearance,q.y).with_rotation(rot)));
+                    for side in [-1.,1.]{let q=q+n*side*(width/2.);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.35,clearance,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,clearance/2.,q.y).with_rotation(rot)));}
                 }
                 spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,0.,width,0.20,0.22,|_|0.);
             }
@@ -2049,5 +2053,53 @@ pub fn mobility_demo(plan:&mut Planning,st:&StreetEditor){
         if let Some((q,_))=stop_location(p,0,st){
             plan.stops.push(Stop{id:new_id(),p:q,mode:0,shelter:true});
         }
+    }
+}
+
+impl Planning {
+    pub fn portal_report(&self,ui:&mut egui::Ui,import:&ImportState){
+        let Some(Pick::Structure(i))=self.selected else{return};
+        let Some(s)=self.structures.get(i).filter(|s|s.kind==PlanTool::Tunnel) else{return};
+        let len=s.a.distance(s.b);
+        let ramp=(150.*s.height/s.grade.max(1.)).min(0.45*len);
+        let clearance=if s.profile.rail>0{6.5}else if s.profile.lanes>0{5.}else{3.};
+        let z=|p|import.terrain.height(p,import.origin);
+        let (Some(a),Some(b))=(z(s.a),z(s.b))else{ui.label("Portal elevations unavailable");return};
+        let mut cover=f32::INFINITY;
+        for i in 0..=48{
+            let t=(ramp+(len-2.*ramp)*i as f32/48.)/len;
+            let Some(ground)=z(s.a.lerp(s.b,t))else{ui.label("Incomplete terrain coverage");return};
+            cover=cover.min(ground-(a+(b-a)*t-s.height+clearance+0.3));
+        }
+        let peak=100.*((a-b).abs()/len+1.5*s.height/ramp.max(0.1));
+        ui.label(format!("Bore · {clearance:.1} m clear · min central cover {cover:.1} m · peak {peak:.1}%"));
+        if cover<0.{ui.colored_label(ui.visuals().error_fg_color,"Roof emerges above ground. Review depth or alignment.");}
+        if s.profile.lanes>0 && peak>4.{ui.small("Above 40‰ reference including portal elevation difference.");}
+        ui.small("Concept geometry · check portals, drainage, ventilation and escape routes.");
+    }
+    pub fn road_terrain(&mut self,ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEditor){
+        let Some(Pick::Street(i))=self.selected else{return};
+        let Some(s)=streets.streets.get(i) else{return};
+        if self.locked.contains(&s.id) || !import.terrain.has_grid(){return}
+        if !grade_assistant(ui,import,s){return}
+        if s.points.len()!=2 || s.profile.section.is_some(){
+            self.notice="Use a straight two-point road with a standard symmetric profile.".into();return
+        }
+        let (a,b)=(s.points[0],s.points[1]);
+        let interior=|p:Vec2|p.distance(a)>0.36 && p.distance(b)>0.36;
+        if streets.streets.iter().any(|r|r.id!=s.id && r.layer==0 && r.points.windows(2).any(|w|
+            junction_contact(a,b,w[0],w[1]).is_some_and(|(t,_)|interior(a.lerp(b,t))))) ||
+            self.structures.iter().flat_map(|d|[d.a,d.b]).any(|p|interior(p)&&closest(p,a,b).distance(p)<0.36) ||
+            self.stops.iter().any(|stop|closest(stop.p,a,b).distance(stop.p)<s.profile.total()/2.+4.) ||
+            streets.junction_edits.iter().any(|j|j.approaches.iter().any(|k|k.street==s.id)){
+            self.notice="Resolve junction rules, intermediate connections or stops before conversion.".into();return
+        }
+        let road=streets.streets.remove(i);
+        import.terrain.remove_grade(road.id);
+        self.structures.push(Structure{id:road.id,a,b,kind:PlanTool::Tunnel,profile:road.profile,
+            height:6.,span:24.,pier_width:1.6,deck:0.8,grade:4.,railing:false,style:0});
+        streets.selected=None;streets.dirty=true;self.multi.clear();
+        self.selected=Some(Pick::Structure(self.structures.len()-1));self.show_tunnels=true;
+        self.dirty=true;self.notice="Tunnel created. Check gradient, cover and portal clearances.".into();
     }
 }

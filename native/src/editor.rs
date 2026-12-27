@@ -710,7 +710,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex) && !plan.kind_matches(desk){
                 plan.browse(ui,desk,&streets);return
             }
-            if plan.tool!=PlanTool::None{inspector_ui(ui,&mut plan,&mut streets,desk);return}
+            if plan.tool!=PlanTool::None{
+                if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){plan.road_terrain(ui,&mut state,&mut streets);
+                    plan.portal_report(ui,&state);
+                    if !plan.notice.is_empty(){ui.small(&plan.notice);}}
+                inspector_ui(ui,&mut plan,&mut streets,desk);return}
             let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
             if streets.tool==Tool::Ramp {
                 ui.heading("At-grade ramp");
