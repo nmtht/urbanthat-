@@ -59,6 +59,8 @@ enum Pick{Zone(usize),Parking(usize),Structure(usize),Stop(usize),Street(usize),
 #[derive(Clone,Default)]
 struct ParkingCheck {
     street: Option<String>,
+    drive_length:f32,
+    exits:usize,
     routes: Vec<Vec<Vec2>>,
 }
 
@@ -1132,8 +1134,14 @@ fn parking_connections(
     let axis=(end-start).normalize_or_zero();
     let mut best=None;
     let mut best_length=45.0;
-    for (from,out) in [(start,-axis),(end,axis)] {
-        for road in streets.streets.iter().filter(|s|s.layer==0&&s.profile.band_count(BandKind::Travel)>0) {
+    let mut exits=vec![(start,-axis),(end,axis)];
+    for row in &layout.aisles[..layout.aisles.len()-1] {
+        let y=row.center().y;
+        let far=world(row.max().x-1.,y);
+        exits.push((far,(far-world(spine.center().x,y)).normalize_or_zero()));
+    }
+    for (from,out) in exits {
+        for road in streets.streets.iter().filter(|s|s.layer==0&&s.profile.road_class!=RoadClass::Expressway&&s.profile.band_count(BandKind::Travel)>0) {
             for pair in road.points.windows(2) {
                 let to=closest(from,pair[0],pair[1]);
                 let distance=from.distance(to);
@@ -1301,6 +1309,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             let (drive,paths) = parking_connections(&layout, &streets, &blockers, plan.road_cache.len(), entry, boundary.as_ref());
             if let Some((strip,street,edges)) = drive {
                 flat(&mut c,&mut m,&strip,0.073,&asphalt_surface);
+                if let Some((a,b))=edges.first(){check.drive_length+=a.distance(*b);check.exits+=1;}
                 access_axes.extend(edges);
                 connections.push(strip);
                 check.street.get_or_insert(street);
@@ -1717,7 +1726,7 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
                     if total==0 {ui.small("No parking row with a connected drive aisle fits this site.");}
                     else if accessible==0 {ui.small("A widened accessible bay and transfer aisle do not fit this layout.");}
                     if let Some(check)=plan.metrics.parking_access.get(i) {
-                        if let Some(street)=&check.street {ui.label(format!("Driveway → {street}"));}
+                        if let Some(street)=&check.street {ui.label(format!("Driveway → {street}"));ui.small(format!("{} connections · {:.1} m total driveway",check.exits,check.drive_length));}
                         else if total>0 {ui.small("No clear driveway to a nearby street.");}
                         if plan.parking_entrances.contains_key(&plan.parking_ids[i]) {
                             ui.label(format!("{} / {accessible} transfer areas connected to the entry point",check.routes.len()));

@@ -370,6 +370,7 @@ fn apply_junction_edits(nodes: &mut [Junction], edits: &[JunctionEdit]) -> usize
 impl StreetEditor {
     pub fn applied_rules(&self)->impl Iterator<Item=(Vec2,&JunctionEdit)> {
         self.editable_junctions.iter().filter_map(|j|Some((j.p,j.edit.as_ref()?)))
+            .chain(self.junction_edits.iter().filter(|_|self.editable_junctions.is_empty() && self.dirty).map(|r|(r.anchor,r)))
     }
     fn junction_near(&self, point: Vec2) -> Option<&Junction> {
         self.editable_junctions.iter().filter(|junction| junction.p.distance(point) <= 8.0)
