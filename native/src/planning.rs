@@ -207,7 +207,7 @@ impl Planning{
         let old=[self.structures[index].a,self.structures[index].b];let new=[start,end];
         let mut modified=streets.streets.clone();let mut changed=false;
         for street in &mut modified{if street.layer!=0||street.points.len()<2{continue}let last=street.points.len()-1;
-            for k in [0,last]{for j in 0..2{if street.points[k].distance(old[j])<0.35{if self.locked.contains(&street.id){self.notice="A connected street is locked".into();return}street.points[k]=new[j];changed=true;break}}}
+            for k in [0,last]{for j in 0..2{if old[j]!=new[j] && street.points[k].distance(old[j])<0.35{if self.locked.contains(&street.id){self.notice="A connected street is locked".into();return}street.points[k]=new[j];changed=true;break}}}
         }
         if modified.iter().any(|r|r.points.windows(2).any(|w|w[0].distance(w[1])<0.15)){self.notice="Move would collapse a connected street segment.".into();return}
         if changed{streets.checkpoint();streets.streets=modified;streets.dirty=true;}
@@ -1631,6 +1631,11 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     crate::performance::rebuilt(started,plan.buildings.len());
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
 }
+fn landing(p:Vec2,streets:&StreetEditor)->Option<Vec2>{
+    streets.streets.iter().filter(|s|s.layer==0 && s.profile.band_count(BandKind::Travel)>0)
+        .flat_map(|s|s.points.windows(2)).map(|w|closest(p,w[0],w[1]))
+        .filter(|q|q.distance(p)<=12.).min_by(|a,b|a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+}
 fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     let mut dirty=false;
     dirty|=ui.add(egui::Slider::new(&mut s.height,3.0..=45.).suffix(" m").text("Height / depth")).changed();
@@ -1642,7 +1647,12 @@ fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
         dirty|=ui.checkbox(&mut s.railing,"Safety barriers").changed();
         let style=s.style;egui::ComboBox::from_id_salt("bridge_style").selected_text(["Girder","Cable stayed","Truss concept"][s.style as usize]).show_ui(ui,|ui|{for (i,label) in ["Girder","Cable stayed","Truss concept"].into_iter().enumerate(){ui.selectable_value(&mut s.style,i as u8,label);}});dirty|=style!=s.style;
     }
-    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));if actual>s.grade+0.1{ui.colored_label(ui.visuals().error_fg_color,"Span too short for requested slope.");}}
+    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));if actual>s.grade+0.1{ui.colored_label(ui.visuals().error_fg_color,"Span too short for requested slope.");
+        let max_height=len*0.45*s.grade/150.;
+        ui.small(format!("Required length {:.1} m",150.*s.height/(0.45*s.grade)));
+        if max_height>=3. && ui.button(format!("Fit height / depth to grade · {max_height:.2} m")).clicked(){
+            s.height=max_height;dirty=true;
+        }}}
     ui.collapsing("Cross-section",|ui|{dirty|=super::editor::profile_ui(ui,&mut s.profile);});
     dirty
 }
@@ -1718,7 +1728,17 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
             }else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||generator::appearance(plan.zones.iter().find(|z|Some(z.id)==b.owner).map(|z|&z.spec),b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
             Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();generator::report(ui,m,&plan.zones[i].spec);
                 ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
-            Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
+            Some(Pick::Structure(i))=>{if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}let s=&plan.structures[i];
+                let (mut a,mut b)=(s.a,s.b);
+                for (label,p) in [("Start",&mut a),("End",&mut b)]{
+                    if let Some(q)=landing(*p,streets){
+                        let gap=q.distance(*p);
+                        if gap<0.35 {ui.small(format!("{label} · connected"));}
+                        else if ui.button(format!("Snap {label} to street · {gap:.1} m")).clicked(){*p=q;}
+                    }else{ui.small(format!("{label} · no motor street within 12 m"));}
+                }
+                if a!=s.a || b!=s.b {plan.move_structure(i,a,b,streets);}
+                ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
             Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},
             Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));let resized=super::editor::diagram(ui,&mut p);if super::editor::street_profile_ui(ui,&mut p)||resized{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));
                 if let Some(&[total,accessible])=plan.metrics.parking_lots.get(i){
