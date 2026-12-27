@@ -1,3 +1,4 @@
+#[path="spatial.rs"] mod spatial;
 #[path="fixtures.rs"] mod fixtures;
 pub use fixtures::seed_benchmark;
 #[path="workspace.rs"]
@@ -1284,10 +1285,13 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
     let court_surface=material(&mut a,[0.68,0.43,0.29],0.9);
     plan.walks.clear();
     let mut plantings=Vec::new();
+    let mut index=spatial::Index::new(if plan.zones.is_empty(){&[]}else{&obstacles});
     for z in &plan.zones{
         let first_building=plan.buildings.len();
         let mut yards=Vec::new();
-        let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let net=subtract(clip(&p),&obstacles);zm.net=net.unsigned_area();
+        let p=poly(&z.poly);let spec=&z.spec;let mut zm=ZoneMetrics{gross:clip(&p).unsigned_area(),fire_width:fire_width(spec),..default()};let clipped=clip(&p);
+        let nearby=index.nearby(&clipped,&obstacles,0);
+        let net=subtract(clipped,&nearby);zm.net=net.unsigned_area();
         let color=match spec.use_type{LandUse::Residential=>[0.59,0.67,0.52],LandUse::Mixed=>[0.75,0.66,0.48],LandUse::Commercial=>[0.53,0.65,0.76],LandUse::Industrial=>[0.63,0.58,0.66],LandUse::Park=>[0.41,0.61,0.35],LandUse::Public=>[0.72,0.55,0.48]};
         let zone_mat=material(&mut a,color,0.97);
         for b in plan.pinned.values().filter(|b|b.owner==Some(z.id)&&!plan.deleted_buildings.contains(&b.key)){let area=clip(&b.footprint).unsigned_area();if area>0.01{zm.footprint+=area;let mut app=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||BuildingSpec::new(b.count,b.kind));
@@ -1353,7 +1357,9 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
             let strips=area_union(plan.buildings[first_building..].iter().flat_map(|b|
                 frontage_strips(&b.footprint,&sidewalk_edges,(spec.setback+1.5).clamp(2.,10.)).0));
             let walls=area_union(plan.buildings[first_building..].iter().map(|b|b.footprint.clone()));
-            subtract(strips.difference(&reserved_access).difference(&walls),&obstacles[plan.road_cache.len()..])
+            let region=strips.difference(&reserved_access).difference(&walls);
+            let local=index.nearby(&region,&obstacles,plan.road_cache.len());
+            subtract(region,&local)
         }else{MultiPolygon(vec![])};
         for apron in &frontage.0 {flat(&mut c,&mut m,apron,0.159,&paving);}
         let courts=area_union(yards).difference(&reserved_access).difference(&frontage);
@@ -1407,6 +1413,7 @@ pub fn rebuild_planning(mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<P
             }
             plantings.extend(sites.into_iter().map(|(q,s)|(q,s,spec.palette)));
         }
+        index.append(obstacles.len(),&p);
         obstacles.push(p);metrics.zones.push(zm);
     }
     plan.index_tree_clearance();
