@@ -561,7 +561,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if !cmd.0.visible(desk){continue}
             if atlas.access.open && cmd.0!=Action::Access{continue}
             let active=match cmd.0{
-                Action::Plan(t)=>plan.tool==t && !state.terrain_editor.open,
+                Action::Plan(t)=>plan.tool==t || (t==PlanTool::Bridge && plan.tool==PlanTool::Viaduct) && !state.terrain_editor.open,
                 Action::Road(t)=>plan.tool==PlanTool::None&&streets.tool==t&& !streets.default_profile.fire_access,
                 Action::Fire=>plan.tool==PlanTool::None&&streets.default_profile.fire_access,
                 Action::Grade=>state.terrain_editor.open,
@@ -638,12 +638,17 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 atlas.access.cancel_pending();
                 if atlas.access.open{atlas.access.stale=true;atlas.locked=Some(Scale::Plan);}
                 match action{
-                    Plan(t)=>plan.set_tool(t),
+                    Plan(t)=>{
+                        if matches!(t,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){
+                            plan.deck_profile=Some(Profile{section:None,..streets.default_profile.clone()});
+                        }
+                        plan.set_tool(t);
+                    },
                     Road(_)|Fire=>{
                         plan.set_tool(PlanTool::None);streets.selected=None;
                         if let Road(t)=action{
                             if streets.default_profile.fire_access{streets.default_profile=Profile::default();}
-                            streets.set_tool(t);
+                            streets.set_tool(t);plan.notice.clear();
                         }else{
                             streets.set_tool(Tool::Line);
                             streets.default_profile=Profile{road_class:RoadClass::Access,lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()};
@@ -708,7 +713,19 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
             if streets.tool==Tool::Ramp {
                 ui.heading("At-grade ramp");
-                ui.label("The start and end connect to different motor streets.");
+                ui.strong(match streets.draft.len(){
+                    0=>"1 / 3 · Pick the source street",
+                    1=>"2 / 3 · Click a point on the curve",
+                    _=>"3 / 3 · Pick a different destination street",
+                });
+                ui.small("One way · ground level · no intermediate crossings · 8 m minimum between ends");
+                if streets.draft.len()!=1 {
+                    ui.label(if streets.hover.is_some() {"Street in range"} else {"Move closer to a motor street"});
+                }
+                if !streets.draft.is_empty() && ui.button("Back one step · Backspace").clicked(){
+                    streets.draft.pop();plan.notice.clear();
+                }
+                ui.small("Esc · Cancel");
                 if !plan.notice.is_empty() {ui.small(&plan.notice);}
                 return;
             }

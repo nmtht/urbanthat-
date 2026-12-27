@@ -65,8 +65,8 @@ struct ParkingCheck {
 }
 
 #[derive(Resource)]
-pub struct Planning{layers:precision::Layers,precision:precision::Panel,walks:Vec<[Vec2;2]>,survey:access::Survey,tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
-impl Default for Planning{fn default()->Self{Self{layers:default(),precision:default(),walks:Vec::new(),survey:Default::default(),tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
+pub struct Planning{pub deck_profile:Option<Profile>,layers:precision::Layers,precision:precision::Panel,walks:Vec<[Vec2;2]>,survey:access::Survey,tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
+impl Default for Planning{fn default()->Self{Self{deck_profile:None,layers:default(),precision:default(),walks:Vec::new(),survey:Default::default(),tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
 #[derive(Clone)]
 enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>,Option<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
@@ -275,7 +275,7 @@ fn complete(plan:&mut Planning,streets:&StreetEditor){
     let mut p=plan.draft.clone();p.dedup_by(|a,b|a.distance(*b)<0.2);
     match plan.tool{
         PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>{if !precision::simple_ring(&p){plan.notice="Invalid polygon: use at least 3 non-crossing points.".into();return}if plan.tool==PlanTool::Boundary{plan.boundary=p;plan.selected=Some(Pick::Boundary);}else if plan.tool==PlanTool::Zone{plan.zones.push(Zone{id:new_id(),poly:p,spec:plan.spec.clone()});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.parking_ids.push(new_id());plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
-        PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}plan.structures.push(Structure{id:new_id(),a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:Profile{section:None,..streets.default_profile.clone()},span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
+        PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}plan.structures.push(Structure{id:new_id(),a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:plan.deck_profile.clone().unwrap_or_else(||Profile{section:None,..streets.default_profile.clone()}),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
         _=>return
     }plan.dirty=true;plan.notice="Geometry created".into();plan.set_tool(PlanTool::Select);
 }
@@ -1347,14 +1347,18 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             metrics.tunnel+=clipped_length(s.a,s.b,boundary.as_ref());
             // Underground physical alignment with a schematic surface overlay. Terrain portals are not excavated.
             let steps=(len/if streets.quality==0{10.}else if streets.quality==1{5.}else{3.}).ceil().clamp(2.,200.) as usize;
-            spawn_section(&mut c,&mut m,&asphalt,s.a,dir,len,steps,0.,width,-0.35,0.,h);
+            let shell=a.add(StandardMaterial{base_color:Color::srgba(0.12,0.52,0.76,0.38),alpha_mode:AlphaMode::Blend,double_sided:true,cull_mode:None,..default()});
+            spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,0.,width,-0.35,0.,h);
+            for side in [-1.,1.] {
+                spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,side*width/2.,0.24,0.,s.height.min(5.),h);
+            }
             if plan.show_tunnels{
                 let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
                 for (i,p) in [s.a,s.b].into_iter().enumerate(){let v=if i==0{dir}else{-dir};let q=p+v*1.5;
                     c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.7,q.y).with_rotation(rot)));
                     for side in [-1.,1.]{let q=q+n*side*(width/2.);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.35,2.7,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,1.35,q.y).with_rotation(rot)));}
                 }
-                let mid=(s.a+s.b)/2.;let mat=a.add(StandardMaterial{base_color:Color::srgba(0.17,0.62,0.90,0.50),alpha_mode:AlphaMode::Blend,unlit:true,..default()});c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.025,len))),MeshMaterial3d(mat),Transform::from_xyz(mid.x,0.22,mid.y).with_rotation(rot)));
+                spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,0.,width,0.20,0.22,|_|0.);
             }
             // Protect entrance/exit corridors from generated buildings, not the entire underground route.
             for (p,q) in [(s.a,s.a+dir*ramp.min(len*0.45)),(s.b,s.b-dir*ramp.min(len*0.4))]{obstacles.push(corridor(p,q,width/2.+1.));}
@@ -1364,7 +1368,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let top=|t:f32|h(t)+0.12;
         spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,0.,width,-s.deck,0.,top);
         let core=s.profile.core()/2.;let p=&s.profile;
-        spawn_section(&mut c,&mut m,&asphalt,s.a,dir,len,steps,0.,core*2.,0.,0.07,top);
+        if core>0. {spawn_section(&mut c,&mut m,&asphalt,s.a,dir,len,steps,0.,core*2.,0.,0.07,top);}
         for side in [-1.,1.]{
             let mut edge=core;
             for (band,mat,elev) in [(p.parking,&asphalt,0.07),(p.bike,&paint,0.10),(p.green,&green,0.12),(p.sidewalk,&roof,0.18)]{if band>0.01{spawn_section(&mut c,&mut m,mat,s.a,dir,len,steps,side*(edge+band/2.),band,0.,elev,top);edge+=band;}}
@@ -1650,6 +1654,54 @@ fn landing(p:Vec2,streets:&StreetEditor)->Option<Vec2>{
         .flat_map(|s|s.points.windows(2)).map(|w|closest(p,w[0],w[1]))
         .filter(|q|q.distance(p)<=12.).min_by(|a,b|a.distance_squared(p).total_cmp(&b.distance_squared(p)))
 }
+fn deck_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
+    let old=(s.kind,s.profile.clone());
+    if s.kind!=PlanTool::Tunnel {
+        ui.horizontal_wrapped(|ui|{
+            ui.selectable_value(&mut s.kind,PlanTool::Bridge,"Bridge");
+            ui.selectable_value(&mut s.kind,PlanTool::Viaduct,"Viaduct");
+        });
+    }
+    let p=&mut s.profile;
+    ui.separator();
+    ui.strong(format!("Deck · {:.2} m",p.total()));
+    ui.horizontal_wrapped(|ui|{
+        for (i,label) in ["Road","Foot","Cycle","Rail"].iter().enumerate(){
+            if ui.button(*label).clicked(){
+                *p=Profile{lanes:if i==0{2}else{0},sidewalk:if i<2{2.}else{0.},
+                    bike:if i==2{2.}else{0.},rail:if i==3{2}else{0},lamps:false,..default()};
+            }
+        }
+    });
+    ui.add(egui::Slider::new(&mut p.lanes,0..=8).text("Motor lanes"));
+    if p.lanes>0 {
+        ui.add(egui::Slider::new(&mut p.lane_width,2.0..=4.5).text("Lane width").suffix(" m"));
+        ui.checkbox(&mut p.bus,"Bus lanes");
+        ui.checkbox(&mut p.brt,"BRT");
+    } else {p.bus=false;p.brt=false;}
+    ui.horizontal_wrapped(|ui|{
+        ui.selectable_value(&mut p.rail,0,"No tracks");
+        ui.selectable_value(&mut p.rail,1,"Tram");
+        ui.selectable_value(&mut p.rail,2,"Rail");
+    });
+    ui.add(egui::Slider::new(&mut p.sidewalk,0.0..=6.).text("Walk / side").suffix(" m"));
+    ui.add(egui::Slider::new(&mut p.bike,0.0..=4.).text("Cycle / side").suffix(" m"));
+    ui.horizontal_wrapped(|ui|{
+        ui.selectable_value(&mut p.direction,Direction::Both,"Both");
+        ui.selectable_value(&mut p.direction,Direction::Forward,"A → B");
+        ui.selectable_value(&mut p.direction,Direction::Reverse,"B → A");
+    });
+    let mut speed=p.speed_limit_kph.unwrap_or(15);
+    if ui.add(egui::Slider::new(&mut speed,1..=160).text("Speed").suffix(" km/h")).changed(){
+        p.speed_limit_kph=Some(speed);
+    }
+    if p.lanes==0 && p.rail==0 && p.sidewalk+p.bike<0.5 {
+        p.sidewalk=1.5;
+        ui.small("An empty deck needs a path. Footway restored.");
+    }
+    old.0!=s.kind || old.1!=*p
+}
+
 fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     let mut dirty=false;
     dirty|=ui.add(egui::Slider::new(&mut s.height,3.0..=45.).suffix(" m").text("Height / depth")).changed();
@@ -1661,13 +1713,18 @@ fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
         dirty|=ui.checkbox(&mut s.railing,"Safety barriers").changed();
         let style=s.style;egui::ComboBox::from_id_salt("bridge_style").selected_text(["Girder","Cable stayed","Truss concept"][s.style as usize]).show_ui(ui,|ui|{for (i,label) in ["Girder","Cable stayed","Truss concept"].into_iter().enumerate(){ui.selectable_value(&mut s.style,i as u8,label);}});dirty|=style!=s.style;
     }
-    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));if actual>s.grade+0.1{ui.colored_label(ui.visuals().error_fg_color,"Span too short for requested slope.");
+    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));
+        if s.kind==PlanTool::Tunnel && s.profile.lanes>0 && actual>4. {
+            ui.small("SP 122.13330.2023 · above 40‰ guidance. Check terrain, drainage and project-specific exceptions.");
+        }
+        if s.kind!=PlanTool::Tunnel {ui.small(format!("Midspan underside ≈ {:.1} m above local grade · check clearance and supports",s.height-s.deck));}
+        if actual>s.grade+0.1{ui.colored_label(ui.visuals().error_fg_color,"Span too short for requested slope.");
         let max_height=len*0.45*s.grade/150.;
         ui.small(format!("Required length {:.1} m",150.*s.height/(0.45*s.grade)));
         if max_height>=3. && ui.button(format!("Fit height / depth to grade · {max_height:.2} m")).clicked(){
             s.height=max_height;dirty=true;
         }}}
-    ui.collapsing("Cross-section",|ui|{dirty|=super::editor::profile_ui(ui,&mut s.profile);});
+    dirty |= deck_controls(ui,s);
     dirty
 }
 fn stop_controls(ui:&mut egui::Ui,mode:&mut u8)->bool{let prev=*mode;egui::ComboBox::from_id_salt("stop_mode").selected_text(["Bus","BRT","Light rail","Rail"][*mode as usize]).show_ui(ui,|ui|{for (i,label) in ["Bus","BRT","Light rail","Rail"].into_iter().enumerate(){ui.selectable_value(mode,i as u8,label);}});prev!=*mode}
@@ -1729,8 +1786,8 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
         PlanTool::Zone=>{ui.heading("New zone");spec_ui(ui,&mut plan.spec);ui.small("Roads, buildings and access lanes are excluded from footprints.");},
         PlanTool::Parking=>{ui.heading("Surface parking");ui.label("Draw a boundary. The layout fits rows, drive aisles and accessible bays inside it.");},
         PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{
-            ui.heading("New structure");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:Profile{section:None,..streets.default_profile.clone()},span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
-            if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;streets.default_profile=Profile{section:streets.default_profile.section.take(),..s.profile};}
+            ui.heading("New structure");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:plan.deck_profile.clone().unwrap_or_else(||Profile{section:None,..streets.default_profile.clone()}),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
+            if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;plan.tool=s.kind;plan.deck_profile=Some(s.profile);}
         },
         PlanTool::Select|PlanTool::Vertex=>{if matches!(desk,Desk::Map|Desk::Site|Desk::Territory){object_list(ui,plan,streets);}
             else{ui.collapsing("Change object",|ui|plan.browse(ui,desk,streets));}

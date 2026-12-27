@@ -200,7 +200,9 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
     if (atlas.desk==Desk::Territory && !atlas.browser.editing()) || (atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click()||plan.tool!=PlanTool::None{return}
     if !state.keyboard_blocked{
         for (k,t) in [(KeyCode::KeyV,Tool::Select),(KeyCode::KeyR,Tool::Line),(KeyCode::KeyC,Tool::Curve),(KeyCode::KeyF,Tool::Freehand),(KeyCode::KeyM,Tool::Vertex)]{if keys.just_pressed(k){state.set_tool(t);}}
-        if keys.just_pressed(KeyCode::Delete)||keys.just_pressed(KeyCode::Backspace){state.delete();}
+        if keys.just_pressed(KeyCode::Delete)||keys.just_pressed(KeyCode::Backspace){
+            if state.tool==Tool::Ramp {state.draft.pop();plan.notice.clear();} else {state.delete();}
+        }
         if keys.just_pressed(KeyCode::Escape){state.draft.clear();state.drag_vertex=None;state.set_tool(Tool::Select);}
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
 
@@ -226,6 +228,7 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
                     Tool::Select=>{state.selected=select(p,&state.streets);},
                     Tool::Line|Tool::Curve=>{let q=plan.snap_transport(p,&state);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);plan.adopt_street(&mut state);}},
                     Tool::Ramp=>{
+                        plan.notice.clear();
                         if state.draft.len()==1 { state.draft.push(p); }
                         else if let Some((id,end))=ramp_endpoint(p,&state.streets,state.snap_radius.max(6.)) {
                             if state.draft.is_empty(){state.draft.push(end);}
@@ -233,8 +236,15 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
                                 let (start,via)=(state.draft[0],state.draft[1]);
                                 let source=ramp_endpoint(start,&state.streets,0.2).map(|(id,_)|id);
                                 let points=quadratic(start,via,end);
-                                if source.is_none()||source==Some(id)||start.distance(end)<8.||ramp_has_extra_crossing(&points,&state.streets) {
-                                    plan.notice="Ramp must join two different streets without an intermediate crossing.".into();
+                                if source.is_none() {
+                                    state.draft.clear();
+                                    plan.notice="Source moved. Pick the first street again.".into();
+                                } else if source==Some(id) {
+                                    plan.notice="Choose a different destination street.".into();
+                                } else if start.distance(end)<8. {
+                                    plan.notice="Endpoints must be at least 8 m apart.".into();
+                                } else if ramp_has_extra_crossing(&points,&state.streets) {
+                                    plan.notice="Extra crossing. Backspace to change the bend.".into();
                                 } else {
                                     state.draft.clear();
                                     state.add_with_profile(points,ramp_profile());
@@ -264,7 +274,7 @@ pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizm
     if matches!(state.tool,Tool::Curve|Tool::Ramp)&&p.len()==3{p=quadratic(p[0],p[1],p[2]);}
     let widths=if state.tool==Tool::Ramp{ramp_profile().bounds()}else{state.default_profile.bounds()};
     for w in p.windows(2){let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);for side in widths{projection::line(&mut gizmos,&import,pos(w[0]+n*side),pos(w[1]+n*side),color);}}
-    if let Some(h)=state.hover{if state.snap_enabled{let q=pos(h);projection::line(&mut gizmos,&import,q-Vec3::X*0.65,q+Vec3::X*0.65,color);projection::line(&mut gizmos,&import,q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
+    if let Some(h)=state.hover{if state.snap_enabled||state.tool==Tool::Ramp{let q=pos(h);projection::line(&mut gizmos,&import,q-Vec3::X*0.65,q+Vec3::X*0.65,color);projection::line(&mut gizmos,&import,q-Vec3::Z*0.65,q+Vec3::Z*0.65,color);}}
     if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);}}}
     if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);projection::line(&mut gizmos,&import,p-Vec3::X*0.8,p+Vec3::X*0.8,color);projection::line(&mut gizmos,&import,p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);}}}
 }
