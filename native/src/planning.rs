@@ -970,6 +970,7 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
     let mut lines=BoxBatch::default();
     if quality==2 && end_floor==b.count {envelope::roof_details(b,spec,center,cache,c,m,a);}
     let mut balconies=BoxBatch::default();
+    let mut parts=architecture::Parts::default();
     let glazing=((spec.glazing.clamp(0.2,0.85)-0.2)*10.).round() as u8;
     let tint=if spec.custom_color{color.map(|c|(c.clamp(0.,1.)*255.).round() as u8)}else{[255;3]};
     let tiles=((mid.x/120.).floor() as i32,(mid.y/120.).floor() as i32);
@@ -1016,7 +1017,12 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
                 }else{
                     batch.add([at(0.,bottom,0.),at(len,bottom,0.),at(len,top,0.),at(0.,top,0.)],normal,repeats,((top-bottom)/b.floor).clamp(0.,1.),mid);
                 }
-                if spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
+                if spec.architecture.projection>0 && spec.balconies && usage==0 && k>0 && len>=2. && top-bottom>1.8 {
+                    let step=len/repeats;
+                    for j in (0..repeats.min(120.) as usize).step_by(2) {
+                        face.extension(&mut parts,&spec.architecture,(j as f32+0.5)*step,step*0.39,bottom,top-bottom);
+                    }
+                } else if spec.architecture.projection==0&&spec.balconies&&usage==0&&id%3==0&&id/3<3&&k>0&&len>=2.0 {
                     let spacing=len/repeats;
                     for j in (0..repeats.min(120.) as usize).step_by(2) {
                         let x=(j as f32+0.5)*spacing; let half=spacing*0.31; let y=bottom+0.22;
@@ -1028,6 +1034,9 @@ fn render_tier(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut Asset
         }
     }
     if quality==1 {cache.add(mid,color.map(|channel|channel*0.72),0.9,8,false,lines);}
+    for (mesh,rgb,rough) in [(parts.trim,[0.7,0.68,0.62],0.65),(parts.glass,[0.21,0.36,0.43],0.16)] {
+        if !mesh.indices.is_empty(){spawn_detail(mesh,c,m,cache.mat(a,rgb,rough),center,220.,true);}
+    }
     if !balconies.indices.is_empty() {
         let balcony=cache.mat(a,[0.58,0.60,0.60],0.65);
         spawn_detail(balconies,c,m,balcony,center,175.,true);

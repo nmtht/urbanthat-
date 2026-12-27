@@ -58,3 +58,32 @@ impl Wall {
         self.solid(trim,[x-w,x+w],[low-0.085,low],[0.,0.14]);
     }
 }
+
+#[derive(Default)]
+pub(super) struct Parts {
+    pub trim: BoxBatch,
+    pub glass: BoxBatch,
+}
+impl Wall {
+    pub fn extension(&self, parts:&mut Parts, cfg:&Architecture, x:f32, w:f32, y:f32, h:f32) {
+        let d=cfg.depth;
+        let left=x-w;
+        let right=x+w;
+        self.solid(&mut parts.trim,[left,right],[y,y+0.14],[0.,d]);
+        let bay=cfg.projection==3;
+        let height=if bay {h-0.18} else {1.1};
+        self.solid(&mut parts.glass,[left,right],[y+0.14,y+height],[d-0.06,d]);
+        self.solid(&mut parts.trim,[left,right],[y+height,y+height+0.06],[d-0.08,d+0.02]);
+        for edge in [left,right] {
+            let top=if cfg.projection==2 {h-0.12} else {height};
+            let mesh=if bay {&mut parts.glass} else {&mut parts.trim};
+            self.solid(mesh,[edge-0.04,edge+0.04],[y+0.14,y+top],[0.,d-0.06]);
+        }
+        if cfg.projection>=2 {
+            self.solid(&mut parts.trim,[left,right],[y+h-0.12,y+h],[0.,d]);
+        }
+        if bay {
+            self.solid(&mut parts.trim,[x-0.04,x+0.04],[y+0.14,y+height],[d,d+0.04]);
+        }
+    }
+}
