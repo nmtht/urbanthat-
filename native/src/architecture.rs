@@ -112,3 +112,19 @@ impl Wall {
         }
     }
 }
+
+pub const TYPES: [&str; 5] = ["Brick balconies", "Garden loggias", "Bay apartments", "Retail offices", "Townhouse"];
+pub fn preset(b:&mut BuildingSpec, i:usize) {
+    let (style,pitch,projection,depth,frontage,technical,finish,glazing)=match i {
+        0 => (1,3.2,1,1.15,2,false,1,0.42),
+        1 => (2,3.6,2,1.55,1,true,2,0.54),
+        2 => (0,3.4,3,0.95,1,false,3,0.48),
+        3 => (3,2.4,0,0.8,2,true,2,0.78),
+        _ => (1,2.7,0,0.6,1,false,3,0.36),
+    };
+    b.style=style;
+    b.system=Some(style*3);
+    b.balconies=projection!=0;
+    b.glazing=glazing;
+    b.architecture=Architecture {pitch,projection,depth,frontage,technical,finish,detail:2};
+}
