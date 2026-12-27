@@ -1626,7 +1626,14 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     }
     flush_facades(&mut building_cache,&mut c,&mut m,&mut a,&mut images,&mut facade_textures);
     building_cache.flush(&mut c,&mut m,&mut a,&library,&env.visual,streets.quality);
-    let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let network=build_network(&streets.streets,&links,&access_axes);metrics.network=network.stats;plan.network=network;
+    let links=plan.structures.iter().map(|s|(s.a,s.b)).collect::<Vec<_>>();let mut network=build_network(&streets.streets,&links,&access_axes);
+    let mut idx=network.edges.len();
+    for s in plan.structures.iter().rev(){
+        if s.a.distance(s.b)<0.35 {continue}
+        idx=idx.saturating_sub(1);
+        if s.profile.band_count(BandKind::Travel)==0 {network.closed.insert(idx);}
+    }
+    metrics.network=network.stats;plan.network=network;
     atlas.rebuild(plan,&env.visual);
     crate::performance::rebuilt(started,plan.buildings.len());
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
@@ -1791,6 +1798,7 @@ pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
             return
         }
         if plan.stats_tab==0{
+            ui.collapsing("Drive · route A → B",|ui|plan.network.panel(ui,streets));
             let [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]=plan.mobility_cache;
             let junctions=streets.junctions_inside(boundary.as_ref());
             ui.label(egui::RichText::new(format!("{:.2} km",len/1000.)).font(crate::appearance::medium(27.)));ui.label(format!("{junctions} junctions · {} stops · {lights:.0} estimated lamps",plan.metrics.stops));ui.label(format!("{:.2} ha gross right-of-way",area/10000.));

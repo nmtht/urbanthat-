@@ -47,6 +47,10 @@ pub struct NetworkGraph {
     pub nodes: Vec<(Vec2, i32)>,
     pub edges: Vec<NetworkEdge>,
     pub stats: NetworkStats,
+    pub anchors:[Option<usize>;2],
+    pub route:Option<(f32,f32,Vec<usize>)>,
+    pub query:String,
+    pub closed:HashSet<usize>,
 }
 fn cell(p: Vec2, step: f32) -> (i32, i32) {
     ((p.x / step).floor() as i32, (p.y / step).floor() as i32)
@@ -305,7 +309,7 @@ impl NetworkGraph {
         let motor:HashSet<_>=streets.streets.iter().filter(|s|s.profile.band_count(BandKind::Travel)>0).map(|s|s.id).collect();
         let mut adj=vec![Vec::new();self.nodes.len()];
         for (i,e) in self.edges.iter().enumerate(){
-            if e.street.is_some_and(|s|!motor.contains(&s.id)){continue}
+            if self.closed.contains(&i) || e.street.is_some_and(|s|!motor.contains(&s.id)){continue}
             for (u,v) in [(e.start,e.end),(e.end,e.start)] {
                 if e.allows(u,v){adj[u].push((i,v));}
             }
@@ -347,5 +351,49 @@ impl NetworkGraph {
             }
         }
         None
+    }
+}
+
+impl NetworkGraph {
+    pub fn panel(&mut self,ui:&mut bevy_egui::egui::Ui,streets:&StreetEditor) {
+        use bevy_egui::egui;
+        ui.small("Full scene · choose street nodes. Free flow, no queues. Defaults 40 km/h on roads, 15 km/h on access links and structures.");
+        let old=self.anchors;
+        ui.horizontal_wrapped(|ui|{
+            for (i,key) in ["A","B"].iter().enumerate(){
+                ui.label(format!("{key} · {}",self.anchors[i].map_or("—".into(),|x|x.to_string())));
+            }
+            if ui.button("Swap").clicked(){self.anchors.swap(0,1);}
+            if ui.button("Clear").clicked(){self.anchors=[None;2];}
+        });
+        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Street name or node number"));
+        let filter=self.query.trim().to_lowercase();
+        let names:HashMap<_,_>=streets.streets.iter().map(|s|(s.id,s.name.as_str())).collect();
+        let mut seen=HashSet::new();
+        egui::ScrollArea::vertical().id_salt("road_nodes").max_height(165.).show(ui,|ui|{
+            for edge in &self.edges {
+                let name=edge.street.and_then(|r|names.get(&r.id).copied()).unwrap_or("Access / structure");
+                for v in [edge.start,edge.end] {
+                    if !filter.is_empty() && filter!=v.to_string() && !name.to_lowercase().contains(&filter){continue}
+                    if !seen.insert(v){continue}
+                    let (p,layer)=self.nodes[v];
+                    ui.horizontal_wrapped(|ui|{
+                        if ui.small_button("A").clicked(){self.anchors[0]=Some(v);}
+                        if ui.small_button("B").clicked(){self.anchors[1]=Some(v);}
+                        ui.label(format!("#{v} {name} · {:.0}, {:.0} · L{layer}",p.x,p.y));
+                    });
+                    if seen.len()>=80 {ui.small("First 80 matches · refine search");return}
+                }
+            }
+        });
+        if old!=self.anchors {
+            self.route=match self.anchors {[Some(a),Some(b)]=>self.drive(streets,a,b),_=>None};
+        }
+        if let Some((distance,time,path))=&self.route {
+            ui.strong(format!("{distance:.0} m · {:.1} min",time/60.));
+            let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or("Access / structure")).collect::<Vec<_>>();
+            steps.dedup();
+            ui.label(steps.join(" → "));
+        }else if self.anchors.iter().all(Option::is_some){ui.label("No legal route between these nodes");}
     }
 }
