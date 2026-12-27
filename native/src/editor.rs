@@ -490,7 +490,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         }
     }
     searching|=appearance.palette.open;
-    let mut command=appearance.palette.show(ctx);
+    let mut command=appearance.palette.show(ctx,atlas.desk);
     if show_territory { command=Some(Action::Go(Desk::Territory)); }
     if atlas.desk==Desk::Territory && state.link.attached() &&
         (!atlas.map() || atlas.browser.pending_site(ctx)) {

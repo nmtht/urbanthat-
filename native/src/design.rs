@@ -354,6 +354,7 @@ pub struct Palette {
     query: String,
     index: usize,
     focus: bool,
+    local_only: bool,
 }
 impl Palette {
     pub fn start(&mut self) {
@@ -363,7 +364,7 @@ impl Palette {
             ..Default::default()
         };
     }
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<Action> {
+    pub fn show(&mut self, ctx: &egui::Context, desk: Desk) -> Option<Action> {
         if !self.open {
             return None;
         }
@@ -392,12 +393,19 @@ impl Palette {
                 if edit.changed() {
                     self.index = 0
                 }
-                let hits: Vec<_> = COMMANDS
-                    .iter()
-                    .filter(|c| c.0 != Remove && matches_query(c, &self.query))
-                    .collect();
+                if ui.checkbox(&mut self.local_only, format!("Only in {}", desk.title())).changed() {
+                    self.index = 0;
+                    edit.request_focus();
+                }
+                let hits = results(&self.query, desk, self.local_only);
                 if hits.is_empty() {
-                    ui.weak("No matching tools");
+                    ui.weak("No matching tools or workspaces");
+                    if ui.button("Clear search and filters").clicked() {
+                        self.query.clear();
+                        self.local_only = false;
+                        self.index = 0;
+                        edit.request_focus();
+                    }
                     return;
                 }
                 let key = |k| ctx.input(|i| i.key_pressed(k));
@@ -412,7 +420,7 @@ impl Palette {
                     result = Some(hits[self.index].0);
                 }
                 egui::ScrollArea::vertical()
-                    .max_height(310.)
+                    .max_height((ctx.screen_rect().height() - 280.).clamp(72., 310.))
                     .show(ui, |ui| {
                         for (i, c) in hits.iter().enumerate() {
                             let res = button(ui, **c, i == self.index);
@@ -428,12 +436,31 @@ impl Palette {
                             }
                         }
                     });
+                ui.separator();
+                let active = hits[self.index];
+                ui.small(format!("{} / {}   ·   {}   /   {}", self.index + 1, hits.len(),
+                    active.0.target(desk).title(), active.1));
                 ui.small("↑ ↓   Navigate       Enter   Run       Esc   Close");
             });
         self.open = open && result.is_none();
         result
     }
 }
+fn results(query: &str, desk: Desk, local: bool) -> Vec<&'static Command> {
+    let q = query.trim().to_lowercase();
+    let mut hits: Vec<_> = COMMANDS.iter()
+        .filter(|c| c.0 != Remove && (!local || c.0.target(desk) == desk))
+        .filter(|c| matches_query(c, &q))
+        .collect();
+    if !q.is_empty() {
+        hits.sort_by_key(|c| {
+            let label = c.1.to_lowercase();
+            (label != q, !label.starts_with(&q), c.0.target(desk) != desk)
+        });
+    }
+    hits
+}
+
 fn matches_query(c: &Command, q: &str) -> bool {
     let haystack = format!("{} {}", c.1, c.2).to_lowercase();
     q.to_lowercase()
