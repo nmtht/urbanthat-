@@ -5,6 +5,11 @@ use super::*;
 #[serde(default)]
 pub struct Rules {
     pub priority:i16,
+    pub form:massing::Form,
+    pub base:u16,
+    pub interval:u16,
+    pub variation:u8,
+    pub accent:u8,
     pub sectional:bool,
     pub section_width:f32,
     pub divide:bool,
@@ -13,7 +18,7 @@ pub struct Rules {
     pub rotation:f32,
 }
 impl Default for Rules {
-    fn default()->Self {Self{priority:0,sectional:false,section_width:24.,,divide:false,frontage:36.,depth:44.,rotation:0.}}
+    fn default()->Self {Self{priority:0,form:massing::Form::Block,base:2,interval:2,variation:0,accent:0,,sectional:false,section_width:24.,,divide:false,frontage:36.,depth:44.,rotation:0.}}
 }
 
 pub(super) fn order(zones:&[Zone])->Vec<usize>{
@@ -26,6 +31,21 @@ pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     let mut changed=false;
     ui.group(|ui|{
         ui.strong("Urban Generator 2.0");
+        ui.collapsing("Height & massing",|ui|{
+            use massing::Form;
+            ui.horizontal_wrapped(|ui|{
+                for (f,name) in [(Form::Block,"Block"),(Form::Podium,"Podium"),(Form::Terrace,"Terrace"),(Form::Twin,"Twin"),(Form::Crown,"Crown")]{
+                    changed|=ui.selectable_value(&mut s.rules.form,f,name).changed();
+                }
+            });
+            if s.rules.form!=Form::Block {
+                changed|=ui.add(egui::Slider::new(&mut s.rules.base,1..=8).text("Base floors")).changed();
+                if s.rules.form==Form::Terrace{changed|=ui.add(egui::Slider::new(&mut s.rules.interval,1..=6).text("Step floors")).changed();}
+            }
+            changed|=ui.add(egui::Slider::new(&mut s.rules.variation,0..=6).text("Variation ± floors")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.accent,0..=10).text("First accent + floors")).changed();
+            ui.small("Height and FAR limits still apply. Manual building settings take priority.");
+        });
         if s.morphology==Morphology::Perimeter{
             changed|=ui.checkbox(&mut s.rules.sectional,"Separate perimeter sections").changed();
             if s.rules.sectional{
@@ -130,4 +150,24 @@ fn mixed_grid_contains_slabs_and_towers(){
     let spans:Vec<_>=items.iter().map(|p|{let (a,b)=bounds(p).unwrap();b-a}).collect();
     assert!(spans.iter().any(|d|d.x>1.5*d.y));
     assert!(spans.iter().any(|d|(d.x-d.y).abs()<0.1));
+}
+
+pub(super) fn appearance(s:Option<&ZoneSpec>,count:usize,kind:u8)->BuildingSpec{
+    let mut result=BuildingSpec::new(count,kind);
+    if let Some(s)=s{
+        result.composition=massing::Composition::zone(s.rules.form,s.rules.base,s.rules.interval);
+    }
+    result
+}
+
+pub(super) fn levels(s:&ZoneSpec,fp:&Polygon<f64>,i:usize,average:f64,limit:f64)->f64{
+    let r=&s.rules;
+    let swing=if i.is_multiple_of(2){1.}else{-1.};
+    let mixed=if s.morphology==Morphology::Hybrid{
+        let d=longest_axis(fp);
+        let local=map_poly(fp,|p|Vec2::new(p.dot(d),p.dot(d.perp())));
+        if bounds(&local).is_some_and(|(a,b)|(b-a).x>1.5*(b-a).y){-1.}else{2.}
+    }else{0.};
+    let extra=if i==0{r.accent as f64}else{0.};
+    (average+extra+swing*r.variation as f64+mixed).max(1.).min(limit)
 }

@@ -724,3 +724,9 @@ mod tests {
         assert_eq!(stack.len(), 3);
     }
 }
+
+impl Composition {
+    pub(super) fn zone(form:Form,base:u16,interval:u16)->Self{
+        Self{form,base:base.max(1),interval:interval.max(1),..Self::default()}
+    }
+}
