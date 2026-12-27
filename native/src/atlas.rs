@@ -195,6 +195,7 @@ impl Atlas {
         self.cache.clear();
         self.anchors.clear();
         for (i, z) in plan.zones.iter().enumerate() {
+            if !plan.layers.visible(z.id){continue}
             let ink = USES
                 .iter()
                 .find(|(kind, _)| *kind == z.spec.use_type)
@@ -217,11 +218,13 @@ impl Atlas {
                 self.cache.push(area);
             }
         }
-        for lot in &plan.parking {
+        for (i,lot) in plan.parking.iter().enumerate() {
+            if plan.parking_ids.get(i).is_some_and(|id|!plan.layers.visible(*id)){continue}
             self.cache
                 .extend(AreaFill::new(&poly(lot), Ink::from_rgb(215, 218, 226), 2));
         }
         for b in &plan.buildings {
+            if plan.building_ids.get(&b.key).is_some_and(|id|!plan.layers.visible(*id)){continue}
             let spec = plan.building_overrides.get(&b.key);
             let proposal = spec.and_then(|s| s.proposal).unwrap_or(!b.imported);
             let usage = spec
@@ -354,6 +357,7 @@ impl Atlas {
         }
         if visible(2) {
             for z in &plan.zones {
+                if !plan.layers.visible(z.id){continue}
                 if theme == Theme::Land && z.spec.use_type == LandUse::Park {
                     hatch(
                         &paint,
@@ -362,7 +366,7 @@ impl Atlas {
                 }
                 path(&z.poly, 1., PAPER, true);
             }
-            path(&plan.boundary, 1.8, ACCENT, true);
+            if plan.layers.visible(plan.boundary_id){path(&plan.boundary, 1.8, ACCENT, true);}
         }
         if visible(1) {
             let existing_ids=import.link.existing_ids();
@@ -378,7 +382,7 @@ impl Atlas {
                     for road in streets
                         .streets
                         .iter()
-                        .filter(|s| s.profile.road_class == class)
+                        .filter(|s| plan.layers.visible(s.id)&&s.profile.road_class == class)
                     {
                         let w = (road.profile.total() * px * 0.38).clamp(weight, weight * 3.);
                         path(
@@ -405,6 +409,7 @@ impl Atlas {
         }
         if visible(2) {
             for s in &plan.structures {
+                if !plan.layers.visible(s.id){continue}
                 if s.kind != PlanTool::Tunnel || plan.show_tunnels {
                     path(&[s.a, s.b], 6., PAPER, false);
                     path(
@@ -475,6 +480,7 @@ impl Atlas {
             if visible(2) {
                 if !self.style.hide_icons && theme != Theme::Figure {
                     for stop in &plan.stops {
+                        if !plan.layers.visible(stop.id){continue}
                         labels.transit(project(stop.p), stop.mode);
                     }
                 }
@@ -489,6 +495,7 @@ impl Atlas {
             }
             if visible(1) && !self.style.hide_roads {
                 for road in &streets.streets {
+                    if !plan.layers.visible(road.id){continue}
                     let major = matches!(
                         road.profile.road_class,
                         RoadClass::Collector | RoadClass::Arterial | RoadClass::Expressway

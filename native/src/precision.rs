@@ -52,6 +52,8 @@ impl Planning {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) name:String,
+    pub(super) filter:String,
     pub(super) height:f32,
     pub(super) far:f32,
     pub(super) speed:u16,
@@ -96,6 +98,7 @@ impl Planning {
             self.boolean_ui(ui,s,&mut panel);
             self.ruler_ui(ui,s,&mut panel);
             self.batch_ui(ui,s,&mut panel);
+            self.tree_ui(ui,s,&mut panel);
             if !self.notice.is_empty(){ui.separator();ui.label(&self.notice);}
         });
         panel.open=open;
@@ -302,12 +305,13 @@ impl Planning {
         let rings=operate(&poly(&original.poly),other.as_ref().map(|(_,p)|p),op)?;
         self.zones[i].poly=rings[0].clone();
         if let (Op::Union,Some((id,_)))=(op,other){
-            self.zones.retain(|z|z.id!=id);self.groups.remove(&id);
+            self.layers.member.remove(&id);self.zones.retain(|z|z.id!=id);self.groups.remove(&id);
         }
         self.selected=self.zones.iter().position(|z|z.id==original.id).map(Pick::Zone);
         self.multi=vec![original.id];
         for ring in rings.into_iter().skip(1){
             let id=new_id();
+            self.layers.inherit(original.id,id);
             self.zones.push(Zone{id,poly:ring,spec:original.spec.clone()});
             self.multi.push(id);
         }
@@ -427,5 +431,91 @@ impl Planning {
                 _=>{}
             }
         }
+    }
+}
+
+#[derive(Default,Clone,serde::Serialize,serde::Deserialize)]
+pub(super) struct Layers{
+    names:std::collections::BTreeMap<u64,String>,
+    hidden:std::collections::BTreeSet<u64>,
+    pub(super) member:std::collections::BTreeMap<u64,u64>,
+}
+impl Layers{
+    pub(super) fn visible(&self,id:u64)->bool{
+        !self.member.get(&id).is_some_and(|layer|self.hidden.contains(layer))
+    }
+    pub(super) fn inherit(&mut self,old:u64,new:u64){
+        if let Some(&layer)=self.member.get(&old){self.member.insert(new,layer);}
+    }
+}
+
+impl Planning {
+    fn tree_ui(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
+        ui.collapsing("Layers & objects",|ui|{
+            ui.small("Visibility affects Master Plan only. Calculations include all layers.");
+            ui.horizontal(|ui|{
+                ui.add(egui::TextEdit::singleline(&mut t.name).desired_width(150.).hint_text("New layer").char_limit(64));
+                if ui.button("Create").clicked()&&!t.name.trim().is_empty(){
+                    self.layers.names.insert(new_id(),t.name.trim().to_owned());
+                    t.name.clear();
+                }
+            });
+            ui.add(egui::TextEdit::singleline(&mut t.filter).hint_text("Find object or ID"));
+            let query=t.filter.to_lowercase();
+            let mut rows=std::collections::BTreeMap::<u64,Vec<(u64,String)>>::new();
+            let mut add=|id:u64,label:String|{
+                if !query.is_empty()&&!label.to_lowercase().contains(&query)&&!id.to_string().contains(&query){return}
+                rows.entry(self.layers.member.get(&id).copied().unwrap_or(0)).or_default().push((id,label));
+            };
+            for (i,z) in self.zones.iter().enumerate(){add(z.id,format!("Zone {} {}",i+1,z.spec.caption));}
+            for r in &s.streets{add(r.id,format!("Street · {}",r.name));}
+            for (i,&id) in self.parking_ids.iter().enumerate(){add(id,format!("Parking {}",i+1));}
+            for (i,o) in self.structures.iter().enumerate(){add(o.id,format!("Structure {}",i+1));}
+            for (i,o) in self.stops.iter().enumerate(){add(o.id,format!("Stop {}",i+1));}
+            if !self.boundary.is_empty(){add(self.boundary_id,"Site boundary".into());}
+            for (i,b) in self.buildings.iter().enumerate(){
+                if let Some(&id)=self.building_ids.get(&b.key){add(id,format!("Building {}",i+1));}
+            }
+            let selected=self.selected_ids(s);
+            let mut layers=vec![(0,"Unassigned".to_owned())];
+            layers.extend(self.layers.names.clone());
+            for (layer,name) in layers{
+                let items=rows.remove(&layer).unwrap_or_default();
+                egui::CollapsingHeader::new(format!("{} · {}",name,items.len())).id_salt(("objects",layer)).show(ui,|ui|{
+                    if layer!=0{
+                        let mut visible=!self.layers.hidden.contains(&layer);
+                        if ui.checkbox(&mut visible,"Visible on plan").changed(){
+                            if visible{self.layers.hidden.remove(&layer);}else{self.layers.hidden.insert(layer);self.choose(s,vec![]);}
+                            self.dirty=true;
+                        }
+                        if let Some(label)=self.layers.names.get_mut(&layer){ui.add(egui::TextEdit::singleline(label).char_limit(64));}
+                    }
+                    ui.horizontal_wrapped(|ui|{
+                        if ui.button("Assign selection").clicked(){
+                            for &id in &selected{
+                                if self.locked.contains(&id){continue}
+                                if layer==0{self.layers.member.remove(&id);}else{self.layers.member.insert(id,layer);}
+                            }
+                            self.dirty=true;
+                        }
+                        if ui.button("Select listed").clicked(){self.choose(s,items.iter().map(|x|x.0).collect());}
+                        if layer!=0&&ui.button("Remove layer only").clicked(){
+                            self.layers.names.remove(&layer);self.layers.hidden.remove(&layer);
+                            self.layers.member.retain(|_,l|*l!=layer);self.dirty=true;
+                        }
+                    });
+                    egui::ScrollArea::vertical().id_salt(layer).max_height(190.).show_rows(ui,20.,items.len(),|ui,range|{
+                        for i in range{
+                            let (id,label)=&items[i];
+                            if ui.selectable_label(selected.contains(id),label.as_str()).on_hover_text(id.to_string()).clicked(){
+                                let mut ids=if ui.input(|k|k.modifiers.shift){selected.clone()}else{vec![]};
+                                if ids.contains(id){ids.retain(|x|x!=id)}else{ids.push(*id)}
+                                self.choose(s,ids);
+                            }
+                        }
+                    });
+                });
+            }
+        });
     }
 }
