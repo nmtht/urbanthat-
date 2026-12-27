@@ -85,6 +85,7 @@ pub struct Tiles {
     plinth:Option<Handle<StandardMaterial>>,
     unit:Option<Handle<Mesh>>,
     pending:usize,
+    pub scale:Option<Scale>,
 }
 
 impl Tiles {
@@ -102,28 +103,38 @@ impl Tiles {
             if self.entries.get(&tile).is_some_and(|e|e.input.as_ref()==&items){continue}
             // Replacing the receiver disconnects the previous generation. A late
             // result can never overwrite this tile, even after undo or open.
-            let (send,recv)=mpsc::sync_channel(1);
-            let input=Arc::new(items);
-            let work=input.clone();
-            let run=move ||{
-                if Arc::strong_count(&work)>1 {
-                    let _=send.send(build(&work));
-                }
-            };
-            let entities=self.entries.remove(&tile).map(|e|e.entities).unwrap_or_default();
-            self.entries.insert(tile,Entry{input,entities,pending:Some(Mutex::new(recv))});
-            if cfg!(test) {run()} else {
-                bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {run()}).detach();
+            if let Some(old)=self.entries.remove(&tile){
+                for id in old.entities{c.entity(id).despawn_recursive();}
             }
+            self.entries.insert(tile,Entry{input:Arc::new(items),entities:vec![],pending:None});
         }
-        self.pending=self.entries.values().filter(|e|e.pending.is_some()).count();
+        self.pending=self.entries.values().filter(|e|e.entities.is_empty()).count();
         if self.materials.len()>256 {self.materials.clear();}
     }
 
     pub(super) fn poll(&mut self,c:&mut Commands,m:&mut Assets<Mesh>,a:&mut Assets<StandardMaterial>){
         if self.pending==0{return}
-        let mut budget=if cfg!(test){usize::MAX}else{16};
+        // Bound in-flight mesh memory. A small update can complete in one frame.
+        let sync=cfg!(test)||self.entries.len()<=16;
+        let mut slots=48usize.saturating_sub(self.entries.values().filter(|e|e.pending.is_some()).count());
+        let mut budget=if sync{usize::MAX}else{16};
         for entry in self.entries.values_mut(){
+            if !entry.entities.is_empty(){continue}
+            if entry.pending.is_none(){
+                if !sync && slots==0 {continue}
+                let (send,recv)=mpsc::sync_channel(1);
+                let work=entry.input.clone();
+                let run=move ||{
+                    if Arc::strong_count(&work)>1 {
+                        let _=send.send(build(&work));
+                    }
+                };
+                entry.pending=Some(Mutex::new(recv));
+                if sync {run()} else {
+                    slots-=1;
+                    bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {run()}).detach();
+                }
+            }
             let Some(rx)=&entry.pending else {continue};
             let result=rx.lock().unwrap().try_recv();
             let output=match result{

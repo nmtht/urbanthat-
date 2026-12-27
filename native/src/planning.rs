@@ -762,6 +762,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
 #[derive(Default)]
 struct BuildingRenderCache{
     solids:tiles::Input,
+    scale:Scale,
     style:Style,accent:[u8;3],
     profiles:usize,
     openings:usize,
@@ -817,8 +818,13 @@ fn render_building(b:&BuildingRecord,spec:&BuildingSpec,c:&mut Commands,m:&mut A
 
     let Some((lo,hi))=bounds(&b.footprint) else {return vec![]};
     let mid=(lo+hi)*0.5;
-    if (spec.operations.is_empty() && spec.composition.form==massing::Form::Block) || b.count==1{
-        if quality==0 && cache.style==Style::Architectural {
+    let simple=(spec.operations.is_empty() && spec.composition.form==massing::Form::Block) || b.count==1;
+    if cache.scale==Scale::Plan {
+        return if simple {vec![b.footprint.unsigned_area();b.count]}
+            else {massing::areas(&massing::generate(b,spec),Area::unsigned_area)};
+    }
+    if simple {
+        if (quality==0 || cache.scale==Scale::District) && cache.style==Style::Architectural {
             tiles::collect(&mut cache.solids,b,mid,spec.palette());
         } else {
             render_tier(b,spec,c,m,a,quality,season,cache,mid,0,b.count);
@@ -1152,10 +1158,10 @@ fn spawn_parking_markings(batch: BoxBatch,c: &mut Commands,m: &mut Assets<Mesh>,
 }
 
 pub fn rebuild_planning(mut tiles:Local<tiles::Tiles>,mut blocks:Local<blocks::Blocks>,mut atlas:ResMut<Atlas>,mut c:Commands,mut plan:ResMut<Planning>,streets:Res<StreetEditor>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,(With<PlanMesh>,Without<tiles::Resident>)>,env:Res<Environment>,library:Res<VisualLibrary>,mut images:ResMut<Assets<Image>>,mut facade_textures:Local<crate::facade::FacadeTextures>){
-    let plan=&mut *plan;if streets.ui_dragging{return}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{tiles.poll(&mut c,&mut m,&mut a);return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
+    let plan=&mut *plan;if streets.ui_dragging{return}if tiles.scale!=Some(atlas.scale){tiles.scale=Some(atlas.scale);plan.dirty=true;}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{tiles.poll(&mut c,&mut m,&mut a);return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let unit_box=tiles.unit(&mut m);
-    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
+    let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{scale:atlas.scale,style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];plan.buildings.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
     if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
     let mut obstacles=plan.road_cache.clone();
