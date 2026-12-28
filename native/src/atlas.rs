@@ -166,7 +166,7 @@ impl Atlas {
         ui.separator();
     }
     pub fn edit_context(&self)->Desk{
-        if self.access.open {Desk::Streets}
+        if self.access.open || self.desk==Desk::Analytics {Desk::Streets}
         else if self.desk==Desk::Map {self.previous}
         else {self.desk}
     }
@@ -606,6 +606,7 @@ impl Atlas {
         for p in draft.iter().copied().take(3) {
             paint.circle_filled(project(p), 3., ACCENT);
         }
+        if self.desk==Desk::Analytics && plan.stats_tab>=3{plan.analysis.draw(&paint,project);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();

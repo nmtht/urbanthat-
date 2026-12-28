@@ -363,7 +363,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         return;
     }
     if views.capture(&mut commands, &mut state) {
-        atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
+        if report && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
+    atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
         return;
     }
     state.publishing=book.open;
@@ -542,10 +543,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         }
         if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit,&mut clipboard,&keys);return}
         if desk==Desk::Analytics{
-            section(ui,"REPORT");
-            for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
+            section(ui,"TRANSPORT");
+            for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if i==1{section(ui,"PROJECT");}if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
             if ui.button("Pedestrian access → map").on_hover_text("Walk times, routes, barriers and reachable stops").clicked(){command=Some(Action::Access);}
-            plan.overview(ui);ui.separator();ui.small("Reports follow the project boundary. Select a design workspace to resume editing.");
+            plan.overview(ui);ui.separator();ui.small("Network metrics and project reports follow the boundary.");
             return
         }
         if desk==Desk::Map{
@@ -602,7 +603,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 }
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
-                if matches!(next,Desk::Map|Desk::Territory){atlas.locked=Some(Scale::Plan);}
+                if matches!(next,Desk::Map|Desk::Territory|Desk::Analytics){atlas.locked=Some(Scale::Plan);}
                 else if next==Desk::Architecture && atlas.locked==Some(Scale::District){atlas.locked=Some(Scale::Street);}
                 else if next!=Desk::Analytics && (atlas.map()||atlas.locked==Some(Scale::Plan)){
                     atlas.locked=Some(if next==Desk::Architecture{Scale::Street}else{Scale::District});
@@ -611,7 +612,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                     if let Some(scale)=atlas.locked { atlas.scale=scale; }
                 }
                 if !matches!(next,Desk::Map|Desk::Analytics|Desk::Territory){atlas.previous=next;}
-                let tab=plan.stats_tab;
+                let tab=if atlas.desk==Desk::Analytics{plan.stats_tab}else{3};
                 atlas.desk=next;plan.enter(&mut streets,next);
                 if next==Desk::Analytics{plan.stats_tab=tab;}
                 env.open=false;env.materials_open=false;
@@ -692,6 +693,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             });
         }
         egui::ScrollArea::vertical().id_salt(("inspector",desk as u8,plan.stats_open,plan.stats_tab)).show(ui,|ui|{
+            if report && plan.stats_tab>=3{plan.analytics_panel(ui,&streets,&state);return}
             if report||plan.stats_open{statistics(ui,&mut plan,&streets);return}
 
             if atlas.access.open{atlas.access.panel(ui,&mut plan);return}

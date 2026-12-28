@@ -17,6 +17,7 @@ mod walk;
 mod flows;
 #[path="access.rs"]
 mod access;
+#[path="analytics.rs"] mod analytics;
 pub use access::Tool as WalkTool;
 #[path="massing.rs"]
 pub mod massing;
@@ -65,8 +66,8 @@ struct ParkingCheck {
 }
 
 #[derive(Resource)]
-pub struct Planning{pub deck_profile:Option<Profile>,layers:precision::Layers,precision:precision::Panel,walks:Vec<[Vec2;2]>,survey:access::Survey,tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
-impl Default for Planning{fn default()->Self{Self{deck_profile:None,layers:default(),precision:default(),walks:Vec::new(),survey:Default::default(),tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
+pub struct Planning{analysis:analytics::Panel,pub deck_profile:Option<Profile>,layers:precision::Layers,precision:precision::Panel,walks:Vec<[Vec2;2]>,survey:access::Survey,tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
+impl Default for Planning{fn default()->Self{Self{analysis:default(),deck_profile:None,layers:default(),precision:default(),walks:Vec::new(),survey:Default::default(),tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
 #[derive(Clone)]
 enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>,Option<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
@@ -1771,7 +1772,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             if let Some(f)=profiles.get(&rule.id){network.modes.insert(idx,*f);}
         }
     }
-    metrics.network=network.stats;plan.network=network;
+    metrics.network=network.stats;plan.network=network;plan.analysis.invalidate();
     atlas.rebuild(plan,&env.visual);
     crate::performance::rebuilt(started,plan.buildings.len());
     plan.metrics=metrics;if let Some(Pick::Building(key))=plan.selected{if !plan.buildings.iter().any(|b|b.key==key){plan.selected=None;}}
@@ -2017,7 +2018,7 @@ pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
             return
         }
         if plan.stats_tab==0{
-            egui::CollapsingHeader::new("Routes & isochrones").default_open(true).show(ui,|ui|plan.network.panel(ui,streets));
+
             let [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]=plan.mobility_cache;
             let junctions=streets.junctions_inside(boundary.as_ref());
             ui.label(egui::RichText::new(format!("{:.2} km",len/1000.)).font(crate::appearance::medium(27.)));ui.label(format!("{junctions} junctions · {} stops · {lights:.0} estimated lamps",plan.metrics.stops));ui.label(format!("{:.2} ha gross right-of-way",area/10000.));
