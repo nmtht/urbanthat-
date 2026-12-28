@@ -2300,3 +2300,9 @@ fn continuous_road_spans(){
     assert!(p.structures[0].raised());
     assert!(p.snapshot().validate().is_ok());
 }
+pub fn test_spans(p:&mut Planning,s:&StreetEditor){
+    for (a,b,y,style) in [(-116.,0.,-50.,2),(0.,116.,-50.,1),(-116.,0.,-14.,3),(0.,116.,-14.,4),(-116.,0.,30.,5),(0.,116.,30.,6),(-116.,0.,65.,0),(0.,116.,65.,8)]{
+        p.tool=PlanTool::Bridge;p.bridge_style=style;
+        p.draft=vec![Vec2::new(a,y),Vec2::new(b,y)];complete(p,s);
+    }
+}
