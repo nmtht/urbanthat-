@@ -458,6 +458,8 @@ impl Atlas {
                 }
             }
         }
+        let transport=self.desk==Desk::Analytics && plan.stats_tab>=3;
+        let legend=if transport{plan.analysis.legend()}else{vec![]};
         let mut rows = Vec::new();
         if visible(2) && zones {
             if analysis {
@@ -495,6 +497,7 @@ impl Atlas {
             ));
         }
         if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);}
+        if transport{rows=legend.iter().map(|(label,c)|(label.as_str(),*c)).collect();}
         let panel = crate::design::free_corner(
             clip,
             egui::vec2(150., 70. + rows.len() as f32 * 20.),
@@ -631,7 +634,7 @@ impl Atlas {
         paint.text(
             start + egui::vec2(12., 10.),
             egui::Align2::LEFT_TOP,
-            if self.desk==Desk::Territory {"TERRITORY".into()}else{theme.title().to_uppercase()},
+            if self.desk==Desk::Territory {"TERRITORY".into()}else if transport{"TRANSPORT".into()}else{theme.title().to_uppercase()},
             font.clone(),
             INK,
         );

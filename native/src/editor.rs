@@ -363,8 +363,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         return;
     }
     if views.capture(&mut commands, &mut state) {
-        if report && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
-    atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
+        atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
         return;
     }
     state.publishing=book.open;
@@ -693,7 +692,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             });
         }
         egui::ScrollArea::vertical().id_salt(("inspector",desk as u8,plan.stats_open,plan.stats_tab)).show(ui,|ui|{
-            if report && plan.stats_tab>=3{plan.analytics_panel(ui,&streets,&state);return}
+            if report && plan.stats_tab>=3{
+                if !atlas.map() && ui.button("Return to 2D plan").clicked(){atlas.locked=Some(Scale::Plan);}
+                plan.analytics_panel(ui,&streets,&state);return}
             if report||plan.stats_open{statistics(ui,&mut plan,&streets);return}
 
             if atlas.access.open{atlas.access.panel(ui,&mut plan);return}
@@ -770,6 +771,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
+    if report && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}

@@ -50,7 +50,7 @@ impl Net{
         let lanes:HashMap<_,_>=s.streets.iter().map(|x|(x.id,x.profile.band_count(BandKind::Travel) as f32)).collect();
         let mut incoming=vec![vec![];n.xy.len()];
         for (i,e) in g.edges.iter().enumerate(){
-            let count=e.street.and_then(|x|lanes.get(&x.id).copied()).unwrap_or(1.);
+            let count=g.deck_index.get(&i).map(|&j|p.structures[j].profile.band_count(BandKind::Travel) as f32).or_else(||e.street.and_then(|x|lanes.get(&x.id).copied())).unwrap_or(1.);
             if mode==1 && (g.closed.contains(&i)||count==0.) || mode>1 && !g.modes.get(&i).is_some_and(|x|x[mode-2]){continue}
             let deck=g.decks.get(&i);
             let speed=match mode{
@@ -177,8 +177,8 @@ impl Field{
         let walls:Vec<_>=p.survey.barriers.iter().map(|[a,b]|rect(a.min(*b),a.max(*b))).collect();
         for (a,b,t,dt) in segments{
             let d=b-a;
-            let steps=(d.length()/step).ceil().max(1.) as usize;
-            let span=(radius/step).ceil() as usize+1;
+            let steps=(d.length()/radius.max(step)).ceil().max(1.) as usize;
+            let span=(1.5*radius.max(step)/step).ceil() as usize+1;
             for k in 0..steps{
                 let Some(i)=grid.index(a+d*((k as f32+0.5)/steps as f32)) else{continue};
                 for y in (i/w).saturating_sub(span)..=(i/w+span).min(h-1){
@@ -254,6 +254,16 @@ pub(super) struct Panel{
     stops:Vec<u64>,report:Report,
 }
 impl Panel{
+    pub(super) fn legend(&self)->Vec<(String,Ink)>{
+        if self.report.rows.is_empty(){return vec![("Road network".into(),Ink::GRAY)]}
+        match self.tab{
+            3=>self.report.rows.iter().filter(|x|x.0!=Ink::GRAY).map(|(c,s)|(s.split(" · ").next().unwrap_or("").to_string(),*c)).collect(),
+            4=>vec![("Main network".into(),COLORS[0]),("Disconnected".into(),COLORS[1]),("Dead end".into(),COLORS[3]),("One-way sink".into(),COLORS[4])],
+            5=>vec![("Fastest".into(),COLORS[0]),("Detour".into(),COLORS[3])],
+            6=>vec![("Scenario line".into(),COLORS[0]),("Stop".into(),COLORS[1]),("Transfer".into(),COLORS[3])],
+            _=>vec![("Below 80%".into(),COLORS[0]),("80–100%".into(),COLORS[3]),("Over capacity".into(),COLORS[4])],
+        }
+    }
     pub(super) fn invalidate(&mut self){self.report=default();}
     fn access(&mut self,n:&Net,p:&Planning,s:&StreetEditor,import:&ImportState,starts:&[usize]){
         let mut levels=self.levels.to_vec();levels.sort();levels.dedup();
