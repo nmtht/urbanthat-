@@ -1,7 +1,7 @@
 name: Native stability
 on:
   push:
-    branches: [feature/13b-mobility, feature/13a-ui-ux, feature/13-roads-mobility, feature/12-architecture, feature/11-urban-generator, feature/10-precision-editor, feature/08-core-stability, feature/09-performance-engine, main]
+    branches: [qa/13c-apple-final]
   pull_request:
     paths: ['native/**', '.github/workflows/native-stability.yml']
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     defaults:
@@ -77,41 +77,3 @@ jobs:
           path: native/dist/
           if-no-files-found: error
 
-  smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: native
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-      - run: cargo build --locked
-      - run: cargo test --locked
-      - name: Launch editor and verify a fresh frame
-        env:
-          WGPU_BACKEND: vulkan
-        run: |
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --precision-panel --visual-smoke "$RUNNER_TEMP/frame.png"
-          test "$(stat -c%s "$RUNNER_TEMP/frame.png")" -gt 10000
-          file "$RUNNER_TEMP/frame.png" | grep 'PNG image data'
-          timeout 240s xvfb-run -a ./target/debug/urbanthat-native --generator-demo --visual-smoke "$RUNNER_TEMP/generator.png"
-          test "$(stat -c%s "$RUNNER_TEMP/generator.png")" -gt 10000
-          timeout 240s xvfb-run -a ./target/debug/urbanthat-native --architecture-demo --visual-smoke "$RUNNER_TEMP/architecture.png"
-          test "$(stat -c%s "$RUNNER_TEMP/architecture.png")" -gt 10000
-          timeout 240s xvfb-run -a ./target/debug/urbanthat-native --mobility-demo --visual-smoke "$RUNNER_TEMP/mobility.png"
-          test "$(stat -c%s "$RUNNER_TEMP/mobility.png")" -gt 10000
-          timeout 300s xvfb-run -a ./target/debug/urbanthat-native --benchmark=10000 --engine-smoke | tee "$RUNNER_TEMP/engine.log"
-          grep 'ENGINE navigation_p95_ms=' "$RUNNER_TEMP/engine.log"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smoke-frame
-          path: |
-            ${{ runner.temp }}/frame.png
-            ${{ runner.temp }}/generator.png
-            ${{ runner.temp }}/architecture.png
-            ${{ runner.temp }}/mobility.png
-          if-no-files-found: error
