@@ -36,7 +36,8 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 fn rgb(c: Ink) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    let [r,g,b,_]=c.to_srgba_unmultiplied();
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 fn bounds(r: Rect) -> String {
     format!(
@@ -204,7 +205,7 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
             )
             .unwrap(),
             Shape::Path(path) => {
-                write!(out, "<polygon fill='{}' points='", rgb(path.fill)).unwrap();
+                write!(out, "<polygon fill='{}' fill-opacity='{}' points='", rgb(path.fill),path.fill.a() as f32/255.).unwrap();
                 for q in path.points {
                     write!(out, "{},{} ", q.x, q.y).unwrap();
                 }

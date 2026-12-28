@@ -273,6 +273,14 @@ impl Planning{
         });
         ui.label(&t.message);
     }
+    pub fn district_legend(&self)->Vec<(&'static str,Ink)>{
+        let mut rows=vec![];
+        for x in &self.districts{
+            let label=if x.kind==District{x.spec.use_type.name()}else{x.kind.label()};
+            if !rows.iter().any(|(s,_)|*s==label){rows.push((label,x.color()));}
+        }
+        rows
+    }
     pub fn draw_districts(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2+Copy,px:f32){
         let t=&self.district_ui;
         for layer in 0..3{

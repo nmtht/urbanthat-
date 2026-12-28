@@ -2377,7 +2377,7 @@ fn atlas_boundary_clips_crossing_roads_and_excludes_remote_objects(){
     let mut p=Planning::default();
     p.boundary=vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.];
     let mut s=StreetEditor::default();
-    s.streets.push(Street{id:new_id(),name:"Test".into(),profile:default(),points:vec![Vec2::new(-200.,40.),Vec2::new(150.,40.)]});
+    s.streets.push(Street{id:new_id(),name:"Test".into(),layer:0,profile:default(),points:vec![Vec2::new(-200.,40.),Vec2::new(150.,40.)]});
     p.stops.push(Stop{id:new_id(),mode:0,shelter:false,p:Vec2::splat(150.)});
     let scene=p.sheet_scene(&s,&default());
     assert_eq!(scene.roads.len(),1);

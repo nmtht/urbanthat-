@@ -546,7 +546,9 @@ impl Panel {
                                 let scene=plan.sheet_scene(streets,&state.link);
                                 if scene.available()&&(kind!=auto::Kind::Analysis||!scene.overlay.is_empty()){
                                     if kind==auto::Kind::Analysis{p.title=scene.analysis.clone();}
-                                    p.drawing=Some(scene.drawing(kind));
+                                    let next=scene.drawing(kind);
+                                    if let Some((q,size,h))=next.camera(){self.render.jobs.push((p.id,kind,q,size,h));}
+                                    p.drawing=Some(next);
                                 }
                             }
                             if ui.button("Remove generated view").clicked(){p.drawing=None;}
@@ -573,6 +575,13 @@ impl Panel {
                             }
                         } else {
                             ui.strong("View frame");
+                            if let Some((_,name,_))=views.frames().find(|f|Some(f.0)==p.frame&&views.assembly_frames().any(|x|x.0==f.0&&x.3=="Album renders")){
+                                if ui.button("Render again from project").clicked(){
+                                    let k=if name.starts_with("Axonometric"){auto::Kind::Massing}else{auto::Kind::Perspective};
+                                    let scene=plan.sheet_scene(streets,&state.link);
+                                    if let Some((q,size,h))=scene.drawing(k).camera(){self.render.jobs.push((p.id,k,q,size,h));}
+                                }
+                            }
                             let name = views
                                 .frames()
                                 .find(|x| Some(x.0) == p.frame)
