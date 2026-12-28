@@ -133,7 +133,7 @@ impl Panel {
                             let Ok(image) = image.try_into_dynamic() else {
                                 return;
                             };
-                            let rgb = image.thumbnail(4096, 4096).to_rgb8();
+                            let rgb = if image.width().max(image.height())>4096{image.thumbnail(4096,4096).to_rgb8()}else{image.into_rgb8()};
                             let mut data = Vec::new();
                             if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 93)
                                 .encode_image(&rgb)

@@ -957,7 +957,7 @@ struct Original{
 }
 #[derive(Default)]
 struct RenderQueue{
-    jobs:Vec<(u64,auto::Kind,bevy::prelude::Vec2,f32,f32)>,
+    jobs:Vec<(u64,auto::Kind,bevy::prelude::Vec2,bevy::prelude::Vec2,f32)>,
     original:Option<Original>,wait:u8,pending:Option<(u64,u64)>,failed:bool,
 }
 impl Panel{
@@ -993,16 +993,32 @@ impl Panel{
                     quality:streets.quality,layers:plan.layer_mask,hide:atlas.browser.hide_reference});
                 r.failed=false;
             }
-            let aspect=ctx.screen_rect().aspect_ratio().clamp(0.25,1.);
+            let aspect=ctx.screen_rect().aspect_ratio().max(0.1);
             atlas.scale=crate::Scale::Street;atlas.locked=Some(atlas.scale);
             atlas.browser.hide_reference=true;
             studio.parallel=kind==auto::Kind::Massing;
             orbit.top=false;
             orbit.pitch=if studio.parallel{0.87}else{0.57};
-            orbit.yaw=if studio.parallel{0.72}else{-0.57};
+            orbit.yaw=if studio.parallel{0.42}else{-0.34};
+            if extent.y>extent.x{orbit.yaw+=std::f32::consts::FRAC_PI_2;}
             let ground=state.terrain.height(center,state.origin).unwrap_or(0.);
             orbit.target=bevy::prelude::Vec3::new(center.x,ground+height*0.42,center.y);
-            orbit.distance=(extent+height).max(15.)*(if studio.parallel{1.35}else{1.55})/aspect;
+            // Fit the eight corners in camera space with a margin for street widths.
+            let (sy,cy)=orbit.yaw.sin_cos();
+            let (sp,cp)=orbit.pitch.sin_cos();
+            let mut distance=15_f32;
+            for x in [-extent.x*0.5,extent.x*0.5]{
+                for z in [-extent.y*0.5,extent.y*0.5]{
+                    for y in [-height*0.42,height*0.58]{
+                        let side=x*cy-z*sy;
+                        let back=x*sy+z*cy;
+                        let vertical=y*cp-back*sp;
+                        let depth=if studio.parallel{0.}else{y*sp+back*cp};
+                        distance=distance.max(depth+(side.abs()/aspect).max(vertical.abs())/0.365);
+                    }
+                }
+            }
+            orbit.distance=distance;
             streets.quality=2;plan.layer_mask=31;plan.dirty=true;streets.dirty=true;
         }
         r.wait+=1;

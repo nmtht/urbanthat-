@@ -96,6 +96,7 @@ const ALL: &[Sheet] = &[
 ];
 const PRESETS: &[(&str, &[Sheet])] = &[
     ("Project atlas", &[Cover, Context, Master, Zones, Roads, Transit, Massing, Perspective, Metrics]),
+    ("Territorial strategy", &[Cover, Context, Zones, Green, Roads, Transit, Master, Perspective, Metrics]),
     ("Express", &[Cover, Master, Perspective, Metrics]),
     (
         "Architecture",
@@ -294,9 +295,9 @@ impl Draft {
             Zones if !scene.zones.is_empty()||!scene.districts.is_empty()=>K::Zones,
             Roads if !scene.roads.is_empty()=>K::Roads,
             Transit if !scene.stops.is_empty()=>K::Transit,
-            Green if !scene.districts.is_empty()||scene.zones.iter().any(|z|z.1=="Park / green")=>K::Green,
-            Massing if scene.available()=>K::Massing,
-            Perspective if scene.available()=>K::Perspective,
+            Green if scene.districts.iter().any(|d|matches!(d.kind,crate::planning::districts::Kind::Greenway|crate::planning::districts::Kind::Water|crate::planning::districts::Kind::Stream|crate::planning::districts::Kind::Park))||scene.zones.iter().any(|z|z.1=="Park / green")=>K::Green,
+            Massing if !scene.blocks.is_empty()||!scene.roads.is_empty()||!scene.zones.is_empty()=>K::Massing,
+            Perspective if !scene.blocks.is_empty()||!scene.roads.is_empty()||!scene.zones.is_empty()=>K::Perspective,
             Metrics=>K::Metrics,
             _=>return None,
         })

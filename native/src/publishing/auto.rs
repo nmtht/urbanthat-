@@ -87,11 +87,11 @@ fn polygon(p:&egui::Painter,points:&[egui::Pos2],ink:Ink){
     }
 }
 impl Drawing{
-    pub(super) fn camera(&self)->Option<(Vec2,f32,f32)>{
+    pub(super) fn camera(&self)->Option<(Vec2,Vec2,f32)>{
         if !matches!(self.kind,Massing|Perspective){return None}
         let s=&self.scene;
         let (lo,hi)=if s.boundary.len()>=3{bounds(s.boundary.iter().copied())}else{bounds(s.points())};
-        lo.is_finite().then(||((lo+hi)*0.5,(hi-lo).length(),s.blocks.iter().map(|b|b.1).fold(0.,f32::max)))
+        lo.is_finite().then(||((lo+hi)*0.5,hi-lo,s.blocks.iter().map(|b|b.1).fold(0.,f32::max)))
     }
     pub(super) fn draw(&self,ink:&egui::Painter,area:Rect,mm:f32){
         let s=&self.scene;
@@ -148,6 +148,15 @@ impl Drawing{
                 p.line_segment([flat(w[0]),flat(w[1])],Stroke::new((width*zoom).max(f*0.09),c));
             }
         }
+        if matches!(k,Master|Context|Site|Roads|Transit){
+            for (line,width,typ) in &s.roads{
+                if *typ!=0{continue}
+                let stroke=if matches!(k,Roads|Transit){f*0.065}else{width*zoom*0.57};
+                for w in line.windows(2){
+                    p.line_segment([flat(w[0]),flat(w[1])],Stroke::new(stroke.max(0.1),Ink::from_rgb(248,248,247)));
+                }
+            }
+        }
         if !s.roads.is_empty(){legend.push(("Street".into(),if matches!(k,Roads|Transit|Metrics){road}else{Ink::from_gray(189)}));}
         for (typ,label,c) in [(1,"Bridge / viaduct",ACCENT),(2,"Tunnel",Ink::from_rgb(152,140,183))]{
             if s.roads.iter().any(|x|x.2==typ){legend.push((label.into(),c));}
@@ -164,6 +173,10 @@ impl Drawing{
                     let c=if (v.x-u.x).abs()>(v.y-u.y).abs(){mass}else{Ink::from_gray(165)};
                     polygon(&p,&[flat(u),flat(v),at(v,h),at(u,h)],c);
                 }
+            }
+            if matches!(k,Master|Site){
+                let offset=egui::vec2(0.32,0.42)*f*(*height/24.).clamp(0.4,1.8);
+                polygon(&p,&ring.iter().map(|&q|at(q,h)+offset).collect::<Vec<_>>(),Ink::from_black_alpha(42));
             }
             polygon(&p,&ring.iter().map(|&q|at(q,h)).collect::<Vec<_>>(),roof);
         }
@@ -221,7 +234,9 @@ impl Drawing{
         let title=if perspective{"Not to scale".to_owned()}else{format!("1 : {ratio:.0}")};
         ink.text(key,Align2::LEFT_TOP,title,FontId::proportional(f*1.35),GRAPHITE);
         if !perspective{
-            let bar=10f32.powf((map.width()*0.22/zoom).log10().floor());
+            let max_bar=map.width()*0.22/zoom;
+            let base=10f32.powf(max_bar.log10().floor());
+            let bar=if max_bar>=base*5.{base*5.}else if max_bar>=base*2.{base*2.}else{base};
             let start=map.left_bottom()+vec2(f,-f);
             p.line_segment([start,start+vec2(bar*zoom,0.)],Stroke::new(f*0.2,GRAPHITE));
             p.text(start-vec2(0.,f*0.3),Align2::LEFT_BOTTOM,format!("{bar} m"),FontId::proportional(f),GRAPHITE);
