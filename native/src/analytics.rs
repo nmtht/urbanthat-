@@ -437,6 +437,15 @@ impl Panel{
             }
         }
         if changed{self.report=default();}
+        if self.report.rows.is_empty() && !p.network.nodes.is_empty(){
+            self.mode=1;
+            let n=Net::build(p,s,import,1);
+            if let Some(i)=n.out.iter().position(|v|!v.is_empty()){
+                let r=n.solve(&[i],f32::INFINITY,None);
+                let j=(0..n.xy.len()).filter(|&j|r.dist[j].is_finite()).max_by(|&a,&b|r.dist[a].total_cmp(&r.dist[b])).unwrap();
+                self.starts=vec![n.xy[i]];self.dest=Some(n.xy[j]);self.calculate(p,s,import);
+            }
+        }
         ui.separator();
         if ui.button("Calculate").clicked(){self.calculate(p,s,import);}
         for (color,msg) in &self.report.rows{
