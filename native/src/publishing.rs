@@ -965,7 +965,7 @@ impl Panel{
     // then restore the editor camera, quality and visibility even if a capture failed.
     pub(crate) fn render_step(&mut self,ctx:&egui::Context,state:&mut ImportState,atlas:&mut crate::Atlas,
         orbit:&mut crate::Orbit,studio:&mut crate::rendering::Studio,env:&crate::Environment,
-        streets:&mut crate::StreetEditor,plan:&mut crate::Planning,views:&mut crate::views::Panel)->bool{
+        streets:&mut crate::StreetEditor,plan:&mut crate::Planning,views:&mut crate::views::Panel,commands:&mut bevy::prelude::Commands)->bool{
         let r=&mut self.render;
         if r.original.is_none()&&r.jobs.is_empty(){return false}
         ctx.request_repaint();
@@ -980,6 +980,7 @@ impl Panel{
             r.pending=None;r.jobs.pop();r.wait=0;
         }
         let Some(&(sheet,kind,center,extent,height))=r.jobs.last() else{
+            views.restore_target(commands);
             if let Some(old)=r.original.take(){
                 *orbit=old.orbit;atlas.scale=old.scale;atlas.locked=old.locked;
                 studio.parallel=old.parallel;atlas.browser.hide_reference=old.hide;
@@ -993,7 +994,8 @@ impl Panel{
                     quality:streets.quality,layers:plan.layer_mask,hide:atlas.browser.hide_reference});
                 r.failed=false;
             }
-            let aspect=ctx.screen_rect().aspect_ratio().max(0.1);
+            let aspect=1.65;
+            if r.wait==0{views.restore_target(commands);views.sheet_target(commands,aspect);}
             atlas.scale=crate::Scale::Street;atlas.locked=Some(atlas.scale);
             atlas.browser.hide_reference=true;
             studio.parallel=kind==auto::Kind::Massing;
@@ -1022,7 +1024,7 @@ impl Panel{
             streets.quality=2;plan.layer_mask=31;plan.dirty=true;streets.dirty=true;
         }
         r.wait+=1;
-        if r.wait>=16{
+        if r.wait>=9{
             let name=if studio.parallel{"Axonometric"}else{"Perspective"};
             let id=views.queue_album(ctx,state,atlas,orbit,studio,env,streets,plan,name);
             r.pending=Some((sheet,id));

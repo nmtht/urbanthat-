@@ -110,6 +110,7 @@ pub struct Panel {
     mode: Mode,
     search: String,
     next: Option<View>,
+    target: Option<Handle<Image>>,
     waiting: Option<(View, Mutex<mpsc::Receiver<String>>, std::time::Instant)>,
     preview: Option<(String, egui::TextureHandle)>,
     message: String,
@@ -125,7 +126,10 @@ impl Panel {
             if v.scale == Scale::Plan {
                 c.spawn(MapCapture(tx));
             } else {
-                c.spawn(Screenshot::primary_window()).observe(
+                let shot=if let Some(target)=self.target.clone(){
+                    Screenshot::image(target)
+                }else{Screenshot::primary_window()};
+                c.spawn(shot).observe(
                     move |event: Trigger<ScreenshotCaptured>| {
                         let image = event.event().0.clone();
                         let tx = tx.clone();
@@ -156,7 +160,7 @@ impl Panel {
                     state.views.put(v);
                     self.message = "Frame saved".into()
                 }
-                Err(mpsc::TryRecvError::Empty) if start.elapsed().as_secs() < 15 => {
+                Err(mpsc::TryRecvError::Empty) if start.elapsed().as_secs() < 60 => {
                     self.waiting = Some((v, rx, start))
                 }
                 _ => self.message = "Capture cancelled or failed. Try again.".into(),
@@ -638,17 +642,44 @@ impl Book {
 
 impl Panel{
     pub(crate) fn busy(&self)->bool{self.next.is_some()||self.waiting.is_some()}
-    pub(crate) fn queue_album(&mut self,ctx:&egui::Context,state:&mut ImportState,a:&Atlas,o:&Orbit,
+    pub(crate) fn queue_album(&mut self,_ctx:&egui::Context,state:&mut ImportState,a:&Atlas,o:&Orbit,
         s:&rendering::Studio,e:&Environment,r:&StreetEditor,p:&Planning,name:&str)->u64{
         if state.views.project==0{state.views.project=new_id();}
         let id=new_id();
         self.next=Some(View{
             id,name:format!("{name} · {:04}",id%10000),scenario:"Album renders".into(),mode:Mode::Frozen,
             project:state.views.project,desk:Desk::Architecture,camera:o.clone(),
-            frame:ctx.screen_rect().size().into(),scale:a.scale,studio:s.clone(),environment:e.clone(),
+            frame:[4096.,2482.],scale:a.scale,studio:s.clone(),environment:e.clone(),
             hour:r.hour,gain:r.night_gain,layers:p.layer_mask,style:a.style.clone(),gis:state.link.presentation(),
             hide_reference:true,origin:state.origin,revision:0,image:String::new(),
         });
         id
+    }
+}
+
+impl Panel{
+    pub(crate) fn sheet_target(&mut self,c:&mut Commands,aspect:f32){
+        use bevy::render::{camera::RenderTarget,render_resource::{TextureFormat,TextureUsages,TextureDimension,Extent3d}};
+        let size=Extent3d{width:4096,height:(4096./aspect.clamp(1.25,2.4)).round() as u32,depth_or_array_layers:1};
+        let mut image=Image::new_fill(size,TextureDimension::D2,&[255;4],TextureFormat::Bgra8UnormSrgb,RenderAssetUsages::default());
+        image.texture_descriptor.usage=TextureUsages::COPY_SRC|TextureUsages::COPY_DST|TextureUsages::RENDER_ATTACHMENT|TextureUsages::TEXTURE_BINDING;
+        let handle=Handle::weak_from_u128((new_id() as u128)<<64|new_id() as u128);
+        self.target=Some(handle.clone());
+        c.queue(move |world:&mut World|{
+            world.resource_mut::<Assets<Image>>().insert(handle.id(),image);
+            for mut camera in world.query_filtered::<&mut Camera,With<Camera3d>>().iter_mut(world){
+                camera.target=RenderTarget::Image(handle.clone());
+            }
+        });
+    }
+    pub(crate) fn restore_target(&mut self,c:&mut Commands){
+        if let Some(target)=self.target.take(){
+            c.queue(move |world:&mut World|{
+                for mut camera in world.query_filtered::<&mut Camera,With<Camera3d>>().iter_mut(world){
+                    camera.target=Default::default();
+                }
+                world.resource_mut::<Assets<Image>>().remove(target.id());
+            });
+        }
     }
 }
