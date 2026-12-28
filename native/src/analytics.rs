@@ -451,7 +451,7 @@ impl Panel{
             mesh.add_triangle(i,i+1,i+2);
         }
         if !mesh.vertices.is_empty(){paint.add(egui::Shape::mesh(mesh));}
-        for (line,c) in &self.report.lines{paint.line_segment(line.map(&project),egui::Stroke::new(4.,*c));}
+        for (line,c) in &self.report.lines{paint.line_segment(line.map(&project),egui::Stroke::new(4_f32,*c));}
         for &(q,c) in &self.report.dots{paint.circle_filled(project(q),5.,c);}
         if matches!(self.tab,3|5|7){
             for (i,&q) in self.starts.iter().enumerate().chain(self.dest.filter(|_|self.tab!=3).iter().map(|q|(usize::MAX,q))){
