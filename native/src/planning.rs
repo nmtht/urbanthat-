@@ -533,9 +533,11 @@ fn surface(p:&Polygon<f64>,y:f32)->Option<Mesh>{
     if pts.len()<3{return None}let coords:Vec<f64>=pts.iter().flat_map(|p|[p.x as f64,p.y as f64]).collect();let ix=earcutr::earcut(&coords,&holes,2).ok()?;let mut idx=vec![];for t in ix.chunks_exact(3){let (a,b,c)=(pts[t[0]],pts[t[1]],pts[t[2]]);if (b-a).perp_dot(c-a)>0.{idx.extend([t[0] as u32,t[2] as u32,t[1] as u32]);}else{idx.extend([t[0] as u32,t[1] as u32,t[2] as u32]);}}
     let uv=pts.iter().map(|p|[p.x/4.,p.y/4.]).collect::<Vec<_>>();let mut mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,pts.iter().map(|p|[p.x,y,p.y]).collect::<Vec<_>>()).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,vec![[0.,1.,0.];pts.len()]).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,uv).with_inserted_indices(Indices::U32(idx));let _=mesh.generate_tangents();Some(mesh)
 }
+fn zone_flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,ZonePart,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
+fn transport_flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,TransportPart,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
 fn flat(c:&mut Commands,m:&mut Assets<Mesh>,p:&Polygon<f64>,y:f32,mat:&Handle<StandardMaterial>){if let Some(mesh)=surface(p,y){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
 fn box_at(c:&mut Commands,unit:&Handle<Mesh>,mat:&Handle<StandardMaterial>,pos:Vec3,size:Vec3){
-    c.spawn((PlanMesh,Mesh3d(unit.clone()),MeshMaterial3d(mat.clone()),Transform::from_translation(pos).with_scale(size)));
+    c.spawn((PlanMesh,TransportPart,Mesh3d(unit.clone()),MeshMaterial3d(mat.clone()),Transform::from_translation(pos).with_scale(size)));
 }
 #[derive(Default)]
 struct BoxBatch{anchors:projection::BuildingAnchors,positions:Vec<[f32;3]>,normals:Vec<[f32;3]>,indices:Vec<u32>}
@@ -872,7 +874,7 @@ fn spawn_detail(batch:BoxBatch,c:&mut Commands,m:&mut Assets<Mesh>,mat:Handle<St
     if batch.indices.is_empty(){return}
     let count=batch.positions.len();
     let mesh=Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,batch.positions).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,batch.normals).with_inserted_indices(Indices::U32(batch.indices));
-    let mut entity=c.spawn((PlanMesh,if high{DetailLod::near(center,range)}else{DetailLod::medium(center,range)},Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if range<=650.{entity.insert((BuildingVisual,projection::BuildingAnchors(vec![(count,center.xz())])));}
+    let mut entity=c.spawn((PlanMesh,if high{DetailLod::near(center,range)}else{DetailLod::medium(center,range)},Mesh3d(m.add(mesh)),MeshMaterial3d(mat)));if range>650.{entity.insert(TransportPart);}else{entity.insert((BuildingVisual,projection::BuildingAnchors(vec![(count,center.xz())])));}
 }
 #[derive(Default)]
 struct BuildingRenderCache{
@@ -1363,7 +1365,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let entry = plan.parking_entrances.get(&plan.parking_ids[lot]).copied();
         let mut connections = Vec::new();
         for part in &net.0 {
-            flat(&mut c,&mut m,part,0.07,&asphalt_surface);
+            transport_flat(&mut c,&mut m,part,0.07,)&asphalt_surface);
             metrics.parking_area += part.unsigned_area();
             let access = bounds(part).and_then(|(lo,hi)| {
                 let center = (lo+hi)*0.5;
@@ -1378,7 +1380,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             counts[1] += layout.stalls.iter().filter(|stall| stall.accessible).count();
             let (drive,paths) = parking_connections(&layout, &streets, &blockers, plan.road_cache.len(), entry, boundary.as_ref());
             if let Some((strip,street,edges)) = drive {
-                flat(&mut c,&mut m,&strip,0.073,&asphalt_surface);
+                transport_flat(&mut c,&mut m,&strip,0.073,)&asphalt_surface);
                 if let Some((a,b))=edges.first(){check.drive_length+=a.distance(*b);check.exits+=1;}
                 access_axes.extend(edges);
                 connections.push(strip);
@@ -1495,7 +1497,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     }
     for stop in &plan.stops{
         let Some((q,dir))=stop_location(stop.p,stop.mode,&streets)else{continue};if boundary.as_ref().is_none_or(|b|b.contains(&geo::Point::new(q.x as f64,q.y as f64))){metrics.stops+=1;}
-        let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let n=Vec2::new(-dir.y,dir.x);let half_width=match stop.mode{2=>0.75,3=>1.0,_=>1.5};let platform=poly(&[q-dir*half-n*half_width,q+dir*half-n*half_width,q+dir*half+n*half_width,q-dir*half+n*half_width]);flat(&mut c,&mut m,&platform,0.18,&paint);
+        let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let n=Vec2::new(-dir.y,dir.x);let half_width=match stop.mode{2=>0.75,3=>1.0,_=>1.5};let platform=poly(&[q-dir*half-n*half_width,q+dir*half-n*half_width,q+dir*half+n*half_width,q-dir*half+n*half_width]);transport_flat(&mut c,&mut m,&platform,0.18,)&paint);
         if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{let p=q+dir*x+n*(half_width*0.6);box_at(&mut c,&unit_box,&roof,Vec3::new(p.x,1.45,p.y),Vec3::new(0.12,2.9,0.12));}c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new((2.*half_width-0.1).max(0.5),0.16,8.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.9,q.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}
         if streets.quality==2&&stop.shelter{let center=Vec3::new(q.x,0.,q.y);let bench=q-n*half_width*0.45;let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));c.spawn((PlanMesh,DetailLod::near(center,180.),Mesh3d(m.add(Cuboid::new(0.45,0.12,3.2))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bench.x,0.65,bench.y).with_rotation(rot)));let bin=q+dir*3.;c.spawn((PlanMesh,DetailLod::near(center,160.),Mesh3d(m.add(Cylinder::new(0.24,0.8))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bin.x,0.58,bin.y)));}
         if streets.quality>0 {let pole=q-dir*(half-1.);box_at(&mut c,&unit_box,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));}
@@ -1541,7 +1543,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let mut footprints=vec![];let mut green_areas=vec![];let mut reserved_access=MultiPolygon(vec![]);let mut reserved_foot=0.;let mut seed=spec.seed;
         let axis=Vec2::from_angle(spec.rules.rotation.to_radians()).rotate(longest_axis(&p));
         for part in &net.0{
-            if plan.show_zones{flat(&mut c,&mut m,part,0.025,&zone_mat);}
+            if plan.show_zones{if let Some(mesh)=surface(part,0.025){c.spawn((PlanMesh,ZonePart,Mesh3d(m.add(mesh)),MeshMaterial3d(zone_mat.clone())));}}
             if spec.use_type==LandUse::Park{green_areas.push(part.clone());continue}
             if spec.morphology==Morphology::Perimeter{
                 let cap=(max_foot-reserved_foot).max(0.).min(target);
@@ -1626,7 +1628,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             let local=index.nearby(&region,&obstacles,plan.road_cache.len());
             subtract(region,&local)
         }else{MultiPolygon(vec![])};
-        for apron in &frontage.0 {flat(&mut c,&mut m,apron,0.159,&paving);}
+        for apron in &frontage.0 {zone_flat(&mut c,&mut m,apron,0.159,&paving);}
         let routes=if spec.rules.paths{
             zm.entrance_demand=plan.buildings.len()-first_building;
             generator::entrances(&plan.buildings[first_building..],&net,&reserved_access,spec.rules.path_width)
@@ -1636,11 +1638,11 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             plan.walks.push(line);
         }
         let paths=area_union(routes.into_iter().map(|(_,p)|p)).difference(&reserved_access).difference(&frontage);
-        for patch in &paths.0{flat(&mut c,&mut m,patch,0.154,&paving);}
+        for patch in &paths.0{zone_flat(&mut c,&mut m,patch,0.154,&paving);}
         let courts=area_union(yards).difference(&reserved_access).difference(&frontage).difference(&paths);
         zm.public_area=courts.unsigned_area()+frontage.unsigned_area()+paths.unsigned_area();
         for patch in &courts.0 {
-            flat(&mut c,&mut m,patch,0.071,&court_surface);
+            zone_flat(&mut c,&mut m,patch,0.071,&court_surface);
             if let Some(q)=court_center(patch,axis,spec.court_program){
                 if spec.court_program==0 {kit.seat(&mut c,q,axis,false);}
                 else {kit.court(&mut c,q,axis,spec.court_program);}
@@ -1653,7 +1655,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let greens=landscape.difference(&reserved_access).difference(&frontage).difference(&courts).difference(&paths);
         for patch in &greens.0{
             zm.green+=patch.unsigned_area();
-            flat(&mut c,&mut m,patch,0.055,&grass_surface);
+            zone_flat(&mut c,&mut m,patch,0.055,&grass_surface);
             let mut sites=tree_points(patch,spec);
             if !courts.0.is_empty(){sites.retain(|(q,_)|!courts.intersects(&rect(*q-Vec2::splat(1.3),*q+Vec2::splat(1.3))));}
             if spec.use_type==LandUse::Park && env.visual.furniture && patch.unsigned_area()>300.{
@@ -1671,7 +1673,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                             plan.walks.push([a,b].map(|p|Vec2::new(p.x as f32,p.y as f32)));
                         }
                     }
-                    for strip in patch.intersection(&path).0{zm.green=(zm.green-strip.unsigned_area()).max(0.);flat(&mut c,&mut m,&strip,0.077,&gravel);}
+                    for strip in patch.intersection(&path).0{zm.green=(zm.green-strip.unsigned_area()).max(0.);zone_flat(&mut c,&mut m,&strip,0.077,&gravel);}
                     sites.retain(|(p,_)|(*p-center).dot(normal).abs()>1.95);
                     for i in -((reach/32.).ceil() as i32).min(100)..=((reach/32.).ceil() as i32).min(100){
                         let dir=if i%2==0{axis}else{-axis};
@@ -1684,7 +1686,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                         }
                         let pad=poly(&[q-dir*3.2-dir.perp()*0.7,q+dir*3.2-dir.perp()*0.7,q+dir*3.2+dir.perp()*0.7,q-dir*3.2+dir.perp()*0.7]);
                         if patch.contains(&pad){
-                            flat(&mut c,&mut m,&pad,0.075,&gravel);
+                            zone_flat(&mut c,&mut m,&pad,0.075,&gravel);
                             kit.seat(&mut c,q,dir,false);
                             sites.retain(|(p,_)|(*p-q).dot(axis).abs()>3.8 || (*p-q).dot(normal).abs()>1.35);
                         }

@@ -157,9 +157,60 @@ pub fn update_tree_models(atlas:Res<Atlas>,mut c:Commands,server:Res<AssetServer
         for e in t.proxies{if let Ok(mut v)=proxies.get_mut(e){let next=if ready{Visibility::Hidden}else{Visibility::Inherited};if *v!=next{*v=next;}}}
     }
 }
-pub fn update_ground_material(env:Res<Environment>,library:Res<VisualLibrary>,streets:Res<StreetEditor>,ground:Query<&MeshMaterial3d<StandardMaterial>,With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut last:Local<Option<(VisualSettings,u8,u8,u64)>>){
+pub fn update_ground_material(env:Res<Environment>,library:Res<VisualLibrary>,streets:Res<StreetEditor>,ground:Query<(&MeshMaterial3d<StandardMaterial>,Option<&ContextSource>),With<GroundSurface>>,mut materials:ResMut<Assets<StandardMaterial>>,mut last:Local<Option<(VisualSettings,u8,u8,u64)>>){
     let key=(env.visual.clone(),env.season,streets.quality,library.generation);if last.as_ref()==Some(&key){return}
     let rgb=match env.season{0=>[0.43,0.54,0.32],2=>[0.51,0.43,0.28],3=>[0.79,0.82,0.83],_=>[0.37,0.45,0.30]};
-    for handle in &ground{if let Some(mat)=materials.get_mut(&handle.0){*mat=if !env.visual.enabled{StandardMaterial{base_color:Color::srgb(0.94,0.93,0.89),perceptual_roughness:1.,reflectance:0.08,..default()}}else if env.season==3{StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),perceptual_roughness:0.98,..default()}}else{library.material(&env.visual,2,streets.quality,rgb,0.98)};}}
+    for (handle,source) in &ground{if let Some(mat)=materials.get_mut(source.map_or(&handle.0,|s|&s.0)){*mat=if !env.visual.enabled{StandardMaterial{base_color:Color::srgb(0.94,0.93,0.89),perceptual_roughness:1.,reflectance:0.08,..default()}}else if env.season==3{StandardMaterial{base_color:Color::srgb(rgb[0],rgb[1],rgb[2]),perceptual_roughness:0.98,..default()}}else{library.material(&env.visual,2,streets.quality,rgb,0.98)};}}
     *last=Some(key);
+}
+
+#[derive(Component)]
+pub struct ContextSource(pub Handle<StandardMaterial>);
+
+fn muted(desk:Desk,road:bool,zone:bool,building:bool)->bool{
+    match desk{
+        Desk::Streets=>!road,
+        Desk::Zones=>!zone,
+        Desk::Architecture=>!building,
+        _=>false,
+    }
+}
+
+// Use separate material handles, never recolour an asset shared by active and background meshes.
+pub fn context_materials(
+    mut commands:Commands,atlas:Res<Atlas>,mut materials:ResMut<Assets<StandardMaterial>>,
+    mut palette:Local<Vec<Handle<StandardMaterial>>>,
+    mut meshes:Query<(Entity,&mut MeshMaterial3d<StandardMaterial>,Option<&ContextSource>,
+        Has<StreetMesh>,Has<TransportPart>,Has<ZonePart>,Has<BuildingVisual>,Has<GroundSurface>)>
+){
+    if palette.is_empty(){
+        for value in [0.83,0.72,0.91,0.78] {
+            palette.push(materials.add(StandardMaterial{base_color:Color::srgb(value,value,value),
+                perceptual_roughness:0.94,reflectance:0.08,cull_mode:None,double_sided:true,..default()}));
+        }
+    }
+    let desk=atlas.edit_context();
+    for (id,mut mat,original,street,part,zone,building,ground) in &mut meshes{
+        let road=street||part;
+        let overridden=palette.contains(&mat.0);
+        if muted(desk,road,zone,building){
+            let next=&palette[if ground{2}else if road{1}else if building{0}else{3}];
+            if !overridden{commands.entity(id).insert(ContextSource(mat.0.clone()));}
+            if mat.0!=*next{mat.0=next.clone();}
+        }else if let Some(source)=original{
+            if overridden{mat.0=source.0.clone();}
+            commands.entity(id).remove::<ContextSource>();
+        }
+    }
+}
+
+#[test]
+fn edit_context_is_exclusive_and_reversible(){
+    for (i,d) in [Desk::Streets,Desk::Zones,Desk::Architecture].into_iter().enumerate(){
+        for j in 0..3{assert_eq!(muted(d,j==0,j==1,j==2),i!=j);}
+        assert!(muted(d,false,false,false));
+        let mut a=Atlas::default();a.previous=d;a.desk=Desk::Map;
+        assert_eq!(a.edit_context(),d);
+    }
+    assert!(!muted(Desk::Site,false,false,false));
 }
