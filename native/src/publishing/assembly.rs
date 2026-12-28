@@ -356,7 +356,7 @@ impl Draft {
             self.skip=scene.available();
             self.scene=Some(scene);
         }
-        let mut result = Result::Stay;
+        if let Some(album)=self.build(&[],m){return Result::Create(album)} let mut result = Result::Stay;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return Result::Cancel;
         }
