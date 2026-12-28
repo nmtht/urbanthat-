@@ -244,6 +244,9 @@ impl Planning{
     }
 }
 #[derive(Component)]pub struct PlanMesh;
+#[derive(Component)]pub struct TransportPart;
+#[derive(Component)]pub struct ZonePart;
+#[path="spans.rs"] mod spans;
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 struct BuildingRecord{key:u64,owner:Option<u64>,footprint:Polygon<f64>,height:f32,floor:f32,count:usize,kind:u8,imported:bool}
 fn building_key(p:&Polygon<f64>,imported:bool)->u64{
@@ -572,7 +575,7 @@ fn sweep_section(a:Vec2,dir:Vec2,len:f32,steps:usize,offset:f32,width:f32,bottom
     }
     Some(Mesh::new(PrimitiveTopology::TriangleList,RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,pos).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL,norm).with_inserted_indices(Indices::U32(indices)))
 }
-fn spawn_section(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,a:Vec2,dir:Vec2,len:f32,steps:usize,offset:f32,width:f32,bottom:f32,top:f32,h:impl Fn(f32)->f32){if let Some(mesh)=sweep_section(a,dir,len,steps,offset,width,bottom,top,h){c.spawn((PlanMesh,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
+fn spawn_section(c:&mut Commands,m:&mut Assets<Mesh>,mat:&Handle<StandardMaterial>,a:Vec2,dir:Vec2,len:f32,steps:usize,offset:f32,width:f32,bottom:f32,top:f32,h:impl Fn(f32)->f32){if let Some(mesh)=sweep_section(a,dir,len,steps,offset,width,bottom,top,h){c.spawn((PlanMesh,TransportPart,Mesh3d(m.add(mesh)),MeshMaterial3d(mat.clone())));}}
 fn ramp_height(t:f32,len:f32,ramp:f32,height:f32)->f32{
     let u=(t.min(len-t)/ramp.max(0.1)).clamp(0.,1.);height*u*u*(3.-2.*u)
 }
@@ -1343,7 +1346,8 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     }
     for s in &plan.structures{if s.kind!=PlanTool::Tunnel{obstacles.push(corridor(s.a,s.b,s.profile.total()/2.+1.));}}
     let asphalt=material(&mut a,[0.25,0.27,0.29],0.94);let paint=material(&mut a,[0.93,0.91,0.82],0.8);let green=material(&mut a,if streets.season==3{[0.79,0.82,0.83]}else if streets.season==2{[0.47,0.41,0.26]}else{[0.33,0.48,0.26]},0.97);
-    let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.36,0.40,0.43],0.4);
+    let asphalt_surface=a.add(library.material(&env.visual,0,streets.quality,[0.25,0.27,0.29],0.94));let grass_surface=if streets.season==3{green.clone()}else{a.add(library.material(&env.visual,2,streets.quality,[0.33,0.48,0.26],0.97))};let roof=material(&mut a,[0.34,0.35,0.37],0.9);let steel=material(&mut a,[0.22,0.31,0.35],0.4);
+    let lamp=a.add(StandardMaterial{base_color:Color::srgb(0.94,0.91,0.8),emissive:LinearRgba::new(3.,2.4,1.6,1.),..default()});
     let mut kit=landscape::Kit::new(&mut m,&mut a,&env.visual,streets.quality,streets.season);
     let gravel=a.add(library.material(&env.visual,1,streets.quality,[0.84,0.79,0.65],0.95));
     let mut parking_paint = BoxBatch::default();
@@ -1413,14 +1417,14 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             for (off,w,lo,hi) in [(0.,width,-0.35,0.),(-width/2.,0.24,0.,clearance),
                 (width/2.,0.24,0.,clearance),(0.,width,clearance,clearance+0.3)]{
                 if let Some(mesh)=sweep_section(s.a,dir,len,steps,off,w,lo,hi,h){
-                    c.spawn((PlanMesh,projection::PortalAxis(s.a,s.b),Mesh3d(m.add(mesh)),MeshMaterial3d(shell.clone())));
+                    c.spawn((PlanMesh,TransportPart,projection::PortalAxis(s.a,s.b),Mesh3d(m.add(mesh)),MeshMaterial3d(shell.clone())));
                 }
             }
             if plan.show_tunnels{
                 let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
                 for (i,p) in [s.a,s.b].into_iter().enumerate(){let v=if i==0{dir}else{-dir};let q=p+v*1.5;
-                    c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(width,0.35,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,clearance,q.y).with_rotation(rot)));
-                    for side in [-1.,1.]{let q=q+n*side*(width/2.);c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.35,clearance,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,clearance/2.,q.y).with_rotation(rot)));}
+                    c.spawn((PlanMesh,TransportPart,Mesh3d(m.add(Cuboid::new(width,0.35,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,clearance,q.y).with_rotation(rot)));
+                    for side in [-1.,1.]{let q=q+n*side*(width/2.);c.spawn((PlanMesh,TransportPart,Mesh3d(m.add(Cuboid::new(0.35,clearance,2.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,clearance/2.,q.y).with_rotation(rot)));}
                 }
                 spawn_section(&mut c,&mut m,&shell,s.a,dir,len,steps,0.,width,0.20,0.22,|_|0.);
             }
@@ -1430,6 +1434,21 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         }
         metrics.elevated+=clipped_length(s.a,s.b,boundary.as_ref());let steps=(len/if streets.quality==0{5.}else if streets.quality==1{2.5}else{1.25}).ceil().clamp(16.,400.) as usize;
         let top=|t:f32|h(t)+0.12;
+        spans::build(&mut c,&unit_box,&steel,&roof,&lamp,s,joins,streets.quality);
+        if s.raised(){
+            for start in [0.,len*0.65]{
+                let segment=|t:f32|top(t+start);
+                let a0=s.a+dir*start;
+                spawn_section(&mut c,&mut m,&roof,a0,dir,len*0.35,steps,0.,width,-s.deck,0.,segment);
+                spawn_section(&mut c,&mut m,&asphalt,a0,dir,len*0.35,steps,0.,width,0.,0.07,segment);
+                for side in [-1.,1.]{
+                    let walk=s.profile.sidewalk;
+                    if walk>0.{spawn_section(&mut c,&mut m,&roof,a0,dir,len*0.35,steps,side*(width-walk)/2.,walk,0.,0.18,segment);}
+                    spawn_section(&mut c,&mut m,&steel,a0,dir,len*0.35,steps,side*(width/2.-0.16),0.18,0.1,1.1,segment);
+                }
+            }
+            obstacles.push(corridor(s.a,s.b,width/2.+1.));continue
+        }
         spawn_section(&mut c,&mut m,&roof,s.a,dir,len,steps,0.,width,-s.deck,0.,top);
         let core=s.profile.core()/2.;let p=&s.profile;
         if core>0. {spawn_section(&mut c,&mut m,&asphalt,s.a,dir,len,steps,0.,core*2.,0.,0.07,top);}
@@ -1451,6 +1470,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let mut t=3.;while t+2.<len-3.{for lane in 1..p.lanes{let o=lane as f32*p.lane_width-p.lanes as f32*p.lane_width/2.;if p.rail>0&&o.abs()<p.rail_width()/2.{continue}spawn_section(&mut c,&mut m,&paint,s.a+dir*t,dir,2.,2,o,0.11,0.071,0.084,|x|top(t+x));}t+=7.;}
         let bays=(len/s.span.max(6.)).ceil().clamp(2.,512.) as usize;
         for i in 1..bays {
+            if !matches!(s.style,0|2){break}
             let t=len*i as f32/bays as f32;
             let height=h(t)+0.12-s.deck;
             if height<1. {continue}
@@ -1459,7 +1479,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             let cap=(height*0.25).min(0.65);
             let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));
             let head=if s.kind==PlanTool::Viaduct{width*0.84}else{width*0.68};
-            c.spawn((PlanMesh,Mesh3d(unit_box.clone()),MeshMaterial3d(roof.clone()),
+            c.spawn((PlanMesh,TransportPart,Mesh3d(unit_box.clone()),MeshMaterial3d(roof.clone()),
                 Transform::from_xyz(q.x,height-cap/2.,q.y).with_rotation(rot)
                     .with_scale(Vec3::new(head,cap,s.pier_width+0.5))));
             let paired=s.kind==PlanTool::Viaduct && width>9.;
@@ -1469,37 +1489,6 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
                     box_at(&mut c,&unit_box,&roof,Vec3::new(p.x,(height-cap)/2.,p.y),
                         Vec3::new(s.pier_width,height-cap,s.pier_width));
                 }
-            }
-        }
-        if s.style==1&&streets.quality>0{
-            // Paired pylons and fan stays outside the traffic envelope.
-            for station in [0.34,0.66]{
-                for side in [-1.,1.]{
-                    let edge=n*side*(width/2.+0.25);
-                    let q=s.a+dir*(len*station)+edge;
-                    let base=h(len*station)+0.12;
-                    let rise=(len*0.14).clamp(5.,40.);
-                    let top=Vec3::new(q.x,base+rise,q.y);
-                    box_at(&mut c,&unit_box,&roof,Vec3::new(q.x,base+rise/2.,q.y),Vec3::new(0.8,rise,0.8));
-                    for f in [-0.15,-0.10,-0.05,0.05,0.10,0.15]{
-                        let t=len*(station+f);
-                        let p=s.a+dir*t+edge;
-                        let end=Vec3::new(p.x,h(t)+0.12,p.y);
-                        let v=top-end;
-                        c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.1,0.1,v.length()))),
-                            MeshMaterial3d(steel.clone()),Transform::from_translation((top+end)/2.)
-                                .with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));
-                    }
-                }
-            }
-        }
-        if s.style==2&&streets.quality>0{
-            // Two side trusses with alternating diagonal members and top chords.
-            let cells=(len/12.).ceil().clamp(2.,80.) as usize;
-            for side in [-1.,1.]{
-                let edge=n*side*(width/2.-0.25);
-                let pt=|t:f32,top:bool|{let p=s.a+dir*t+edge;Vec3::new(p.x,h(t)+0.12+if top{4.5}else{0.25},p.y)};
-                for i in 0..cells{let t0=len*i as f32/cells as f32;let t1=len*(i+1) as f32/cells as f32;for (a0,b0) in [(pt(t0,true),pt(t1,true)),(pt(t0,false),pt(t0,true)),(pt(t0,i%2==0),pt(t1,i%2!=0))]{let v=b0-a0;c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new(0.22,0.22,v.length()))),MeshMaterial3d(roof.clone()),Transform::from_translation((a0+b0)/2.).with_rotation(Quat::from_rotation_arc(Vec3::Z,v.normalize_or_zero()))));}}
             }
         }
         obstacles.push(corridor(s.a,s.b,width/2.+1.));
@@ -2269,4 +2258,24 @@ impl Structure{
         let base=if t<len/2.{joins[0]}else{joins[1]};
         base+ramp_height(t,len,ramp,self.height-base)
     }
+}
+
+#[test]
+fn continuous_road_spans(){
+    let mut p=Planning::default();
+    let streets=StreetEditor::default();
+    for (a,b,style) in [(0.,100.,0),(100.,220.,1)]{
+        p.tool=PlanTool::Bridge;
+        p.bridge_style=style;
+        p.draft=vec![Vec2::X*a,Vec2::X*b];
+        complete(&mut p,&streets);
+    }
+    let a=&p.structures[0];let b=&p.structures[1];
+    let h=a.level(100.,a.joins(&p.structures));
+    assert!(h>0. && h==b.level(0.,b.joins(&p.structures)));
+    let g=build_network(&[],&[(a.a,a.b),(b.a,b.b)],&[]);
+    assert_eq!(g.drive(&streets,0,2).unwrap().2.len(),2);
+    p.structures[0].style=8;
+    assert!(p.structures[0].raised());
+    assert!(p.snapshot().validate().is_ok());
 }
