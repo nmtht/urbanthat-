@@ -121,7 +121,7 @@ pub fn closest(p:Vec2,a:Vec2,b:Vec2)->Vec2{let d=b-a;a+d*((p-a).dot(d)/d.length_
 impl StreetEditor{
     pub fn junctions_inside(&self,region:Option<&geo::Polygon<f64>>)->usize{
         use geo::Intersects;
-        if let Some(p)=region{self.junction_points.iter().filter(|v|p.intersects(&geo::Point::new(v.x as f64,v.y as f64))).count()}else{self.junction_count}
+        if let Some(p)=region{self.junction_points.iter().chain(self.rings.iter().map(|r|&r.center)).filter(|v|p.intersects(&geo::Point::new(v.x as f64,v.y as f64))).count()}else{self.junction_count}
     }
     pub fn snap_point(&self,p:Vec2,skip:Option<usize>,edges:bool)->Vec2{
         self.snap_candidate(p,skip,edges).0

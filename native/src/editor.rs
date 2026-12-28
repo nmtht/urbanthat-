@@ -460,7 +460,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                     ui.monospace(format!("X {:.1}   Z {:.1}   ΔH {:.2} m",p.x,p.y,state.elevation(p)));
                 }
             }
-            ui.separator();ui.small(format!("{} streets",streets.streets.len()));
+            ui.separator();ui.small(format!("{} road sections",streets.streets.len()+plan.section_count()));
             if narrow {
                 let name = std::path::Path::new(&project.path).file_stem()
                     .and_then(|s| s.to_str()).unwrap_or("Untitled");

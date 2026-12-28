@@ -116,7 +116,7 @@ impl Planning {
         let count = match d {
             Architecture => self.buildings.len(),
             Zones => self.zones.len(),
-            Streets => streets.streets.len(),
+            Streets => streets.streets.len()+self.structures.len(),
             _ => return,
         };
         if count == 0 {
@@ -157,6 +157,12 @@ impl Planning {
                                     z.spec.caption
                                 ),
                             )
+                        }
+                        Streets if i>=streets.streets.len()=>{
+                            let j=i-streets.streets.len();
+                            let s=&self.structures[j];
+                            let label=match s.kind{PlanTool::Tunnel=>"Tunnel",PlanTool::Viaduct=>"Viaduct",_=>"Bridge"};
+                            (Pick::Structure(j),format!("{} {} · {:.0} m",label,j+1,s.a.distance(s.b)))
                         }
                         _ => (Pick::Street(i), streets.streets[i].name.clone()),
                     };

@@ -210,6 +210,20 @@ impl Planning{
             for k in [0,last]{for j in 0..2{if old[j]!=new[j] && street.points[k].distance(old[j])<0.35{if self.locked.contains(&street.id){self.notice="A connected street is locked".into();return}street.points[k]=new[j];changed=true;break}}}
         }
         if modified.iter().any(|r|r.points.windows(2).any(|w|w[0].distance(w[1])<0.15)){self.notice="Move would collapse a connected street segment.".into();return}
+        let mut spans=self.structures.clone();
+        for (i,s) in spans.iter_mut().enumerate(){
+            if i==index{continue}
+            for p in [&mut s.a,&mut s.b]{
+                for j in 0..2{
+                    if old[j]!=new[j] && p.distance(old[j])<0.35{
+                        if self.locked.contains(&s.id){self.notice="A connected span is locked.".into();return}
+                        *p=new[j];break
+                    }
+                }
+            }
+            if s.a.distance(s.b)<10.{self.notice="Move would collapse the next span.".into();return}
+        }
+        self.structures=spans;
         if changed{streets.checkpoint();streets.streets=modified;streets.dirty=true;}
         self.structures[index].a=start;self.structures[index].b=end;self.dirty=true;
     }
@@ -292,7 +306,7 @@ fn ray_triangle(origin:Vec3,dir:Vec3,a:Vec3,b:Vec3,c:Vec3)->Option<f32>{
     let q=(origin-a).cross(e);let v=dir.dot(q)/det;if v<0.||u+v>1.{return None}
     let t=f.dot(q)/det;if t>=0.{Some(t)}else{None}
 }
-fn pick_elevated(origin:Vec3,ray:Vec3,plan:&Planning,import:&ImportState)->Option<Pick>{if plan.layer_mask&2==0{return None}
+fn pick_elevated(origin:Vec3,ray:Vec3,plan:&Planning,import:&ImportState)->Option<Pick>{if plan.layer_mask&1==0{return None}
     let mut best=None;let mut distance=f32::INFINITY;
     for (i,s) in plan.structures.iter().enumerate(){if s.kind==PlanTool::Tunnel{continue}
         let len=s.a.distance(s.b);if len<1.{continue}let dir=(s.b-s.a)/len;let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total()/2.;
@@ -309,7 +323,7 @@ fn pick_elevated(origin:Vec3,ray:Vec3,plan:&Planning,import:&ImportState)->Optio
 }
 fn pick_object(p:Vec2,plan:&Planning,streets:&StreetEditor)->Option<Pick>{
     let point=geo::Point::new(p.x as f64,p.y as f64);
-    if plan.layer_mask&2!=0{if let Some((i,_))=plan.stops.iter().enumerate().find(|(_,s)|stop_location(s.p,s.mode,streets).is_some_and(|(q,_)|q.distance(p)<4.)){return Some(Pick::Stop(i))}
+    if plan.layer_mask&1!=0{if let Some((i,_))=plan.stops.iter().enumerate().find(|(_,s)|stop_location(s.p,s.mode,streets).is_some_and(|(q,_)|q.distance(p)<4.)){return Some(Pick::Stop(i))}
     if let Some((i,_))=plan.structures.iter().enumerate().filter(|(_,s)|s.kind!=PlanTool::Tunnel||plan.show_tunnels).filter(|(_,s)|super::streets::closest(p,s.a,s.b).distance(p)<s.profile.total()/2.+2.).min_by(|(_,a),(_,b)|super::streets::closest(p,a.a,a.b).distance(p).total_cmp(&super::streets::closest(p,b.a,b.b).distance(p))){return Some(Pick::Structure(i))}}
     if plan.layer_mask&1!=0{if let Some(i)=super::streets::select(p,&streets.streets){return Some(Pick::Street(i))}}
     if plan.layer_mask&4!=0{if let Some(b)=plan.buildings.iter().rev().find(|b|b.footprint.intersects(&point)){return Some(Pick::Building(b.key))}}
@@ -1408,7 +1422,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     }
     for s in &plan.structures{
         metrics.structure_links+=[s.a,s.b].into_iter().filter(|p|streets.streets.iter().any(|r|r.layer==0&&r.points.windows(2).any(|w|super::streets::closest(*p,w[0],w[1]).distance(*p)<0.35))).count();
-        let d=s.b-s.a;let len=d.length();if len<1.{continue}let dir=d.normalize_or_zero();let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total();let sign=if s.kind==PlanTool::Tunnel{-1.}else{1.};let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);let joins=s.joins(&plan.structures);let h=|t:f32|s.level(t,joins);
+        let d=s.b-s.a;let len=d.length();if len<1.{continue}let dir=d.normalize_or_zero();let n=Vec2::new(-dir.y,dir.x);let width=s.profile.total();let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);let joins=s.joins(&plan.structures);let h=|t:f32|s.level(t,joins);
         if s.kind==PlanTool::Tunnel{
             metrics.tunnel+=clipped_length(s.a,s.b,boundary.as_ref());
             // Underground physical alignment with a schematic surface overlay. Terrain portals are not excavated.
@@ -1741,12 +1755,13 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             network.modes.insert(idx,if s.raised(){[false,false]}else{flags(&s.profile)});
             let len=s.a.distance(s.b);
             let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);
+            let joined=s.joins(&plan.structures);
             let step=len/64.;
             let delta=import.as_ref().map_or(0.,|data|data.elevation(s.b)-data.elevation(s.a));
             edge.length=(1..=64).map(|k|{
                 let h=|i:i32|{
                     let u=i as f32/64.;
-                    let offset=s.level(step*i as f32,s.joins(&plan.structures));
+                    let offset=s.level(step*i as f32,joined);
                     if s.kind==PlanTool::Tunnel{u*delta+offset}
                     else{offset+import.as_ref().map_or(0.,|data|data.elevation(s.a.lerp(s.b,u)))}
                 };
@@ -2226,6 +2241,7 @@ impl Planning {
 
 const BRIDGE_TYPES:[&str;8]=["Girder","Cable stayed","Steel through truss","Deck arch","Tied arch","Suspension","Cantilever","Bascule"];
 impl Planning{
+    pub fn section_count(&self)->usize{self.structures.len()}
     pub fn drawing_deck(&self)->bool{matches!(self.tool,PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel)}
     pub fn road_alignment(&mut self,ui:&mut egui::Ui,streets:&mut StreetEditor){
         let mut choice=self.tool;
@@ -2277,6 +2293,9 @@ fn continuous_road_spans(){
     assert!(h>0. && h==b.level(0.,b.joins(&p.structures)));
     let g=build_network(&[],&[(a.a,a.b),(b.a,b.b)],&[]);
     assert_eq!(g.drive(&streets,0,2).unwrap().2.len(),2);
+    let mut streets=streets;
+    p.move_structure(0,Vec2::ZERO,Vec2::X*110.,&mut streets);
+    assert_eq!(p.structures[1].a,Vec2::X*110.);
     p.structures[0].style=8;
     assert!(p.structures[0].raised());
     assert!(p.snapshot().validate().is_ok());

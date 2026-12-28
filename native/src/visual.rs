@@ -103,9 +103,9 @@ pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibra
 }
 #[derive(Component)]pub struct BuildingVisual;
 #[derive(Component)]pub struct TreeSite(pub Vec2);
-pub fn apply_layers(atlas:Res<Atlas>,plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>,Has<Massing>,Has<FacadeSurface>,Has<StreetDetail>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
+pub fn apply_layers(atlas:Res<Atlas>,plan:Res<Planning>,orbit:Res<Orbit>,streets:Res<StreetEditor>,cam:Query<&Transform,With<Camera3d>>,mut meshes:Query<(&mut Visibility,Option<&DetailLod>,Option<&StreetMesh>,Option<&PlanMesh>,Option<&BuildingVisual>,Option<&GroundSurface>,Option<&TreeSite>,Has<Massing>,Has<FacadeSurface>,Has<StreetDetail>,Has<TransportPart>),Or<(With<StreetMesh>,With<PlanMesh>,With<GroundSurface>)>>){
     let Ok(cam)=cam.get_single()else{return};let position=orbit.lod_eye(cam);
-    for (mut v,lod,street,planning,building,ground,tree,mass,facade,markings) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some(){1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
+    for (mut v,lod,street,planning,building,ground,tree,mass,facade,markings,transport) in &mut meshes{let bit=if building.is_some(){4}else if street.is_some()||transport{1}else if ground.is_some(){8}else if planning.is_some(){2}else{0};
         let scale_visible=match atlas.scale{
             Scale::Street=>!mass,
             Scale::District=>!facade&&!markings&&lod.is_none()&&tree.is_none(),

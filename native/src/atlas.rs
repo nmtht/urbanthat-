@@ -432,10 +432,18 @@ impl Atlas {
                 }
             }
         }
-        if visible(2) {
+        if visible(1) {
             for s in &plan.structures {
                 if !plan.layers.visible(s.id){continue}
                 if s.kind != PlanTool::Tunnel || plan.show_tunnels {
+                    if s.raised(){
+                        for (a,b) in [(s.a,s.a.lerp(s.b,0.35)),(s.b,s.a.lerp(s.b,0.65))]{
+                            path(&[a,b],6.,PAPER,false);
+                            path(&[a,b],3.,if roads{INK}else{Ink::from_gray(188)},false);
+                            paint.circle_filled(project(b),3.5,if roads{Ink::from_rgb(207,77,39)}else{Ink::from_gray(180)});
+                        }
+                        continue
+                    }
                     path(&[s.a, s.b], 6., PAPER, false);
                     path(
                         &[s.a, s.b],
@@ -465,7 +473,7 @@ impl Atlas {
         if theme == Theme::Figure && visible(4) {
             rows.push(("Buildings", INK));
         }
-        if visible(2) {
+        if visible(1) {
             if roads && !plan.stops.is_empty()
                 && !self.style.hide_icons
                 && theme != Theme::Figure
@@ -502,14 +510,14 @@ impl Atlas {
                 paint: &paint,
                 taken: reserved,
             };
-            if visible(2) {
-                if roads && !self.style.hide_icons && theme != Theme::Figure {
+            if visible(1) || visible(2) {
+                if visible(1) && roads && !self.style.hide_icons && theme != Theme::Figure {
                     for stop in &plan.stops {
                         if !plan.layers.visible(stop.id){continue}
                         labels.transit(project(stop.p), stop.mode);
                     }
                 }
-                for &(i, q, area) in self.anchors.iter().filter(|_|zones) {
+                for &(i, q, area) in self.anchors.iter().filter(|_|zones && visible(2)) {
                     let p = project(q);
                     if area * (px as f64).powi(2) >= 1800. && clip.contains(p) {
                         if let Some(z) = plan.zones.get(i) {
