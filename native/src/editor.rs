@@ -366,6 +366,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
         return;
     }
+    if !book.open&&plan.metrics.zones.len()>0{
+        plan.demo_districts();book.demo();
+    }
     state.publishing=book.open;
     if book.render_step(ctx,&mut state,&mut atlas,&mut orbit,&mut studio,&env,&mut streets,&mut plan,&mut views,&mut commands){return}
     if book.open {
