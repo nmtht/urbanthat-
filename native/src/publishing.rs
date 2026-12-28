@@ -217,7 +217,13 @@ impl Panel {
                 .show(ctx, &books[self.album], &state.views, self.page);
             return;
         }
-        let editing = ctx.wants_keyboard_input() || project.open;
+        if self.render.jobs.is_empty()&&!books.is_empty(){
+ assert!(!self.render.failed);
+ assert!(state.views.frames().count()>=2);
+ output::demo(&books[self.album],&state.views);
+ std::process::exit(0);
+ }
+ let editing = ctx.wants_keyboard_input() || project.open;
         if !editing {
             ctx.input_mut(|i| {
                 use egui::{Key, Modifiers};
@@ -1005,3 +1011,5 @@ impl Panel{
         true
     }
 }
+
+impl Panel{pub fn demo(&mut self){self.open=true;self.draft=Some(Default::default());}}

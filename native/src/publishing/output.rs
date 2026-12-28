@@ -714,3 +714,8 @@ mod atlas_test{
         if std::env::var_os("UT_QA_ATLAS").is_none(){fs::remove_dir_all(dir).unwrap();}
     }
 }
+
+pub(super) fn demo(a:&Album,b:&Book){
+ let s=Settings{pdf:true,svg:false,png:true,dpi:90,selected:a.pages.iter().map(|p|p.id).collect(),folder:"samples".into()};
+ s.write(a,b,Path::new("samples")).unwrap();
+}
