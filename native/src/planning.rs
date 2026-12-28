@@ -1365,7 +1365,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         let entry = plan.parking_entrances.get(&plan.parking_ids[lot]).copied();
         let mut connections = Vec::new();
         for part in &net.0 {
-            transport_flat(&mut c,&mut m,part,0.07,)&asphalt_surface);
+            transport_flat(&mut c,&mut m,part,0.07,&asphalt_surface);
             metrics.parking_area += part.unsigned_area();
             let access = bounds(part).and_then(|(lo,hi)| {
                 let center = (lo+hi)*0.5;
@@ -1380,7 +1380,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             counts[1] += layout.stalls.iter().filter(|stall| stall.accessible).count();
             let (drive,paths) = parking_connections(&layout, &streets, &blockers, plan.road_cache.len(), entry, boundary.as_ref());
             if let Some((strip,street,edges)) = drive {
-                transport_flat(&mut c,&mut m,&strip,0.073,)&asphalt_surface);
+                transport_flat(&mut c,&mut m,&strip,0.073,&asphalt_surface);
                 if let Some((a,b))=edges.first(){check.drive_length+=a.distance(*b);check.exits+=1;}
                 access_axes.extend(edges);
                 connections.push(strip);
@@ -1497,7 +1497,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     }
     for stop in &plan.stops{
         let Some((q,dir))=stop_location(stop.p,stop.mode,&streets)else{continue};if boundary.as_ref().is_none_or(|b|b.contains(&geo::Point::new(q.x as f64,q.y as f64))){metrics.stops+=1;}
-        let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let n=Vec2::new(-dir.y,dir.x);let half_width=match stop.mode{2=>0.75,3=>1.0,_=>1.5};let platform=poly(&[q-dir*half-n*half_width,q+dir*half-n*half_width,q+dir*half+n*half_width,q-dir*half+n*half_width]);transport_flat(&mut c,&mut m,&platform,0.18,)&paint);
+        let half=match stop.mode{0=>5.,1=>9.,2=>15.,_=>24.};let n=Vec2::new(-dir.y,dir.x);let half_width=match stop.mode{2=>0.75,3=>1.0,_=>1.5};let platform=poly(&[q-dir*half-n*half_width,q+dir*half-n*half_width,q+dir*half+n*half_width,q-dir*half+n*half_width]);transport_flat(&mut c,&mut m,&platform,0.18,&paint);
         if streets.quality>0&&stop.shelter{for x in [-3.5,3.5]{let p=q+dir*x+n*(half_width*0.6);box_at(&mut c,&unit_box,&roof,Vec3::new(p.x,1.45,p.y),Vec3::new(0.12,2.9,0.12));}c.spawn((PlanMesh,Mesh3d(m.add(Cuboid::new((2.*half_width-0.1).max(0.5),0.16,8.))),MeshMaterial3d(roof.clone()),Transform::from_xyz(q.x,2.9,q.y).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))));}
         if streets.quality==2&&stop.shelter{let center=Vec3::new(q.x,0.,q.y);let bench=q-n*half_width*0.45;let rot=Quat::from_rotation_y(dir.x.atan2(dir.y));c.spawn((PlanMesh,DetailLod::near(center,180.),Mesh3d(m.add(Cuboid::new(0.45,0.12,3.2))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bench.x,0.65,bench.y).with_rotation(rot)));let bin=q+dir*3.;c.spawn((PlanMesh,DetailLod::near(center,160.),Mesh3d(m.add(Cylinder::new(0.24,0.8))),MeshMaterial3d(steel.clone()),Transform::from_xyz(bin.x,0.58,bin.y)));}
         if streets.quality>0 {let pole=q-dir*(half-1.);box_at(&mut c,&unit_box,&paint,Vec3::new(pole.x,1.3,pole.y),Vec3::new(0.12,2.6,0.12));}
