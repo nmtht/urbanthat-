@@ -519,6 +519,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory {
             let editing=atlas.browser.editing();
+            if ui.selectable_label(plan.district_ui.open,"Districts & landscape").clicked(){
+                plan.district_ui.open=!plan.district_ui.open;
+                atlas.browser.set_editing(false);atlas.locked=Some(Scale::Plan);plan.enter(&mut streets,desk);return
+            }
+            if plan.district_ui.open{ui.small("Design districts, green corridors and water systems in the inspector.");return}
             ui.horizontal(|ui|{
                 if ui.selectable_label(!editing,"Explore").clicked() && editing {
                     atlas.browser.set_editing(false);
@@ -586,7 +591,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if let Some(action)=command{
         use Action::*;
         let next=action.target(atlas.desk);
-        if atlas.desk==Desk::Territory && action.territory_tool(){
+        if atlas.desk==Desk::Territory && action.territory_tool(){plan.district_ui.open=false;
             atlas.browser.set_editing(true);
         }
         if atlas.desk==Desk::Territory && next!=Desk::Territory{
@@ -672,6 +677,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.weak(if report { "Reports" } else { "Properties" });
         });
         ui.separator();
+        if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit));return}
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
         if desk==Desk::Territory {
             ui.horizontal(|ui|{
@@ -771,6 +777,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
+    if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}

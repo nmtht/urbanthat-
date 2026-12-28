@@ -602,6 +602,7 @@ impl Atlas {
             paint.circle_filled(project(p), 3., ACCENT);
         }
         if self.desk==Desk::Analytics && plan.stats_tab>=3{plan.analysis.draw(&paint,project);}
+        if self.desk==Desk::Territory{plan.draw_districts(&paint,project,px);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();
