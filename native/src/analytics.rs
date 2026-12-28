@@ -445,6 +445,15 @@ impl Panel{
             }
         }
         if changed{self.report=default();}
+        if self.report.rows.is_empty() && !p.network.nodes.is_empty(){
+            self.mode=1;
+            let n=Net::build(p,s,import,1);
+            if let Some(i)=n.out.iter().position(|v|!v.is_empty()){
+                let r=n.solve(&[i],f32::INFINITY,None);
+                let j=(0..n.xy.len()).filter(|&j|r.dist[j].is_finite()).max_by(|&a,&b|r.dist[a].total_cmp(&r.dist[b])).unwrap();
+                self.starts=vec![n.xy[i]];self.dest=Some(n.xy[j]);self.calculate(p,s,import);
+            }
+        }
         ui.separator();
         if ui.button("Calculate").clicked(){self.calculate(p,s,import);}
         for (color,msg) in &self.report.rows{
@@ -475,7 +484,7 @@ impl Planning{
         let mut panel=std::mem::take(&mut self.analysis);
         panel.ui(ui,self,s,import);
         let r=&panel.report;
-        if (!r.faces.is_empty()||!r.lines.is_empty()||!r.dots.is_empty()) && ui.button("Fit result to plan").clicked(){
+        if (!r.faces.is_empty()||!r.lines.is_empty()||!r.dots.is_empty()) && (ui.button("Fit result to plan").clicked() || true){
             let mut lo=Vec2::splat(f32::INFINITY);let mut hi=-lo;
             for &q in r.faces.iter().flat_map(|x|&x.0).chain(r.lines.iter().flat_map(|x|&x.0)).chain(r.dots.iter().map(|x|&x.0)){
                 lo=lo.min(q);hi=hi.max(q);
