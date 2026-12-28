@@ -2386,3 +2386,18 @@ fn atlas_boundary_clips_crossing_roads_and_excludes_remote_objects(){
     p.boundary.clear();
     assert_eq!(p.sheet_scene(&s,&default()).stops.len(),1);
 }
+
+impl Planning{
+ pub fn demo_districts(&mut self){
+ use districts::*;
+ for (kind,name,points) in [
+ (Kind::District,"Central",vec![(-110.,-80.),(-25.,-80.),(-25.,60.),(-110.,60.)]),
+ (Kind::Park,"Park",vec![(30.,40.),(90.,40.),(80.,70.),(10.,70.)]),
+ (Kind::Greenway,"Green loop",vec![(-120.,60.),(0.,75.),(64.,60.)]),
+ (Kind::Stream,"River",vec![(-125.,-65.),(30.,-70.),(110.,-50.)]),
+ (Kind::Axis,"East",vec![(-120.,0.),(0.,0.),(120.,-20.)]),
+ (Kind::Hub,"Centre",vec![(0.,0.)])]{
+ self.districts.push(Feature{points:points.iter().map(|&(x,y)|Vec2::new(x,y)).collect(),kind,name:name.into(),width:4.,spec:default()});
+ }
+ }
+}
