@@ -186,7 +186,7 @@ mod tests {
     }
     #[test]
     fn footprint_rollup_and_rules() {
-        let o = Object::read(&serde_json::json!({"properties":{"name":"Атлас"},"geometry":{"type":"Polygon","coordinates":[[[-0.001,0.],[0.,0.],[0.,0.001],[-0.001,0.001],[-0.001,0.]]]}}),0,[0.,0.]).unwrap();
+        let o = Object::read(&serde_json::json!({"properties":{"name":"Atlas"},"geometry":{"type":"Polygon","coordinates":[[[-0.001,0.],[0.,0.],[0.,0.001],[-0.001,0.001],[-0.001,0.]]]}}),0,[0.,0.]).unwrap();
         let grid = Fabric::build([&o].into_iter(), "atl", "atlas", &BTreeMap::new());
         assert!(o.area > 0.);
         for (cells, step) in grid.levels.iter().zip(STEPS) {

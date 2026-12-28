@@ -155,10 +155,10 @@ mod tests {
     fn directional_totals_and_missing() {
         let rows = parse(include_str!("../examples/access.csv")).unwrap();
         let pairs = totals(&rows, 0);
-        assert_eq!(pairs[&("Парк", "Узел")].sum, 160.);
-        assert_eq!(pairs[&("Узел", "Парк")].sum, 55.);
-        assert_eq!(pairs[&("Школа", "Узел")].zero, 1);
-        assert_eq!(pairs[&("Школа", "Парк")].missing, 1);
+        assert_eq!(pairs[&("Park", "Hub")].sum, 160.);
+        assert_eq!(pairs[&("Hub", "Park")].sum, 55.);
+        assert_eq!(pairs[&("School", "Hub")].zero, 1);
+        assert_eq!(pairs[&("School", "Park")].missing, 1);
         assert_eq!(pairs.values().map(|p| p.sum).sum::<f64>(), 310.);
         assert!(totals(&[], 0).is_empty());
     }

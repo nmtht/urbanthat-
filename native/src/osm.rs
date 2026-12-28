@@ -118,6 +118,7 @@ fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
     let python = interpreter()?;
     *progress.lock().unwrap() = "Запуск ГИС…".into();
     let mut child = Command::new(python)
+        .env("PYTHONIOENCODING", "utf-8")
         .args(["-c", &script])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -139,8 +140,8 @@ fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
     let mut last = String::new();
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         last = line.map_err(|e| e.to_string())?;
-        if last.len() < 100 && !last.starts_with(['[', '{']) {
-            *progress.lock().unwrap() = last.clone()
+        if last.len() < 256 && !last.starts_with(['[', '{']) {
+            *progress.lock().unwrap() = layer_label(&last).to_owned()
         }
     }
     let exit = child.wait().map_err(|e| e.to_string())?;

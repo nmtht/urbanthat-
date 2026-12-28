@@ -10,6 +10,8 @@ OutputDir=..\dist
 OutputBaseFilename=UrbanThat-Setup
 ArchitecturesAllowed=x64compatible
 DisableProgramGroupPage=yes
+[Languages]
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "..\target\release\urbanthat-native.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"

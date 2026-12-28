@@ -31,7 +31,7 @@ pub(super) fn save(path: &Path, bytes: &[u8], replace: bool) -> Result<(), Strin
 }
 
 fn folder() -> PathBuf {
-    default_path().with_file_name("Восстановление")
+    default_path().with_file_name("Recovery")
 }
 
 pub(super) fn recoveries() -> Vec<PathBuf> {

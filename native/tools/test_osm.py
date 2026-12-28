@@ -66,7 +66,7 @@ def check_site_map(tmp):
         try:
             osm.SiteMap(tmp,[47,53,48,54])
         except ValueError as exc:
-            assert "4.1" in str(exc)
+            assert "4,1" in str(exc)
         else:
             raise AssertionError("Oversized extract")
         assert req.call_count==1
@@ -95,7 +95,7 @@ def check_gateway(tmp):
             try:
                 osm.Download(tmp).get("unavailable")
             except ValueError as exc:
-                assert str(code) in str(exc) and "cached" in str(exc)
+                assert str(code) in str(exc) and "кеша" in str(exc)
             else:
                 raise AssertionError("Gateway error was swallowed")
             assert send.call_count==3
@@ -110,7 +110,7 @@ def check(tmp):
         try:
             osm.create(spec)
         except ValueError as exc:
-            assert "No OSM features" in str(exc)
+            assert "Нет объектов OSM" in str(exc)
         else:
             raise AssertionError("Unexpected empty package")
         assert not Path(spec["path"]).exists()

@@ -29,7 +29,7 @@ def build(root, paths, fallback, *, osm_sources=False):
             ds = gdal.Open(str(src))
             crs = ds.GetProjection() or fallback
             if not crs:
-                raise ValueError(f"{path}: specify --crs")
+                raise ValueError(f"{path}: задайте --crs")
             vrt = gdal.Warp("", ds, format="VRT", srcSRS=crs, dstSRS="EPSG:4326")
             x, dx, _, y, _, dy = vrt.GetGeoTransform()
             bounds = [x, x+dx*vrt.RasterXSize, y+dy*vrt.RasterYSize, y]
@@ -43,7 +43,7 @@ def build(root, paths, fallback, *, osm_sources=False):
             ref = layer.GetSpatialRef()
             if not ref:
                 if not fallback:
-                    raise ValueError(f"{path}: specify --crs, e.g. EPSG:4326 for lon/lat")
+                    raise ValueError(f"{path}: задайте --crs, например EPSG:4326 для долготы и широты")
                 ref = osr.SpatialReference()
                 ref.SetFromUserInput(fallback)
             ref.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -56,7 +56,7 @@ def build(root, paths, fallback, *, osm_sources=False):
             for f in layer:
                 g = f.GetGeometryRef()
                 if not g or g.IsEmpty() or not g.IsValid() or g.Transform(transform) != 0:
-                    raise ValueError(f"{path}: invalid geometry at FID {f.GetFID()}")
+                    raise ValueError(f"{path}: ошибка геометрии у FID {f.GetFID()}")
                 row = ogr.Feature(out.GetLayerDefn())
                 row.SetFrom(f)
                 row.SetFID(-1)
@@ -68,7 +68,7 @@ def build(root, paths, fallback, *, osm_sources=False):
                         places.append(dict(layer=idx,name=name,attrs=attrs,xy=[g.GetX(),g.GetY()]))
             out.CommitTransaction()
             if not out.GetFeatureCount():
-                raise ValueError(f"{path}: empty layer {layer.GetName()}")
+                raise ValueError(f"{path}: пустой слой {layer.GetName()}")
             # Portable WGS84 geometry for the native renderer. OSM packages
             # already carry normalized GeoJSON, so avoid duplicating them.
             if not osm_sources:
@@ -84,15 +84,15 @@ def build(root, paths, fallback, *, osm_sources=False):
             layers.append(dict(source=str(Path(src).relative_to(root)),name=layer.GetName(),bounds=out.GetExtent(),raster=False,
                                count=out.GetFeatureCount(),crs=ref.ExportToWkt()))
     if not layers:
-        raise ValueError("No spatial layers")
+        raise ValueError("Нет пространственных слоёв")
     west,east,south,north = [op(l["bounds"][i] for l in layers) for i,op in enumerate((min,max,min,max))]
     if not (-180 <= west <= east <= 180 and -89 <= south <= north <= 89):
-        raise ValueError("Check CRS and axis order")
+        raise ValueError("Проверьте систему координат и порядок осей")
     lat,lon = (north+south)/2,(east+west)/2
     mx,my = 111320*math.cos(math.radians(lat)),111132
     size = max(1000,(east-west)*mx,(north-south)*my)*1.08
     if size > 300000:
-        raise ValueError("Extent exceeds 300 km. Check CRS or split project")
+        raise ValueError("Размер больше 300 км. Проверьте систему координат или разделите проект")
     bounds = [lon-size/2/mx,lat-size/2/my,lon+size/2/mx,lat+size/2/my]
     png = gdal.GetDriverByName("PNG")
     mem = gdal.GetDriverByName("MEM")
