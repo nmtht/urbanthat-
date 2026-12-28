@@ -383,9 +383,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let mut show_territory=false;
     egui::TopBottomPanel::top("workspace_header").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
-            let logo = egui::RichText::new("urban that!")
-                .font(egui::FontId::new(26., egui::FontFamily::Name("brand".into())));
-            egui::menu::menu_custom_button(ui, egui::Button::image_and_text(design::brand(ui),logo).frame(false), |ui|{
+            let logo = design::brand(ui);
+            egui::menu::menu_custom_button(ui, egui::Button::image(logo).frame(false), |ui|{
                 ui.set_min_width(245.);
                 ui.small("FILE");
                 if ui.add(egui::Button::new("New project").shortcut_text(shortcut("N"))).clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}

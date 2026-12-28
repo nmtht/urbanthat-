@@ -282,7 +282,7 @@ pub fn preview_street(state:Res<StreetEditor>,plan:Res<Planning>,mut gizmos:Gizm
     if state.tool==Tool::Select{if let Some(i)=state.selected{let s=&state.streets[i];for w in s.points.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);}}}
     if state.tool==Tool::Vertex{if let Some(i)=state.selected{let s=&state.streets[i];for p in &s.points{let p=pos(*p);projection::line(&mut gizmos,&import,p-Vec3::X*0.8,p+Vec3::X*0.8,color);projection::line(&mut gizmos,&import,p-Vec3::Z*0.8,p+Vec3::Z*0.8,color);}for w in s.points.windows(2){projection::line(&mut gizmos,&import,pos(w[0]),pos(w[1]),color);}}}
 }
-pub fn solar(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>,lenses:Query<(&MeshMaterial3d<StandardMaterial>,Option<&ContextSource>),With<LampLens>>,mut mats:ResMut<Assets<StandardMaterial>>,plan:Res<Planning>,env:Res<Environment>){
+pub fn solar(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,time:Res<Time>,mut sun:Query<(&mut DirectionalLight,&mut Transform)>,mut lamps:Query<(Entity,&Transform,&mut PointLight),(With<StreetLight>,Without<DirectionalLight>)>,mut ambient:ResMut<AmbientLight>,mut clear:ResMut<ClearColor>,orbit:Res<Orbit>,lenses:Query<&MeshMaterial3d<StandardMaterial>,With<LampLens>>,mut mats:ResMut<Assets<StandardMaterial>>,plan:Res<Planning>,env:Res<Environment>){
     let diff=(state.hour-state.shown_hour+12.).rem_euclid(24.)-12.;
     state.shown_hour=(state.shown_hour+diff*(1.-(-time.delta_secs()*4.).exp())).rem_euclid(24.);
     let (angle,elevation)=solar_position(state.shown_hour,state.season);
@@ -296,8 +296,8 @@ pub fn solar(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,time:Res<Time>,mut 
         ambient.brightness=125.+day*430.;
         for (mut light,_) in &mut sun{light.illuminance*=0.56;}
     }
-    for (handle,source) in &lenses{if let Some(mat)=mats.get_mut(source.map_or(&handle.0,|s|&s.0)){let e=(1.-day)*4.;let glow=LinearRgba::new(e,e*0.79,e*0.55,1.);if mat.emissive!=glow{mat.emissive=glow;}}}
-    if matches!(atlas.edit_context(),Desk::Zones|Desk::Architecture)||atlas.scale!=Scale::Street||day>0.999||plan.layer_mask&1==0{for (_,_,mut l) in &mut lamps{if l.intensity!=0.{l.intensity=0.;}}return}
+    for handle in &lenses{if let Some(mat)=mats.get_mut(&handle.0){let e=(1.-day)*4.;let glow=LinearRgba::new(e,e*0.79,e*0.55,1.);if mat.emissive!=glow{mat.emissive=glow;}}}
+    if atlas.scale!=Scale::Street||day>0.999||plan.layer_mask&1==0{for (_,_,mut l) in &mut lamps{if l.intensity!=0.{l.intensity=0.;}}return}
     let mut ranked=lamps.iter_mut().map(|(e,t,_)|(e,t.translation.distance_squared(orbit.target))).collect::<Vec<_>>();ranked.sort_by(|a,b|a.1.total_cmp(&b.1));let active:std::collections::HashSet<_>=ranked.iter().take(match state.quality{0=>0,1=>48,_=>128}).map(|p|p.0).collect();
     for (e,_,mut l) in &mut lamps{l.intensity=if active.contains(&e){(1.-day)*36000.*state.night_gain}else{0.};}
 }

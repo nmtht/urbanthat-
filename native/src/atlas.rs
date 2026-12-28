@@ -284,11 +284,7 @@ impl Atlas {
             screen.center() + egui::vec2(v.x, v.y)
         };
         let (mode,opacity,interval)=import.link.relief();
-        let context=self.edit_context();
-        let focus=matches!(context,Desk::Streets|Desk::Zones|Desk::Architecture);
-        let roads=!focus||context==Desk::Streets;
-        let zones=!focus||context==Desk::Zones;
-        if !focus{
+        {
         self.relief.draw(&paint,import,mode,opacity,project);
         self.browser.paint(&paint,&import.link,import.origin,px,project,overlays,self.desk==Desk::Territory);
         if self.desk==Desk::Territory{self.browser.draw_sites(&paint,&import.link,orbit,project);}
@@ -306,7 +302,7 @@ impl Atlas {
                 let segment = pair.map(project);
                 if egui::Rect::from_two_pos(segment[0], segment[1]).intersects(clip) {
                     paint
-                        .line_segment(segment, Stroke::new(0.85_f32, if focus{Ink::from_gray(221)}else{Ink::from_rgb(214,221,202)}));
+                        .line_segment(segment, Stroke::new(0.85_f32, Ink::from_rgb(214,221,202)));
                 }
             }
         }
@@ -338,11 +334,7 @@ impl Atlas {
                 None if analysis && area.bit == 4 => Ink::from_black_alpha(38),
                 None => area.ink,
             };
-            let color=if focus{
-                if area.bit==4{if context==Desk::Architecture{area.ink}else{Ink::from_gray(198)}}
-                else if area.zone.is_some(){if zones{color}else{Ink::from_gray(231)}}
-                else if roads{area.ink}else{Ink::from_gray(215)}
-            }else{color};
+
             for &p in &area.points {
                 mesh.colored_vertex(project(p), color);
             }
@@ -373,7 +365,7 @@ impl Atlas {
             path(&ruler,2.5,Ink::from_rgb(240,110,15),false);
         }
         if visible(2) {
-            if zones {for (zi,z) in plan.zones.iter().enumerate() {
+            {for (zi,z) in plan.zones.iter().enumerate() {
                 if !plan.layers.visible(z.id){continue}
                 if let Some(m)=plan.metrics.zones.get(zi){
                     for line in &m.paths{
@@ -391,7 +383,7 @@ impl Atlas {
                 path(&z.poly, 1., PAPER, true);
             }
             }
-            if plan.layers.visible(plan.boundary_id){path(&plan.boundary, 1.8, if focus{Ink::from_gray(190)}else{ACCENT}, true);}
+            if plan.layers.visible(plan.boundary_id){path(&plan.boundary, 1.8, ACCENT, true);}
         }
         if visible(1) {
             let existing_ids=import.link.existing_ids();
@@ -415,7 +407,7 @@ impl Atlas {
                             if casing { w + 2. } else { w },
                             if casing {
                                 PAPER
-                            } else if !roads{Ink::from_gray(188)}else if theme == Theme::Figure {
+                            } else if theme == Theme::Figure {
                                 Ink::from_gray(211)
                             } else if analysis {
                                 Ink::from_gray(160)
@@ -439,8 +431,8 @@ impl Atlas {
                     if s.raised(){
                         for (a,b) in [(s.a,s.a.lerp(s.b,0.35)),(s.b,s.a.lerp(s.b,0.65))]{
                             path(&[a,b],6.,PAPER,false);
-                            path(&[a,b],3.,if roads{INK}else{Ink::from_gray(188)},false);
-                            paint.circle_filled(project(b),3.5,if roads{Ink::from_rgb(207,77,39)}else{Ink::from_gray(180)});
+                            path(&[a,b],3.,INK,false);
+                            paint.circle_filled(project(b),3.5,Ink::from_rgb(207,77,39));
                         }
                         continue
                     }
@@ -448,7 +440,7 @@ impl Atlas {
                     path(
                         &[s.a, s.b],
                         3.,
-                        if !roads{Ink::from_gray(188)}else if s.kind == PlanTool::Tunnel {
+                        if s.kind == PlanTool::Tunnel {
                             Ink::GRAY
                         } else {
                             INK
@@ -461,7 +453,7 @@ impl Atlas {
         let transport=self.desk==Desk::Analytics && plan.stats_tab>=3;
         let legend=if transport{plan.analysis.legend()}else{vec![]};
         let mut rows = Vec::new();
-        if visible(2) && zones {
+        if visible(2) {
             if analysis {
                 rows.extend(theme.legend());
             } else if theme == Theme::Land {
@@ -476,7 +468,7 @@ impl Atlas {
             rows.push(("Buildings", INK));
         }
         if visible(1) {
-            if roads && !plan.stops.is_empty()
+            if !plan.stops.is_empty()
                 && !self.style.hide_icons
                 && theme != Theme::Figure
                 && !self.access.open
@@ -514,13 +506,13 @@ impl Atlas {
                 taken: reserved,
             };
             if visible(1) || visible(2) {
-                if visible(1) && roads && !self.style.hide_icons && theme != Theme::Figure {
+                if visible(1) && !self.style.hide_icons && theme != Theme::Figure {
                     for stop in &plan.stops {
                         if !plan.layers.visible(stop.id){continue}
                         labels.transit(project(stop.p), stop.mode);
                     }
                 }
-                for &(i, q, area) in self.anchors.iter().filter(|_|zones && visible(2)) {
+                for &(i, q, area) in self.anchors.iter().filter(|_|visible(2)) {
                     let p = project(q);
                     if area * (px as f64).powi(2) >= 1800. && clip.contains(p) {
                         if let Some(z) = plan.zones.get(i) {
@@ -529,7 +521,7 @@ impl Atlas {
                     }
                 }
             }
-            if roads && visible(1) && !self.style.hide_roads {
+            if visible(1) && !self.style.hide_roads {
                 for road in &streets.streets {
                     if !plan.layers.visible(road.id){continue}
                     let major = matches!(
