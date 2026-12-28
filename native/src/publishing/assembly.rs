@@ -350,7 +350,11 @@ impl Draft {
         book: &crate::views::Book,
         m: &PlanMetrics,plan:&crate::Planning,streets:&crate::StreetEditor,link:&crate::territory::Link,
     ) -> Result {
-        if self.scene.is_none(){self.scene=Some(plan.sheet_scene(streets,link));}
+        if self.scene.is_none(){
+            let scene=plan.sheet_scene(streets,link);
+            self.skip=scene.available();
+            self.scene=Some(scene);
+        }
         let mut result = Result::Stay;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return Result::Cancel;
@@ -554,4 +558,18 @@ mod tests {
         assert!(!p.cover && p.title.is_empty() && p.facts.is_none());
         assert_eq!((p.w, p.h), (210., 297.));
     }
+}
+
+#[test]
+fn atlas_without_saved_views(){
+    let mut scene=auto::Scene::default();
+    scene.boundary=vec![crate::Vec2::ZERO,crate::Vec2::X,crate::Vec2::Y];
+    scene.blocks.push((scene.boundary.clone(),12.));
+    scene.overlay.push((scene.boundary.clone(),[0,120,80]));
+    scene.analysis="Accessibility".into();
+    let draft=Draft{scene:Some(scene),skip:true,..Default::default()};
+    let album=draft.build(&[],&PlanMetrics::default()).unwrap();
+    assert!(album.pages.iter().skip(1).all(|p|p.drawing.is_some()));
+    assert_eq!(album.pages.last().unwrap().title,"Accessibility");
+    assert!(album.pages.iter().any(|p|p.title=="Perspective"));
 }

@@ -694,9 +694,13 @@ mod atlas_test{
         scene.roads.push((vec![Vec2::new(-40.,60.),Vec2::new(260.,60.)],12.,0));
         scene.stops.push(Vec2::new(120.,60.));
         scene.summary.push("12 buildings".into());
+        scene.summary.push("1 transit stop".into());
+        scene.summary.push("1 component".into());
+        scene.overlay.push((scene.roads[0].0.clone(),[20,145,128]));
+        scene.report.push(("Drive · 300 m · 0.5 min".into(),[20,145,128]));
         let mut a=Album::new();a.pages.clear();
         use auto::Kind::*;
-        for (kind,title) in [(Context,"Context"),(Master,"Master plan"),(Perspective,"Perspective"),(Metrics,"Metrics")]{
+        for (kind,title) in [(Context,"Context"),(Master,"Master plan"),(Perspective,"Perspective"),(Metrics,"Metrics"),(Analysis,"Routes")]{
             let mut p=Page::new();p.title=title.into();p.drawing=Some(scene.drawing(kind));a.pages.push(p);
         }
         let dir=std::env::temp_dir().join(format!("atlas-{}",crate::new_id()));

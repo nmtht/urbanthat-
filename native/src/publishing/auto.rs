@@ -56,10 +56,25 @@ fn bounds(points:impl Iterator<Item=Vec2>)->(Vec2,Vec2){
 }
 fn scale(required:f32)->f32{
     let base=10f32.powf(required.max(1.).log10().floor());
-    [1.,2.,2.5,5.,7.5,10.].into_iter().map(|x|x*base).find(|&x|x>=required).unwrap_or(base*10.)
+    [1.,1.25,1.5,2.,2.5,3.,4.,5.,6.,7.5,10.].into_iter().map(|x|x*base).find(|&x|x>=required).unwrap_or(base*10.)
 }
 fn polygon(p:&egui::Painter,points:&[egui::Pos2],ink:Ink){
     if points.len()<3{return}
+    let points=if points.first()==points.last(){&points[..points.len()-1]}else{points};
+    if points.len()<3{return}
+    let mut sign=0.;
+    let convex=(0..points.len()).all(|i|{
+        let a=points[i];let b=points[(i+1)%points.len()];let c=points[(i+2)%points.len()];
+        let cross=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+        if cross.abs()<0.00001{return true}
+        if sign==0.{sign=cross;}
+        sign*cross>0.
+    });
+    if convex{
+        let mut ring=points.to_vec();
+        if sign<0.{ring.reverse();}
+        p.add(egui::Shape::convex_polygon(ring,ink,Stroke::NONE));return
+    }
     let xy:Vec<_>=points.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
     if let Ok(ids)=earcutr::earcut(&xy,&[],2){
         for t in ids.chunks_exact(3){
@@ -93,7 +108,7 @@ impl Drawing{
         };
         let (a,b)=bounds(s.points().map(|q|project(q,0.)).chain(s.blocks.iter().flat_map(|(ring,h)|ring.iter().map(move |&q|project(q,*h)))));
         let size=(b-a).max(Vec2::splat(1.));
-        let fit=(map.width()/size.x).min(map.height()/size.y)*if k==Context{0.72}else{0.92};
+        let fit=(map.width()/size.x).min(map.height()/size.y)*if k==Context{0.66}else{0.95};
         let ratio=scale(1000.*mm/fit);
         let zoom=if perspective{fit}else{1000.*mm/ratio};
         let at=|q:Vec2,h:f32|{let v=(project(q,h)-(a+b)*0.5)*zoom;map.center()+vec2(v.x,v.y)};

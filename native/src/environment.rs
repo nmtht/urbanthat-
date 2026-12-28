@@ -67,13 +67,13 @@ pub fn update_environment(env:Res<Environment>,orbit:Res<Orbit>,streets:Res<Stre
         let px=height/view.y;
         let alpha=(0.45+0.55*hash(7))*(1.-0.5*z);
         if snow {
-            let r=px*(0.55+1.25*(1.-z));
-            let ink=Color::srgba(0.96,0.98,1.,alpha);
+            let r=px*(0.85+1.5*(1.-z));
+            let ink=Color::linear_rgba(2.8,3.1,3.5,(alpha*1.35).min(1.));
             gizmos.line(p-right*r,p+right*r,ink);
             gizmos.line(p-up*r,p+up*r,ink);
         } else {
-            let tail=(up*0.14-flow/speed)*px*(4.+12.*(1.-z));
-            gizmos.line_gradient(p,p+tail,Color::srgba(0.76,0.85,0.95,alpha*0.56),Color::srgba(0.76,0.85,0.95,0.02));
+            let tail=(up*0.14-flow/speed)*px*(6.+16.*(1.-z));
+            gizmos.line_gradient(p,p+tail,Color::linear_rgba(1.25,1.65,2.1,alpha*0.85),Color::srgba(0.76,0.85,0.95,0.02));
         }
     }
 }
