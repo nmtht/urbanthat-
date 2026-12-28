@@ -38,7 +38,7 @@ use bevy_egui::egui;
 pub enum PlanTool{#[default] None,Zone,Parking,Bridge,Viaduct,Tunnel,Select,Boundary,Stop,Vertex,Junction}
 #[derive(Clone,Copy,PartialEq,Eq,Debug,Default,serde::Serialize,serde::Deserialize)]
 pub enum LandUse{#[default] Residential,Mixed,Commercial,Industrial,Park,Public}
-impl LandUse{fn name(self)->&'static str{match self{Self::Residential=>"Residential",Self::Mixed=>"Mixed use",Self::Commercial=>"Commercial",Self::Industrial=>"Industrial",Self::Park=>"Park / green",Self::Public=>"Public / civic"}}}
+impl LandUse{pub(crate) fn name(self)->&'static str{match self{Self::Residential=>"Residential",Self::Mixed=>"Mixed use",Self::Commercial=>"Commercial",Self::Industrial=>"Industrial",Self::Park=>"Park / green",Self::Public=>"Public / civic"}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Default,serde::Serialize,serde::Deserialize)]
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster,Towers,Hybrid,Townhouse,Detached}
 impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster",Self::Towers=>"Towers",Self::Hybrid=>"Slabs + towers",Self::Townhouse=>"Townhouses",Self::Detached=>"Detached"}}}
@@ -2320,16 +2320,69 @@ impl Planning {
             scene.roads.push((vec![s.a,s.b],s.profile.total(),if s.kind==PlanTool::Tunnel{2}else{1}));
         }
         scene.stops=self.stops.iter().map(|s|s.p).collect();
-        scene.summary=vec![
-            format!("{} buildings",scene.blocks.len()),
-            format!("{:.0} m² floor area",self.buildings.iter().map(|b|b.footprint.unsigned_area()*b.count as f64).sum::<f64>()),
-            format!("{} parking spaces",self.metrics.stalls),
-            format!("{} transit stops",self.stops.len()),
-            format!("{:.2} km network",self.network.edges.iter().map(|e|e.length).sum::<f32>()/1000.),
-            format!("{} components",self.network.stats.components),
-            format!("{} dead ends",self.network.stats.ends),
-        ];
+        scene.districts=self.districts.clone();
+        scene.parking=self.parking.clone();
+        scene.paths=self.walks.clone();
         self.analysis.sheet_report(&mut scene);
+        let boundary=valid(&scene.boundary).then(||poly(&scene.boundary));
+        if let Some(b)=&boundary{
+            scene.sites.clear();
+            let inside=|q:Vec2|b.intersects(&geo::Point::new(q.x as f64,q.y as f64));
+            let areas=|q:&[Vec2]|poly(q).intersection(b).0.into_iter().map(|p|ring_points(p.exterior())).filter(|x|x.len()>=3).collect::<Vec<_>>();
+            let lines=|q:&[Vec2]|{
+                let line=LineString::from(q.iter().map(|p|(p.x as f64,p.y as f64)).collect::<Vec<_>>());
+                b.clip(&geo::MultiLineString(vec![line]),false).0.into_iter().map(|l|l.0.iter().map(|q|Vec2::new(q.x as f32,q.y as f32)).collect::<Vec<_>>()).filter(|x|x.len()>1).collect::<Vec<_>>()
+            };
+            scene.zones=scene.zones.into_iter().flat_map(|(q,name)|areas(&q).into_iter().map(move |a|(a,name.clone()))).collect();
+            scene.blocks=scene.blocks.into_iter().flat_map(|(q,h)|areas(&q).into_iter().map(move |a|(a,h))).collect();
+            scene.roads=scene.roads.into_iter().flat_map(|(q,w,k)|lines(&q).into_iter().map(move |a|(a,w,k))).collect();
+            scene.stops.retain(|q|inside(*q));
+            scene.parking=scene.parking.into_iter().flat_map(|q|areas(&q)).collect();
+            scene.paths=scene.paths.into_iter().flat_map(|q|lines(&q).into_iter().map(|a|[a[0],*a.last().unwrap()])).collect();
+            let parts=|q:&[Vec2],area:bool|if area{areas(q)}else if q.len()==1{if inside(q[0]){vec![q.to_vec()]}else{vec![]}}else{lines(q)};
+            scene.districts=scene.districts.into_iter().flat_map(|x|parts(&x.points,x.kind.area()).into_iter().map(move |points|districts::Feature{points,..x.clone()})).collect();
+            scene.overlay=scene.overlay.into_iter().flat_map(|(q,c)|parts(&q,q.len()>2).into_iter().map(move |a|(a,c))).collect();
+            if !scene.overlay.is_empty(){scene.report.push(("Map clipped · calculation totals for full network".into(),[80,80,80]));}
+        }
+        let mut count=0;
+        let mut floor=0.;
+        let mut footprint=0.;
+        for b in &self.buildings{
+            let area=boundary.as_ref().map_or_else(||b.footprint.unsigned_area(),|v|b.footprint.intersection(v).unsigned_area());
+            if area>0.{count+=1;footprint+=area;floor+=area*b.count as f64;}
+        }
+        let road_m=scene.roads.iter().map(|(q,_,_)|q.windows(2).map(|w|w[0].distance(w[1])).sum::<f32>()).sum::<f32>();
+        scene.summary=vec![
+            format!("{count} buildings"),
+            format!("{floor:.0} m² floor area"),
+            format!("{footprint:.0} m² footprint"),
+            format!("{} transit stops",scene.stops.len()),
+            format!("{:.2} km streets",road_m/1000.),
+        ];
+        if let Some(b)=boundary{
+            let area=b.unsigned_area();
+            scene.summary.insert(0,format!("{:.2} ha project area",area/10000.));
+            scene.summary.push(format!("{:.2} FAR",floor/area));
+            scene.summary.push(format!("{:.1}% coverage",100.*footprint/area));
+        }else{
+            scene.summary.push(format!("{} parking spaces",self.metrics.stalls));
+            scene.summary.push(format!("{} components",self.network.stats.components));
+            scene.summary.push(format!("{} dead ends",self.network.stats.ends));
+        }
         scene
     }
+}
+#[test]
+fn atlas_boundary_clips_crossing_roads_and_excludes_remote_objects(){
+    let mut p=Planning::default();
+    p.boundary=vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.];
+    let mut s=StreetEditor::default();
+    s.streets.push(Street{id:new_id(),name:"Test".into(),profile:default(),points:vec![Vec2::new(-200.,40.),Vec2::new(150.,40.)]});
+    p.stops.push(Stop{id:new_id(),mode:0,shelter:false,p:Vec2::splat(150.)});
+    let scene=p.sheet_scene(&s,&default());
+    assert_eq!(scene.roads.len(),1);
+    assert!((scene.roads[0].0[0].distance(scene.roads[0].0[1])-100.).abs()<0.01);
+    assert!(scene.stops.is_empty());
+    p.boundary.clear();
+    assert_eq!(p.sheet_scene(&s,&default()).stops.len(),1);
 }

@@ -133,7 +133,7 @@ impl Panel {
                             let Ok(image) = image.try_into_dynamic() else {
                                 return;
                             };
-                            let rgb = image.thumbnail(1920, 1920).to_rgb8();
+                            let rgb = image.thumbnail(4096, 4096).to_rgb8();
                             let mut data = Vec::new();
                             if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 93)
                                 .encode_image(&rgb)
@@ -633,5 +633,22 @@ impl Book {
             .iter()
             .find(|v| v.id == id && v.scale == Scale::Plan && !v.image.is_empty())
             .map(|v| (v.camera.distance * 0.83, v.frame[0] / v.frame[1]))
+    }
+}
+
+impl Panel{
+    pub(crate) fn busy(&self)->bool{self.next.is_some()||self.waiting.is_some()}
+    pub(crate) fn queue_album(&mut self,ctx:&egui::Context,state:&mut ImportState,a:&Atlas,o:&Orbit,
+        s:&rendering::Studio,e:&Environment,r:&StreetEditor,p:&Planning,name:&str)->u64{
+        if state.views.project==0{state.views.project=new_id();}
+        let id=new_id();
+        self.next=Some(View{
+            id,name:format!("{name} · {:04}",id%10000),scenario:"Album renders".into(),mode:Mode::Frozen,
+            project:state.views.project,desk:Desk::Architecture,camera:o.clone(),
+            frame:ctx.screen_rect().size().into(),scale:a.scale,studio:s.clone(),environment:e.clone(),
+            hour:r.hour,gain:r.night_gain,layers:p.layer_mask,style:a.style.clone(),gis:state.link.presentation(),
+            hide_reference:true,origin:state.origin,revision:0,image:String::new(),
+        });
+        id
     }
 }

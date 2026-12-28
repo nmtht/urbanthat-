@@ -178,7 +178,7 @@ impl Sheet {
             ),
             Concept => ("Design concept", None, &["concept", "концеп"]),
             Massing => (
-                "Massing",
+                "Axonometric",
                 Some(Desk::Architecture),
                 &["massing", "объём", "объем"],
             ),
@@ -265,7 +265,7 @@ impl Draft {
                 }
                 let (_, desk, words) = s.info();
                 if let Some(f) = frames.iter().rev().find(|f| {
-                    if used.contains(&f.0) {
+                    if f.3=="Album renders" || used.contains(&f.0) {
                         return false;
                     }
                     let name = f.1.to_lowercase();
@@ -291,12 +291,12 @@ impl Draft {
         use auto::Kind as K;
         Some(match s{
             Context=>K::Context,Site=>K::Site,Master=>K::Master,
-            Zones if !scene.zones.is_empty()=>K::Zones,
+            Zones if !scene.zones.is_empty()||!scene.districts.is_empty()=>K::Zones,
             Roads if !scene.roads.is_empty()=>K::Roads,
             Transit if !scene.stops.is_empty()=>K::Transit,
-            Green if scene.zones.iter().any(|z|z.1=="Park / green")=>K::Green,
-            Massing if !scene.blocks.is_empty()=>K::Massing,
-            Perspective if !scene.blocks.is_empty()=>K::Perspective,
+            Green if !scene.districts.is_empty()||scene.zones.iter().any(|z|z.1=="Park / green")=>K::Green,
+            Massing if scene.available()=>K::Massing,
+            Perspective if scene.available()=>K::Perspective,
             Metrics=>K::Metrics,
             _=>return None,
         })
@@ -437,7 +437,7 @@ impl Draft {
             let extra=usize::from(analysis&&!self.omit_analysis);
             let missing=list.iter().filter(|s|self.generated(**s).is_none()&&match s{Cover=>false,Metrics=>m.zones.is_empty(),_=>!links.contains_key(s)}).count();
             ui.small("Unmatched sheets use current project geometry when available. Named scenarios use saved views.");
-            ui.small("Metrics use all current project zones, regardless of scenario.");
+            ui.small("Generated plans use the project boundary or all geometry. 3D views capture the detailed editor scene.");
             ui.separator();
             ui.horizontal_wrapped(|ui|{
                 ui.strong(format!("{} ready   ·   {} missing",list.len()+extra-missing,missing));

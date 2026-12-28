@@ -4,6 +4,9 @@ use bevy::prelude::Vec2;
 use egui::pos2;
 #[derive(Clone,Default,Serialize,Deserialize)]
 pub(crate) struct Scene {
+    #[serde(default)] pub districts:Vec<crate::planning::districts::Feature>,
+    #[serde(default)] pub parking:Vec<Vec<Vec2>>,
+    #[serde(default)] pub paths:Vec<[Vec2;2]>,
     pub boundary:Vec<Vec2>,
     pub sites:Vec<(String,Vec2,f32)>,
     pub zones:Vec<(Vec<Vec2>,String)>,
@@ -36,7 +39,7 @@ fn site(q:Vec2,side:f32)->[Vec2;4]{
 }
 impl Scene{
     pub fn available(&self)->bool{
-        !self.sites.is_empty()||self.boundary.len()>=3||!self.zones.is_empty()||!self.blocks.is_empty()||!self.roads.is_empty()||!self.stops.is_empty()
+        !self.districts.is_empty()||!self.paths.is_empty()||!self.parking.is_empty()||!self.sites.is_empty()||self.boundary.len()>=3||!self.zones.is_empty()||!self.blocks.is_empty()||!self.roads.is_empty()||!self.stops.is_empty()
     }
     pub(super) fn drawing(&self,kind:Kind)->Drawing{
         let mut scene=self.clone();
@@ -47,6 +50,7 @@ impl Scene{
     fn points(&self)->impl Iterator<Item=Vec2>+'_{
         self.boundary.iter().chain(self.zones.iter().flat_map(|x|&x.0))
             .chain(self.blocks.iter().flat_map(|x|&x.0)).chain(self.roads.iter().flat_map(|x|&x.0))
+            .chain(self.districts.iter().flat_map(|x|&x.points)).chain(self.parking.iter().flatten()).chain(self.paths.iter().flatten())
             .chain(&self.stops).chain(self.overlay.iter().flat_map(|x|&x.0)).copied()
             .chain(self.sites.iter().flat_map(|x|site(x.1,x.2)))
     }
@@ -83,6 +87,12 @@ fn polygon(p:&egui::Painter,points:&[egui::Pos2],ink:Ink){
     }
 }
 impl Drawing{
+    pub(super) fn camera(&self)->Option<(Vec2,f32,f32)>{
+        if !matches!(self.kind,Massing|Perspective){return None}
+        let s=&self.scene;
+        let (lo,hi)=if s.boundary.len()>=3{bounds(s.boundary.iter().copied())}else{bounds(s.points())};
+        lo.is_finite().then(||((lo+hi)*0.5,(hi-lo).length(),s.blocks.iter().map(|b|b.1).fold(0.,f32::max)))
+    }
     pub(super) fn draw(&self,ink:&egui::Painter,area:Rect,mm:f32){
         let s=&self.scene;
         let k=self.kind;
@@ -128,6 +138,10 @@ impl Drawing{
             polygon(&p,&ring.iter().copied().map(flat).collect::<Vec<_>>(),c);
             if matches!(k,Zones|Master|Green)&&!legend.iter().any(|x|x.0==*name){legend.push((name.clone(),c));}
         }
+        if matches!(k,Master|Site|Context){
+            for q in &s.parking{polygon(&p,&q.iter().copied().map(flat).collect::<Vec<_>>(),Ink::from_rgb(194,204,212));}
+            for q in &s.paths{p.line_segment(q.map(flat),Stroke::new(f*0.18,Ink::from_rgb(150,133,106)));}
+        }
         for (line,width,typ) in &s.roads{
             let c=match typ{1=>ACCENT,2=>Ink::from_rgb(152,140,183),_=>if matches!(k,Roads|Transit|Metrics){road}else{Ink::from_gray(189)}};
             for w in line.windows(2){
@@ -164,6 +178,19 @@ impl Drawing{
             legend.push(("Transit stop".into(),ACCENT));
         }
 
+        if matches!(k,Master|Context|Green|Zones|Transit|Roads|Site){
+            use crate::planning::districts::Kind as D;
+            for layer in 0..3{
+                for x in &s.districts{
+                    if k==Green&&!matches!(x.kind,D::Park|D::Water|D::Greenway|D::Stream){continue}
+                    if matches!(k,Roads|Transit)&&!matches!(x.kind,D::Hub|D::Axis){continue}
+                    if (if x.kind.area(){0}else if x.kind==D::Hub{2}else{1})!=layer{continue}
+                    x.draw(&p,flat,zoom,f/11.,false);
+                    let label=if x.kind==D::District{format!("District · {}",x.spec.use_type.name())}else{x.kind.label().into()};
+                    if !legend.iter().any(|e|e.0==label){legend.push((label,x.color()));}
+                }
+            }
+        }
         if k==Analysis{
             legend.clear();
             for (points,rgb) in &s.overlay{
@@ -179,7 +206,18 @@ impl Drawing{
                 for chunk in row.split(" · ").collect::<Vec<_>>().chunks(2){legend.push((chunk.join(" · "),c));}
             }
         }
-        if k==Metrics{legend=s.summary.iter().map(|s|(s.clone(),road)).collect();}
+        if k==Metrics{
+            legend.clear();
+            let step=map.height()/(s.summary.len()+1) as f32;
+            for (i,row) in s.summary.iter().enumerate(){
+                let q=key+vec2(0.,(i+1) as f32*step);
+                if !side{legend.push((row.clone(),road));continue}
+                ink.line_segment([q,egui::pos2(body.right(),q.y)],Stroke::new(f*0.045,pale));
+                let (v,title)=row.split_once(' ').unwrap_or((row,""));
+                ink.text(q+vec2(0.,f*0.18),Align2::LEFT_TOP,v,FontId::proportional(f*1.6),road);
+                ink.text(q+vec2(0.,f*2.15),Align2::LEFT_TOP,title,FontId::proportional(f*0.82),GRAPHITE);
+            }
+        }
         let title=if perspective{"Not to scale".to_owned()}else{format!("1 : {ratio:.0}")};
         ink.text(key,Align2::LEFT_TOP,title,FontId::proportional(f*1.35),GRAPHITE);
         if !perspective{

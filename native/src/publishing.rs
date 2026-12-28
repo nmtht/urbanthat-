@@ -162,6 +162,7 @@ enum Mode {
 }
 #[derive(Default)]
 pub struct Panel {
+    render:RenderQueue,
     draft: Option<assembly::Draft>,
     layout: layout::Editor,
     output: output::Dialog,
@@ -182,6 +183,10 @@ impl Panel {
         plan: &crate::Planning, streets:&crate::StreetEditor,
     ) {
         let metrics=&plan.metrics;
+        if self.render.failed{egui::Window::new("Render incomplete").show(ctx,|ui|{
+            ui.label("Capture failed. The sheet retains its vector preview.");
+            if ui.button("Close").clicked(){self.render.failed=false;}
+        });}
         let books = &mut state.albums.0;
         if let Some(draft) = &mut self.draft {
             match draft.show(ctx, &state.views, metrics,plan,streets,&state.link) {
@@ -194,6 +199,11 @@ impl Panel {
                     } else {
                         Mode::Overview
                     };
+                    for page in &album.pages{
+                        if let Some(d)=&page.drawing{
+                            if let Some((q,size,h))=d.camera(){self.render.jobs.push((page.id,d.kind,q,size,h));}
+                        }
+                    }
                     books.push(album);
                     self.draft = None;
                 }
@@ -929,5 +939,69 @@ mod tests {
         assert!(copy.validate().is_err());
         copy.0[1].pages.clear();
         assert!(copy.validate().is_err());
+    }
+}
+
+struct Original{
+    orbit:crate::Orbit,scale:crate::Scale,locked:Option<crate::Scale>,parallel:bool,
+    quality:u8,layers:u8,hide:bool,
+}
+#[derive(Default)]
+struct RenderQueue{
+    jobs:Vec<(u64,auto::Kind,bevy::prelude::Vec2,f32,f32)>,
+    original:Option<Original>,wait:u8,pending:Option<(u64,u64)>,failed:bool,
+}
+impl Panel{
+    // Do not change project geometry. Force the detailed LOD for clean render frames,
+    // then restore the editor camera, quality and visibility even if a capture failed.
+    pub(crate) fn render_step(&mut self,ctx:&egui::Context,state:&mut ImportState,atlas:&mut crate::Atlas,
+        orbit:&mut crate::Orbit,studio:&mut crate::rendering::Studio,env:&crate::Environment,
+        streets:&mut crate::StreetEditor,plan:&mut crate::Planning,views:&mut crate::views::Panel)->bool{
+        let r=&mut self.render;
+        if r.original.is_none()&&r.jobs.is_empty(){return false}
+        ctx.request_repaint();
+        streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
+        if let Some((sheet,id))=r.pending{
+            if views.busy(){return true}
+            if state.views.frames().any(|f|f.0==id){
+                if let Some(page)=state.albums.0.iter_mut().flat_map(|x|&mut x.pages).find(|p|p.id==sheet){
+                    page.frame=Some(id);page.drawing=None;
+                }
+            }else{r.failed=true;}
+            r.pending=None;r.jobs.pop();r.wait=0;
+        }
+        let Some(&(sheet,kind,center,extent,height))=r.jobs.last() else{
+            if let Some(old)=r.original.take(){
+                *orbit=old.orbit;atlas.scale=old.scale;atlas.locked=old.locked;
+                studio.parallel=old.parallel;atlas.browser.hide_reference=old.hide;
+                streets.quality=old.quality;plan.layer_mask=old.layers;plan.dirty=true;streets.dirty=true;
+            }
+            return true
+        };
+        if r.wait==0{
+            if r.original.is_none(){
+                r.original=Some(Original{orbit:orbit.clone(),scale:atlas.scale,locked:atlas.locked,parallel:studio.parallel,
+                    quality:streets.quality,layers:plan.layer_mask,hide:atlas.browser.hide_reference});
+                r.failed=false;
+            }
+            let aspect=ctx.screen_rect().aspect_ratio().clamp(0.25,1.);
+            atlas.scale=crate::Scale::Street;atlas.locked=Some(atlas.scale);
+            atlas.browser.hide_reference=true;
+            studio.parallel=kind==auto::Kind::Massing;
+            orbit.top=false;
+            orbit.pitch=if studio.parallel{0.87}else{0.57};
+            orbit.yaw=if studio.parallel{0.72}else{-0.57};
+            let ground=state.terrain.height(center,state.origin).unwrap_or(0.);
+            orbit.target=bevy::prelude::Vec3::new(center.x,ground+height*0.42,center.y);
+            orbit.distance=(extent+height).max(15.)*(if studio.parallel{1.35}else{1.55})/aspect;
+            streets.quality=2;plan.layer_mask=31;plan.dirty=true;streets.dirty=true;
+        }
+        r.wait+=1;
+        if r.wait>=16{
+            let name=if studio.parallel{"Axonometric"}else{"Perspective"};
+            let id=views.queue_album(ctx,state,atlas,orbit,studio,env,streets,plan,name);
+            r.pending=Some((sheet,id));
+        }
+        true
     }
 }

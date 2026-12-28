@@ -367,6 +367,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         return;
     }
     state.publishing=book.open;
+    if book.render_step(ctx,&mut state,&mut atlas,&mut orbit,&mut studio,&env,&mut streets,&mut plan,&mut views){return}
     if book.open {
         streets.ui_blocked=true;
         streets.keyboard_blocked=true;

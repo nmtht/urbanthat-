@@ -7,8 +7,8 @@ pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub}
 use Kind::*;
 const TYPES:[Kind;7]=[District,Park,Water,Greenway,Stream,Axis,Hub];
 impl Kind{
-    fn area(self)->bool{matches!(self,District|Park|Water)}
-    fn label(self)->&'static str{match self{District=>"District",Park=>"Green core",Water=>"Water body",Greenway=>"Green corridor",Stream=>"Watercourse",Axis=>"Strategic axis",Hub=>"Centre"}}
+    pub fn area(self)->bool{matches!(self,District|Park|Water)}
+    pub fn label(self)->&'static str{match self{District=>"District",Park=>"Green core",Water=>"Water body",Greenway=>"Green corridor",Stream=>"Watercourse",Axis=>"Strategic axis",Hub=>"Centre"}}
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
