@@ -267,6 +267,14 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         if std::env::args().any(|a|a=="--mobility-demo"){
             orbit.target=Vec3::new(-34.,0.,0.);orbit.pitch=1.23;orbit.distance=74.;
             planning::mobility_demo(&mut plan,&streets);
+            if std::env::args().any(|a|a=="--test-spans"){
+                streets.replace(vec![]);planning::test_spans(&mut plan,&streets);
+                orbit.target=Vec3::new(0.,6.,0.);orbit.yaw=0.28;orbit.pitch=0.63;orbit.distance=255.;
+            }
+            if std::env::args().any(|a|a=="--test-ring"){
+                *plan=Planning::default();streets::test_ring(&mut streets);
+                orbit.target=Vec3::ZERO;orbit.pitch=1.30;orbit.distance=115.;
+            }
         }
         if std::env::args().any(|a|a=="--park-view"){
             orbit.target=Vec3::new(0.,6.,-18.);orbit.yaw=2.93;orbit.pitch=0.68;orbit.distance=50.;

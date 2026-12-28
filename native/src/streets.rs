@@ -1284,3 +1284,13 @@ impl StreetEditor{
         self.selected=None;self.selected_junction=Some(r.center);self.dirty=true;
     }
 }
+
+pub fn test_ring(e:&mut StreetEditor){
+    e.replace(vec![]);
+    for v in [Vec2::X,Vec2::Y] {e.add(vec![-v*60.,v*60.]);}
+    let segs:Vec<_>=e.streets.iter().enumerate().map(|(i,s)|Segment{street:i,
+        a:s.points[0],b:s.points[1],offset:0.,len:120.}).collect();
+    let node=intersections(&segs,&e.streets).remove(0);
+    let roads=roundabout::convert(e,&node,20.,true).unwrap();
+    e.remember_ring(&roads,node.p,20.);e.streets=roads;
+}
