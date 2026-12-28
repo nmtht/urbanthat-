@@ -26,11 +26,11 @@ pub(super) struct Drawing{pub kind:Kind,scene:Scene}
 
 fn zone(name:&str)->Ink{
     match name{
-        "Residential"=>Ink::from_rgb(240,209,152),
-        "Commercial"=>Ink::from_rgb(225,144,122),
-        "Industrial"=>Ink::from_rgb(177,165,197),
-        "Park / green"=>Ink::from_rgb(143,191,146),
-        "Mixed use"=>Ink::from_rgb(227,172,140),
+        "Жильё"|"Residential"=>Ink::from_rgb(240,209,152),
+        "Коммерческая"|"Commercial"=>Ink::from_rgb(225,144,122),
+        "Промышленная"|"Industrial"=>Ink::from_rgb(177,165,197),
+        "Парки и зелень"|"Park / green"=>Ink::from_rgb(143,191,146),
+        "Смешанная"|"Mixed use"=>Ink::from_rgb(227,172,140),
         _=>Ink::from_rgb(142,185,208),
     }
 }
@@ -134,7 +134,7 @@ impl Drawing{
             if ring.len()>=3{for i in 0..ring.len(){p.line_segment([flat(ring[i]),flat(ring[(i+1)%ring.len()])],Stroke::new(f*0.19,color));}}
         };
         for (ring,name) in &s.zones{
-            let c=if matches!(k,Zones|Master)||k==Green&&name=="Park / green"{zone(name)}else{Ink::from_gray(232)};
+            let c=if matches!(k,Zones|Master)||k==Green&&name=="Парки и зелень"{zone(name)}else{Ink::from_gray(232)};
             polygon(&p,&ring.iter().copied().map(flat).collect::<Vec<_>>(),c);
             if matches!(k,Zones|Master|Green)&&!legend.iter().any(|x|x.0==*name){legend.push((name.clone(),c));}
         }
@@ -157,8 +157,8 @@ impl Drawing{
                 }
             }
         }
-        if !s.roads.is_empty(){legend.push(("Street".into(),if matches!(k,Roads|Transit|Metrics){road}else{Ink::from_gray(189)}));}
-        for (typ,label,c) in [(1,"Bridge / viaduct",ACCENT),(2,"Tunnel",Ink::from_rgb(152,140,183))]{
+        if !s.roads.is_empty(){legend.push(("Улица".into(),if matches!(k,Roads|Transit|Metrics){road}else{Ink::from_gray(189)}));}
+        for (typ,label,c) in [(1,"Мост / виадук",ACCENT),(2,"Тоннель",Ink::from_rgb(152,140,183))]{
             if s.roads.iter().any(|x|x.2==typ){legend.push((label.into(),c));}
         }
         let mut buildings:Vec<_>=s.blocks.iter().filter(|x|x.0.len()>=3).collect();
@@ -180,15 +180,15 @@ impl Drawing{
             }
             polygon(&p,&ring.iter().map(|&q|at(q,h)).collect::<Vec<_>>(),roof);
         }
-        if !s.blocks.is_empty(){legend.push(("Building".into(),if perspective{mass}else{roof}));}
+        if !s.blocks.is_empty(){legend.push(("Здание".into(),if perspective{mass}else{roof}));}
         for (name,q,d) in &s.sites{
             outline(&site(*q,*d),ACCENT);
             p.text(flat(*q),Align2::CENTER_CENTER,name,FontId::proportional(f),GRAPHITE);
         }
-        if s.boundary.len()>=3{outline(&s.boundary,edge);legend.push(("Boundary".into(),edge));}
+        if s.boundary.len()>=3{outline(&s.boundary,edge);legend.push(("Граница".into(),edge));}
         if !s.stops.is_empty()&&matches!(k,Transit|Roads|Master){
             for &q in &s.stops{p.rect_filled(Rect::from_center_size(flat(q),vec2(f,f)*0.65),0.,ACCENT);}
-            legend.push(("Transit stop".into(),ACCENT));
+            legend.push(("Остановка ОТ".into(),ACCENT));
         }
 
         if matches!(k,Master|Context|Green|Zones|Transit|Roads|Site){
@@ -199,7 +199,7 @@ impl Drawing{
                     if matches!(k,Roads|Transit)&&!matches!(x.kind,D::Hub|D::Axis){continue}
                     if (if x.kind.area(){0}else if x.kind==D::Hub{2}else{1})!=layer{continue}
                     x.draw(&p,flat,zoom,f/11.,false);
-                    let label=if x.kind==D::District{format!("District · {}",x.spec.use_type.name())}else{x.kind.label().into()};
+                    let label=if x.kind==D::District{format!("Район · {}",x.spec.use_type.name())}else{x.kind.label().into()};
                     if !legend.iter().any(|e|e.0==label){legend.push((label,x.color()));}
                 }
             }
@@ -231,7 +231,7 @@ impl Drawing{
                 ink.text(q+vec2(0.,f*2.15),Align2::LEFT_TOP,title,FontId::proportional(f*0.82),GRAPHITE);
             }
         }
-        let title=if perspective{"Not to scale".to_owned()}else{format!("1 : {ratio:.0}")};
+        let title=if perspective{"Без масштаба".to_owned()}else{format!("1 : {ratio:.0}")};
         ink.text(key,Align2::LEFT_TOP,title,FontId::proportional(f*1.35),GRAPHITE);
         if !perspective{
             let max_bar=map.width()*0.22/zoom;
@@ -239,8 +239,8 @@ impl Drawing{
             let bar=if max_bar>=base*5.{base*5.}else if max_bar>=base*2.{base*2.}else{base};
             let start=map.left_bottom()+vec2(f,-f);
             p.line_segment([start,start+vec2(bar*zoom,0.)],Stroke::new(f*0.2,GRAPHITE));
-            p.text(start-vec2(0.,f*0.3),Align2::LEFT_BOTTOM,format!("{bar} m"),FontId::proportional(f),GRAPHITE);
-            p.text(map.right_top()+vec2(-f,f),Align2::RIGHT_TOP,"N ↑",FontId::proportional(f*1.2),GRAPHITE);
+            p.text(start-vec2(0.,f*0.3),Align2::LEFT_BOTTOM,format!("{bar} м"),FontId::proportional(f),GRAPHITE);
+            p.text(map.right_top()+vec2(-f,f),Align2::RIGHT_TOP,"С ↑",FontId::proportional(f*1.2),GRAPHITE);
         }
         let cols=if side{1}else{2};
         let count=legend.len().div_ceil(cols).max(1);

@@ -66,11 +66,11 @@ impl Stream {
     }
     pub fn status(&self, ui: &mut egui::Ui) {
         if self.loading() {
-            ui.small("Indexing vector layers…");
+            ui.small("Индексация векторных слоёв…");
         }
         if !self.pending.is_empty() || !self.cache.is_empty() {
             ui.small(format!(
-                "Tiles   {} cached · {} loading",
+                "Тайлы · в кеше {} · загрузка {}",
                 self.cache.len(),
                 self.pending.len()
             ));
@@ -144,7 +144,7 @@ impl Stream {
                 return true;
             };
             let Some(image) = result else {
-                *error = format!("Missing or invalid tile {key}");
+                *error = format!("Ошибка тайла {key}");
                 self.failed.insert(key.clone());
                 return false;
             };

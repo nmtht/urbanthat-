@@ -391,7 +391,7 @@ mod tests {
         Street {
             id: new_id(),
             points: vec![a, b],
-            name: "Bank".into(),
+            name: "Банк".into(),
             profile: Profile::default(),
             layer: 0,
         }
@@ -517,7 +517,7 @@ mod coverage {
                     points: vec![Vec2::new(x, -80.), Vec2::new(x, 80.)],
                     layer: 0,
                     profile: Profile::default(),
-                    name: "Park edge".into(),
+                    name: "Край парка".into(),
                 })
                 .to_vec(),
         );

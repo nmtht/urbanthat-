@@ -15,12 +15,12 @@ pub fn rebuilt(start: Instant, count: usize) {
 pub fn panel(ui: &mut bevy_egui::egui::Ui, frames: &std::collections::VecDeque<f32>) {
     let mut sorted: Vec<_> = frames.iter().copied().collect();
     sorted.sort_by(f32::total_cmp);
-    ui.monospace(format!("p95 {:.1} ms · {} buildings", sorted[(sorted.len()*95-1)/100], COUNT.load(Relaxed)));
-    ui.monospace(format!("Planning CPU path {:.2} ms", REBUILD.load(Relaxed) as f64/1000.));
-    ui.monospace(format!("Pending tiles {}", QUEUE.load(Relaxed)));
+    ui.monospace(format!("p95 {:.1} мс · зданий {}", sorted[(sorted.len()*95-1)/100], COUNT.load(Relaxed)));
+    ui.monospace(format!("Расчёт плана {:.2} мс", REBUILD.load(Relaxed) as f64/1000.));
+    ui.monospace(format!("Тайлов в очереди {}", QUEUE.load(Relaxed)));
     let rss = RSS.load(Relaxed);
     if rss > 0 {
-        ui.monospace(format!("Process {:.1}% CPU · {} MiB RSS", CPU.load(Relaxed) as f64/10., rss/1024));
+        ui.monospace(format!("Процесс {:.1} % ЦП · {} МиБ памяти", CPU.load(Relaxed) as f64/10., rss/1024));
     }
     static START: std::sync::Once = std::sync::Once::new();
     OPEN.store(2, Relaxed);

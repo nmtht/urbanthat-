@@ -6,13 +6,13 @@ pub struct Environment{pub season:u8,pub weather:u8,pub fog:bool,pub fog_start:f
 impl Default for Environment{fn default()->Self{Self{season:1,weather:0,fog:false,fog_start:60.,fog_end:450.,fog_opacity:0.85,fog_tint:[0.73,0.78,0.82],fog_exponential:false,precipitation:0.65,open:false,visual:VisualSettings::default(),materials_open:false}}}
 pub fn environment_ui(ctx:&egui::Context,env:&mut Environment){
     let mut open=env.open;if !open{return}
-    egui::Window::new("Environment").open(&mut open).default_width(310.).show(ctx,|ui|{
-        ui.strong("Season");ui.horizontal_wrapped(|ui|{for (i,label) in ["Spring","Summer","Autumn","Winter"].into_iter().enumerate(){ui.selectable_value(&mut env.season,i as u8,label);}});
-        ui.separator();ui.strong("Weather");ui.horizontal_wrapped(|ui|{for (i,label) in ["Clear","Overcast","Rain","Snow"].into_iter().enumerate(){ui.selectable_value(&mut env.weather,i as u8,label);}});
-        if env.weather>=2{ui.add(egui::Slider::new(&mut env.precipitation,0.0..=1.).text("Intensity"));}
-        ui.separator();ui.checkbox(&mut env.fog,"Distance fog");
-        if env.fog{ui.checkbox(&mut env.fog_exponential,"Exponential falloff");if !env.fog_exponential{ui.add(egui::Slider::new(&mut env.fog_start,0.0..=500.).suffix(" m").text("Start"));}ui.add(egui::Slider::new(&mut env.fog_end,10.0..=2000.).suffix(" m").text(if env.fog_exponential{"Visibility scale"}else{"End"}));env.fog_end=env.fog_end.max(env.fog_start+10.);ui.add(egui::Slider::new(&mut env.fog_opacity,0.0..=1.).text("Opacity"));ui.horizontal(|ui|{ui.label("Fog tint");ui.color_edit_button_rgb(&mut env.fog_tint);});}
-        ui.small("Artistic atmosphere; top view disables fog and precipitation for drafting.");
+    egui::Window::new("Окружение").open(&mut open).default_width(310.).show(ctx,|ui|{
+        ui.strong("Сезон");ui.horizontal_wrapped(|ui|{for (i,label) in ["Весна","Лето","Осень","Зима"].into_iter().enumerate(){ui.selectable_value(&mut env.season,i as u8,label);}});
+        ui.separator();ui.strong("Погода");ui.horizontal_wrapped(|ui|{for (i,label) in ["Ясно","Облачно","Дождь","Снег"].into_iter().enumerate(){ui.selectable_value(&mut env.weather,i as u8,label);}});
+        if env.weather>=2{ui.add(egui::Slider::new(&mut env.precipitation,0.0..=1.).text("Интенсивность"));}
+        ui.separator();ui.checkbox(&mut env.fog,"Туман");
+        if env.fog{ui.checkbox(&mut env.fog_exponential,"Экспоненциальное затухание");if !env.fog_exponential{ui.add(egui::Slider::new(&mut env.fog_start,0.0..=500.).suffix(" м").text("Начало"));}ui.add(egui::Slider::new(&mut env.fog_end,10.0..=2000.).suffix(" м").text(if env.fog_exponential{"Дальность видимости"}else{"Конец"}));env.fog_end=env.fog_end.max(env.fog_start+10.);ui.add(egui::Slider::new(&mut env.fog_opacity,0.0..=1.).text("Непрозрачность"));ui.horizontal(|ui|{ui.label("Цвет тумана");ui.color_edit_button_rgb(&mut env.fog_tint);});}
+        ui.small("На виде сверху туман и осадки отключены для черчения.");
     });env.open=open;
 }
 pub fn foliage(season:u8)->[f32;3]{match season{0=>[0.43,0.63,0.28],2=>[0.62,0.32,0.12],3=>[0.62,0.65,0.61],_=>[0.33,0.62,0.49]}}

@@ -2,7 +2,7 @@
 use super::*;
 use std::{cmp::Reverse,collections::{BinaryHeap,HashMap,HashSet}};
 use egui::Color32 as Ink;
-const MODES:[&str;4]=["Walk","Drive","Cycle","Rail"];
+const MODES:[&str;4]=["Пешком","Авто","Вело","Ж/д"];
 const COLORS:[Ink;5]=[Ink::from_rgb(0,128,112),Ink::from_rgb(40,151,200),Ink::from_rgb(84,91,209),Ink::from_rgb(173,88,174),Ink::from_rgb(219,93,61)];
 #[derive(Clone,Copy)]
 struct Link{v:usize,id:usize,time:f32,len:f32,lanes:f32}
@@ -143,12 +143,12 @@ impl Report{
             if n.out[u].is_empty(){sinks+=1;self.dots.push((n.xy[u],COLORS[4]));}
             if adj[u].len()==1{ends+=1;if !n.out[u].is_empty(){self.dots.push((n.xy[u],COLORS[3]));}}
         }}
-        self.rows.push((COLORS[0],format!("Main component · {} nodes",groups.first().map_or(0,Vec::len))));
-        self.rows.push((COLORS[1],format!("Other components · {}",groups.len().saturating_sub(1))));
-        self.rows.push((COLORS[3],format!("Dead ends · {ends}")));
-        self.rows.push((COLORS[4],format!("One-way sinks · {sinks}")));
-        if let Some(b)=boundary{self.note(format!("Boundary density · {:.2} km/km²",length as f64*1000./b.unsigned_area()));}
-        else{self.note(format!("{:.2} km · draw boundary for density",length/1000.));}
+        self.rows.push((COLORS[0],format!("Основная часть · узлов {}",groups.first().map_or(0,Vec::len))));
+        self.rows.push((COLORS[1],format!("Прочих компонент {}",groups.len().saturating_sub(1))));
+        self.rows.push((COLORS[3],format!("Тупиков {ends}")));
+        self.rows.push((COLORS[4],format!("Стоков {sinks}")));
+        if let Some(b)=boundary{self.note(format!("Плотность в границе · {:.2} км/км²",length as f64*1000./b.unsigned_area()));}
+        else{self.note(format!("{:.2} км · задайте границу для расчёта плотности",length/1000.));}
     }
 }
 
@@ -263,13 +263,13 @@ pub(super) struct Panel{
 }
 impl Panel{
     pub(super) fn legend(&self)->Vec<(String,Ink)>{
-        if self.report.rows.is_empty(){return vec![("Road network".into(),Ink::GRAY)]}
+        if self.report.rows.is_empty(){return vec![("Дорожная сеть".into(),Ink::GRAY)]}
         match self.tab{
             3=>self.report.rows.iter().filter(|x|x.0!=Ink::GRAY).map(|(c,s)|(s.split(" · ").next().unwrap_or("").to_string(),*c)).collect(),
-            4=>vec![("Main network".into(),COLORS[0]),("Disconnected".into(),COLORS[1]),("Dead end".into(),COLORS[3]),("One-way sink".into(),COLORS[4])],
-            5=>vec![("Fastest".into(),COLORS[0]),("Detour".into(),COLORS[3])],
-            6=>vec![("Scenario line".into(),COLORS[0]),("Stop".into(),COLORS[1]),("Transfer".into(),COLORS[3])],
-            _=>vec![("Below 80%".into(),COLORS[0]),("80–100%".into(),COLORS[3]),("Over capacity".into(),COLORS[4])],
+            4=>vec![("Основная сеть".into(),COLORS[0]),("Вне сети".into(),COLORS[1]),("Тупик".into(),COLORS[3]),("Нет выезда".into(),COLORS[4])],
+            5=>vec![("Быстрейший".into(),COLORS[0]),("Объезд".into(),COLORS[3])],
+            6=>vec![("Линия сценария".into(),COLORS[0]),("Остановка".into(),COLORS[1]),("Пересадка".into(),COLORS[3])],
+            _=>vec![("Менее 80 %".into(),COLORS[0]),("80–100%".into(),COLORS[3]),("Перегрузка".into(),COLORS[4])],
         }
     }
     pub(super) fn invalidate(&mut self){self.report=default();}
@@ -277,7 +277,7 @@ impl Panel{
         let mut levels=self.levels.to_vec();levels.sort();levels.dedup();
         let limit=*levels.last().unwrap() as f32*60.;
         let r=n.solve(starts,limit,None);
-        let Some(grid)=Field::build(n,&r,limit,self.radius,p) else{self.report.note("No outgoing links".into());return};
+        let Some(grid)=Field::build(n,&r,limit,self.radius,p) else{self.report.note("Нет исходящих связей".into());return};
         let areas=grid.paint(&levels,&mut self.report);
         let walk;
         let pins=if self.mode==0{&n.pins}else{walk=walk::Graph::build(p,s,import);&walk.pins};
@@ -294,9 +294,9 @@ impl Panel{
                     if name.starts_with('B'){buildings+=1;pop+=homes.get(name).copied().unwrap_or(0.);}
                 }
             }
-            self.report.rows.push((COLORS[i],format!("{m} min · {:.1} ha · {buildings} buildings · ~{pop:.0} residents · {stops} stops",area/10000.)));
+            self.report.rows.push((COLORS[i],format!("{m} мин · {:.1} га · зданий {buildings} · жителей ≈{pop:.0} · остановок {stops}",area/10000.)));
         }
-        self.report.note(format!("Cumulative · {:.1} m grid · residential floor area estimate. {}",grid.step,if self.mode==0{"Counts use connected entrances."}else{"Counts use grid cells at entrances."}));
+        self.report.note(format!("Нарастающим итогом · сетка {:.1} м · оценка по жилой площади. {}",grid.step,if self.mode==0{"Учтены связанные с сетью входы."}else{"Учтены ячейки сетки у входов."}));
     }
 
     fn route(&mut self,n:&Net,a:usize,b:usize,compare:bool){
@@ -304,11 +304,11 @@ impl Panel{
         let path=r.path(b);
         let label=MODES[self.mode];
         if path.is_empty(){
-            self.report.note(format!("{label} · {}",if a==b{"Same snapped node"}else{"No legal path"}));return
+            self.report.note(format!("{label} · {}",if a==b{"Обе точки в одном узле"}else{"Нет допустимого пути"}));return
         }
         let length=|path:&[(usize,Link)]|path.iter().map(|x|x.1.len).sum::<f32>();
         if compare{
-            self.report.note(format!("{label} · {:.0} m · {:.1} min",length(&path),r.dist[b]/60.));return
+            self.report.note(format!("{label} · {:.0} м · {:.1} мин",length(&path),r.dist[b]/60.));return
         }
         if self.tab==7{
             let(mut peak,mut delay)=(0f32,0f32);
@@ -317,19 +317,19 @@ impl Panel{
                 peak=peak.max(ratio);delay+=e.time*0.15*ratio.powi(4);
                 self.report.lines.push(([n.xy[u],n.xy[e.v]],COLORS[if ratio>1.{4}else if ratio>=0.8{3}else{0}]));
             }
-            self.report.note(format!("Peak volume / capacity · {peak:.2}"));
-            self.report.note(format!("Free flow {:.1} min · loaded {:.1} min",r.dist[b]/60.,(r.dist[b]+delay)/60.));
-            for (i,label) in [(0,"Below 80%"),(3,"80–100%"),(4,"Over capacity")]{self.report.rows.push((COLORS[i],label.into()));}
+            self.report.note(format!("Пиковая загрузка {peak:.2}"));
+            self.report.note(format!("Свободно {:.1} мин · с нагрузкой {:.1} мин",r.dist[b]/60.,(r.dist[b]+delay)/60.));
+            for (i,label) in [(0,"Менее 80 %"),(3,"80–100%"),(4,"Перегрузка")]{self.report.rows.push((COLORS[i],label.into()));}
             return
         }
         let alt=n.solve(&[a],f32::INFINITY,Some(path[path.len()/2].1.id));
         let other=alt.path(b);
-        if other.is_empty(){self.report.note("No detour around middle link".into());}
+        if other.is_empty(){self.report.note("Среднее звено объехать нельзя".into());}
         else{
-            self.report.rows.push((COLORS[3],format!("Detour · {:.0} m · {:.1} min",length(&other),alt.dist[b]/60.)));
+            self.report.rows.push((COLORS[3],format!("Объезд · {:.0} м · {:.1} мин",length(&other),alt.dist[b]/60.)));
             for (u,e) in other{self.report.lines.push(([n.xy[u],n.xy[e.v]],COLORS[3]));}
         }
-        self.report.rows.push((COLORS[0],format!("{label} · {:.0} m · {:.1} min",length(&path),r.dist[b]/60.)));
+        self.report.rows.push((COLORS[0],format!("{label} · {:.0} м · {:.1} мин",length(&path),r.dist[b]/60.)));
         for (u,e) in path{self.report.lines.push(([n.xy[u],n.xy[e.v]],COLORS[0]));}
     }
     fn transit(&mut self,p:&Planning,s:&StreetEditor,import:&ImportState){
@@ -349,34 +349,34 @@ impl Panel{
             }
         }
         for stop in &p.stops{if transfers.contains(&stop.id){self.report.dots.push((stop.p,COLORS[3]));}}
-        self.report.rows.push((COLORS[1],format!("{} stops · {} linked to walk network",p.stops.len(),pins.len())));
-        self.report.rows.push((COLORS[3],format!("{} intermodal stops within 5 min on foot",transfers.len())));
+        self.report.rows.push((COLORS[1],format!("Остановок {} · связаны с пешей сетью {}",p.stops.len(),pins.len())));
+        self.report.rows.push((COLORS[3],format!("Остановок других видов в 5 минутах ходьбы {}",transfers.len())));
         let seq:Vec<_>=self.stops.iter().filter_map(|id|p.stops.iter().find(|x|x.id==*id)).collect();
-        if seq.len()<2{self.report.note("Select two or more stops in order".into());return}
+        if seq.len()<2{self.report.note("Выберите минимум две остановки по порядку".into());return}
         let n=Net::build(p,s,import,if seq[0].mode>=2{3}else{1});
         let mut time=0.;
         for pair in seq.windows(2){
-            if pair[0].mode!=pair[1].mode{self.report.note("Choose stops of one service type".into());return}
-            let Some((a,b))=n.snap(pair[0].p).zip(n.snap(pair[1].p)) else{self.report.note("Stop outside network".into());return};
+            if pair[0].mode!=pair[1].mode{self.report.note("Выберите один вид транспорта".into());return}
+            let Some((a,b))=n.snap(pair[0].p).zip(n.snap(pair[1].p)) else{self.report.note("Остановка вне сети".into());return};
             let r=n.solve(&[a],f32::INFINITY,None);
-            if a==b||!r.dist[b].is_finite(){self.report.note("Unresolved leg · check network and stops".into());return}
+            if a==b||!r.dist[b].is_finite(){self.report.note("Нет связи · проверьте сеть и остановки".into());return}
             time+=r.dist[b];
             for (u,e) in r.path(b){self.report.lines.push(([n.xy[u],n.xy[e.v]],COLORS[0]));}
         }
-        self.report.rows.push((COLORS[0],format!("Scenario · {:.1} min running · {:.1} min average wait",time/60.,self.interval as f32/2.)));
+        self.report.rows.push((COLORS[0],format!("Сценарий · в пути {:.1} мин · ожидание в среднем {:.1} мин",time/60.,self.interval as f32/2.)));
     }
     fn calculate(&mut self,p:&Planning,s:&StreetEditor,import:&ImportState){
         self.report=default();self.pick=0;
         if self.tab==6{return self.transit(p,s,import)}
         let n=Net::build(p,s,import,self.mode);
-        if !n.active.contains(&true){self.report.note("No network for this mode".into());return}
+        if !n.active.contains(&true){self.report.note("Нет сети для этого вида".into());return}
         if self.tab==4{return self.report.connectivity(&n,p)}
-        let Some(starts)=self.starts.iter().map(|&q|n.snap(q)).collect::<Option<Vec<_>>>() else{self.report.note("Origin outside snap range".into());return};
-        if starts.is_empty(){self.report.note("Select origin on map".into());return}
+        let Some(starts)=self.starts.iter().map(|&q|n.snap(q)).collect::<Option<Vec<_>>>() else{self.report.note("Начало вне радиуса привязки".into());return};
+        if starts.is_empty(){self.report.note("Укажите начало на карте".into());return}
         for &u in &starts{self.report.dots.push((n.xy[u],COLORS[0]));}
         if self.tab==3{return self.access(&n,p,s,import,&starts)}
-        let Some(q)=self.dest else{self.report.note("Select destination".into());return};
-        let Some(b)=n.snap(q) else{self.report.note("Destination outside snap range".into());return};
+        let Some(q)=self.dest else{self.report.note("Укажите пункт назначения".into());return};
+        let Some(b)=n.snap(q) else{self.report.note("Конец вне радиуса привязки".into());return};
         self.report.dots.push((n.xy[b],COLORS[4]));
         self.route(&n,starts[0],b,false);
         if self.tab==5{
@@ -386,7 +386,7 @@ impl Panel{
                 let other=Net::build(p,s,import,m);
                 self.mode=m;
                 if let Some((a,b))=other.snap(self.starts[0]).zip(other.snap(q)){self.route(&other,a,b,true)}
-                else{self.report.note(format!("{} · outside network",MODES[m]));}
+                else{self.report.note(format!("{} · вне сети",MODES[m]));}
             }
             self.mode=selected;
         }
@@ -399,39 +399,39 @@ impl Panel{
             if self.tab!=3{self.starts.truncate(1);}
             if self.tab==7{self.mode=1;}
         }
-        ui.heading(["Accessibility","Connectivity","Routes","Public transport","Traffic"][(self.tab-3) as usize]);
-        ui.small("Entire network · 2D plan");
+        ui.heading(["Доступность","Связность","Маршруты","Общ. транспорт","Загрузка дорог"][(self.tab-3) as usize]);
+        ui.small("Вся сеть · план 2D");
         let mut changed=false;
         if self.tab<=5{
             ui.horizontal_wrapped(|ui|{for (i,label) in MODES.iter().enumerate(){changed|=ui.selectable_value(&mut self.mode,i,*label).changed();}});
         }
         if matches!(self.tab,3|5|7){
             ui.horizontal_wrapped(|ui|{
-                if ui.selectable_label(self.pick==1,"Set A").clicked(){self.pick=1;}
+                if ui.selectable_label(self.pick==1,"Задать А").clicked(){self.pick=1;}
                 if self.tab==3{
-                    if ui.selectable_label(self.pick==2,format!("Add origin ({})",self.starts.len())).clicked(){self.pick=2;}
-                }else if ui.selectable_label(self.pick==3,"Set B").clicked(){self.pick=3;}
-                if ui.button("Clear").clicked(){self.starts.clear();self.dest=None;self.pick=0;changed=true;}
+                    if ui.selectable_label(self.pick==2,format!("Добавить начало ({})",self.starts.len())).clicked(){self.pick=2;}
+                }else if ui.selectable_label(self.pick==3,"Задать Б").clicked(){self.pick=3;}
+                if ui.button("Очистить").clicked(){self.starts.clear();self.dest=None;self.pick=0;changed=true;}
             });
-            ui.small(if self.pick>0{"Click on the plan · Esc cancels"}else{"Nearest active node within 150 m · travel between snapped nodes"});
+            ui.small(if self.pick>0{"Щёлкните на плане · Esc для отмены"}else{"Привязка к ближайшему узлу до 150 м. Расчёт между узлами."});
         }
         match self.tab{
             3=>{
-                ui.label("Time bands · minutes");
+                ui.label("Интервалы в минутах");
                 ui.horizontal_wrapped(|ui|{for m in &mut self.levels{changed|=ui.add(egui::DragValue::new(m).range(1..=180)).changed();}});
-                changed|=ui.add(egui::Slider::new(&mut self.radius,10.0..=100.).text("Off-network m")).changed();
-                changed|=ui.add(egui::Slider::new(&mut self.space,10.0..=100.).text("m² per resident")).changed();
-                ui.small("Approximate coverage · final walk at 1.35 m/s. Survey barriers block final access.");
+                changed|=ui.add(egui::Slider::new(&mut self.radius,10.0..=100.).text("Вне сети, м")).changed();
+                changed|=ui.add(egui::Slider::new(&mut self.space,10.0..=100.).text("м² на жителя")).changed();
+                ui.small("Оценка охвата. Последний участок пешком со скоростью 1,35 м/с с учётом барьеров.");
             }
-            4=>{ui.small("Weak components ignore direction. Sinks have no outgoing link.");}
-            5=>{ui.small("Fastest path and detour avoiding its middle link. Modes snap independently.");}
+            4=>{ui.small("Компоненты определяются без учёта направления. Из стоков нет выезда.");}
+            5=>{ui.small("Быстрейший путь и объезд среднего звена. Привязка для каждого вида отдельно.");}
             6=>{
-                ui.small("Scenario line · choose stops in travel order. Bus follows motor roads, tram and train follow rail. No dwell time.");
-                changed|=ui.add(egui::Slider::new(&mut self.interval,1..=90).text("Headway min")).changed();
+                ui.small("Выберите остановки по ходу движения. Автобус идёт по дорогам, трамвай и поезд по рельсам. Без стоянок.");
+                changed|=ui.add(egui::Slider::new(&mut self.interval,1..=90).text("Интервал, мин")).changed();
                 ui.horizontal_wrapped(|ui|{
                     for stop in &p.stops{
                         let rank=self.stops.iter().position(|&id|id==stop.id);
-                        let label=format!("{} {} #{}",rank.map_or(String::new(),|i|format!("{}.",i+1)),["Bus","BRT","Tram","Rail"][stop.mode.min(3) as usize],stop.id);
+                        let label=format!("{} {} #{}",rank.map_or(String::new(),|i|format!("{}.",i+1)),["Автобус","BRT","Трамвай","Ж/д"][stop.mode.min(3) as usize],stop.id);
                         if ui.selectable_label(rank.is_some(),label).clicked(){
                             if let Some(i)=rank{self.stops.remove(i);}else{self.stops.push(stop.id);}changed=true;
                         }
@@ -439,14 +439,14 @@ impl Panel{
                 });
             }
             _=>{
-                ui.small("Single A–B demand scenario · all vehicles on fastest car route. BPR delay model, α 0.15, β 4. Unknown lane counts use one lane.");
-                changed|=ui.add(egui::Slider::new(&mut self.demand,0.0..=5000.).text("Vehicles/h")).changed();
-                changed|=ui.add(egui::Slider::new(&mut self.capacity,300.0..=2500.).text("Vehicles/h/lane")).changed();
+                ui.small("Весь поток А–Б по быстрейшему пути. Модель BPR, α 0,15, β 4. При отсутствии данных принята одна полоса.");
+                changed|=ui.add(egui::Slider::new(&mut self.demand,0.0..=5000.).text("Авт./ч")).changed();
+                changed|=ui.add(egui::Slider::new(&mut self.capacity,300.0..=2500.).text("Авт./ч на полосу")).changed();
             }
         }
         if changed{self.report=default();}
         ui.separator();
-        if ui.button("Calculate").clicked(){self.calculate(p,s,import);}
+        if ui.button("Рассчитать").clicked(){self.calculate(p,s,import);}
         for (color,msg) in &self.report.rows{
             ui.horizontal_wrapped(|ui|{let (dot,_)=ui.allocate_exact_size(egui::vec2(10.,15.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),4.,*color);ui.label(msg);});
         }
@@ -475,7 +475,7 @@ impl Planning{
         let mut panel=std::mem::take(&mut self.analysis);
         panel.ui(ui,self,s,import);
         let r=&panel.report;
-        if (!r.faces.is_empty()||!r.lines.is_empty()||!r.dots.is_empty()) && ui.button("Fit result to plan").clicked(){
+        if (!r.faces.is_empty()||!r.lines.is_empty()||!r.dots.is_empty()) && ui.button("Показать результат").clicked(){
             let mut lo=Vec2::splat(f32::INFINITY);let mut hi=-lo;
             for &q in r.faces.iter().flat_map(|x|&x.0).chain(r.lines.iter().flat_map(|x|&x.0)).chain(r.dots.iter().map(|x|&x.0)){
                 lo=lo.min(q);hi=hi.max(q);
@@ -539,7 +539,7 @@ impl Panel{
     pub(super) fn sheet_report(&self,s:&mut crate::publishing::auto::Scene){
         if self.report.lines.is_empty()&&self.report.faces.is_empty()&&self.report.dots.is_empty(){return}
         let rgb=|c:Ink|[c.r(),c.g(),c.b()];
-        s.analysis=match self.tab{3=>"Accessibility",4=>"Connectivity",5=>"Routes",6=>"Public transport",_=>"Traffic"}.into();
+        s.analysis=match self.tab{3=>"Доступность",4=>"Связность",5=>"Маршруты",6=>"Общ. транспорт",_=>"Загрузка дорог"}.into();
         for (a,c) in &self.report.faces{
             let [r,g,b,_]=c.to_srgba_unmultiplied();
             s.overlay.push((a.to_vec(),[r,g,b].map(|v|v/2+120)));

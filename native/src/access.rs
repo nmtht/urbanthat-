@@ -77,9 +77,9 @@ impl Access {
     }
     pub fn panel(&mut self, ui: &mut egui::Ui, plan: &mut Planning) {
         let survey = &mut plan.survey;
-        ui.heading("Pedestrian access");
-        ui.small("A · pick a start for 5 / 10 / 15 min walking reach. B · pick a destination for directions. Use a sidewalk, entrance or stop.");
-        ui.small("Only decks with footways carry walking routes. Check disconnected endpoints and slope limits.");
+        ui.heading("Пешая доступность");
+        ui.small("А — начало для расчёта зон 5, 10 и 15 минут. Б — пункт назначения. Выберите тротуар, вход или остановку.");
+        ui.small("Пешие маршруты проходят только по сооружениям с тротуарами. Проверьте соединения и уклоны.");
         ui.add_space(6.);
         if crate::design::choices(ui, &mut self.tool, |action| match action {
             crate::design::Action::Walk(t) => Some(t),
@@ -88,29 +88,29 @@ impl Access {
             self.pending = None;
         }
         ui.small(match self.tool {
-            Tool::Start | Tool::End => "Click a sidewalk, entrance or stop",
-            Tool::Passage => "Pick two sidewalks to link",
-            Tool::Barrier => "Pick opposite corners of a blocked area",
+            Tool::Start | Tool::End => "Выберите тротуар, вход или остановку",
+            Tool::Passage => "Укажите два тротуара для соединения",
+            Tool::Barrier => "Укажите противоположные углы препятствия",
             Tool::Door => {
-                "Click a facade to set its entrance. Shift-click restores automatic placement."
+                "Щелчок по фасаду задаёт вход. Shift и щелчок возвращают автовыбор."
             }
-            Tool::Inspect => "Click a flow or marker for details",
+            Tool::Inspect => "Выберите поток или метку для просмотра",
         });
         ui.horizontal(|ui| {
-            if ui.button("Clear route").clicked() {
+            if ui.button("Очистить маршрут").clicked() {
                 self.start = None;
                 self.end = None;
                 self.pending = None;
                 self.solve();
                 self.tool = Tool::Start;
             }
-            if ui.button("Swap A/B").clicked() {
+            if ui.button("Поменять А и Б").clicked() {
                 std::mem::swap(&mut self.start, &mut self.end);
                 self.solve();
             }
         });
         if self.start.is_some() && self.times.is_empty() {
-            ui.label("Start disconnected");
+            ui.label("Начало вне сети");
         }
         if self.end.is_some() && !self.times.is_empty() {
             if let Some((id, time)) = self
@@ -125,13 +125,13 @@ impl Access {
                     len += self.graph.points[u].distance(self.graph.points[v]);
                     v = u;
                 }
-                ui.strong(format!("{:.1} min    ·    {:.0} m", time / 60., len));
+                ui.strong(format!("{:.1} мин · {:.0} м", time / 60., len));
             } else {
-                ui.strong("No walking route");
+                ui.strong("Нет пешего маршрута");
             }
         }
         ui.separator();
-        ui.collapsing("Transit · walking transfers",|ui|{
+        ui.collapsing("Транспорт · пешие пересадки",|ui|{
             let modes:std::collections::HashMap<_,_>=plan.stops.iter()
                 .map(|s|(format!("S{}",s.id),s.mode as usize)).collect();
             let mut rows:Vec<_>=self.graph.pins.iter().filter_map(|(name,p,id)|{
@@ -140,15 +140,15 @@ impl Access {
                 Some((time,name,*p,id.is_some(),mode))
             }).collect();
             rows.sort_by(|a,b|a.0.total_cmp(&b.0));
-            ui.small("A sets the origin. B shows the walk to a platform. Times exclude waiting and riding.");
+            ui.small("А задаёт начало, Б показывает путь до платформы. Без ожидания и поездки.");
             let mut pick=None;
             egui::ScrollArea::vertical().id_salt("transfers").max_height(190.).show(ui,|ui|{
                 for (time,name,p,online,mode) in rows {
                     ui.horizontal_wrapped(|ui|{
                         if ui.add_enabled(online,egui::Button::new("A")).clicked(){pick=Some((true,p));}
                         if ui.add_enabled(online,egui::Button::new("B")).clicked(){pick=Some((false,p));}
-                        let status=if !online {"offline".into()} else if time.is_finite(){format!("{:.1} min",time/60.)} else if self.start.is_some() {"unreachable".into()} else {"ready".into()};
-                        ui.label(format!("{} · {status}",["Bus","BRT","Tram","Rail"][mode.min(3)])).on_hover_text(name.as_str());
+                        let status=if !online {"offline".into()} else if time.is_finite(){format!("{:.1} мин",time/60.)} else if self.start.is_some() {"unreachable".into()} else {"ready".into()};
+                        ui.label(format!("{} · {status}",["Автобус","BRT","Трамвай","Ж/д"][mode.min(3)])).on_hover_text(name.as_str());
                     });
                 }
             });
@@ -157,7 +157,7 @@ impl Access {
                 self.solve();
             }
         });
-        ui.label("Reachable entrances / stops");
+        ui.label("Доступные входы и остановки");
         ui.horizontal(|ui| {
             for (i, color) in BANDS.iter().enumerate() {
                 let limit = (i + 1) * 300;
@@ -173,30 +173,30 @@ impl Access {
                 ui.vertical(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(60., 4.), egui::Sense::hover());
                     ui.painter().rect_filled(r, 2., *color);
-                    ui.label(format!("{} min", limit / 60));
+                    ui.label(format!("{} мин", limit / 60));
                     ui.label(format!("{} / {}", counts[0], counts[1]));
                 });
             }
         });
-        ui.small("1.3 m/s · 8 s per crossing · slope penalty");
+        ui.small("1,3 м/с · 8 с на переход · учёт уклона");
         let offline = self.graph.pins.iter().filter(|pin| pin.2.is_none()).count();
         ui.small(format!(
-            "{} markers · {offline} disconnected",
+            "Меток {} · вне сети {offline}",
             self.graph.pins.len()
         ));
         if ui
             .add(
                 egui::Slider::new(&mut survey.max_grade, 0..=30)
                     .suffix("%")
-                    .text("Max grade"),
+                    .text("Макс. уклон"),
             )
             .changed()
         {
             self.stale = true;
         }
-        ui.small("0% disables grade limit");
+        ui.small("0 % снимает ограничение");
         ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["Reach", "Route", "Design", "Markers", "Flows"]
+            for (i, label) in ["Охват", "Маршрут", "Проект", "Метки", "Потоки"]
                 .iter()
                 .enumerate()
             {
@@ -207,7 +207,7 @@ impl Access {
         });
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!survey.links.is_empty(), egui::Button::new("Undo passage"))
+                .add_enabled(!survey.links.is_empty(), egui::Button::new("Отменить проход"))
                 .clicked()
             {
                 survey.links.pop();
@@ -216,7 +216,7 @@ impl Access {
             if ui
                 .add_enabled(
                     !survey.barriers.is_empty(),
-                    egui::Button::new("Undo barrier"),
+                    egui::Button::new("Отменить барьер"),
                 )
                 .clicked()
             {
@@ -225,11 +225,11 @@ impl Access {
             }
         });
         ui.separator();
-        ui.strong("Measured flows · OD");
-        ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("CSV file path"))
+        ui.strong("Замеры потоков · корреспонденции");
+        ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Путь к файлу CSV"))
             .on_hover_text(flows::HEADER);
         ui.horizontal(|ui| {
-            if ui.button("Import CSV").clicked() {
+            if ui.button("Импорт CSV").clicked() {
                 match std::fs::read_to_string(self.path.trim())
                     .map_err(|e| e.to_string())
                     .and_then(|s| flows::parse(&s))
@@ -237,19 +237,19 @@ impl Access {
                     Ok(data) => {
                         survey.flows = data;
                         self.group = 0;
-                        self.info = "Matrix loaded".into();
+                        self.info = "Матрица загружена".into();
                         self.tool = Tool::Inspect;
                     }
                     Err(e) => self.info = e,
                 }
             }
-            if ui.button("Clear CSV").clicked() {
+            if ui.button("Очистить CSV").clicked() {
                 survey.flows.clear();
                 self.info.clear();
             }
         });
         if survey.flows.is_empty() {
-            ui.small("No observations");
+            ui.small("Нет наблюдений");
         } else {
             if self.group >= survey.flows.len() {
                 self.group = 0;
@@ -274,7 +274,7 @@ impl Access {
             let max = pairs.values().map(|p| p.sum).fold(0., f64::max);
             ui.label(format!("{} · {} {}", row.period, sum, row.unit));
             ui.label(format!(
-                "Zero {}   ·   Missing {}",
+                "Нулей {} · пропусков {}",
                 pairs.values().map(|p| p.zero).sum::<usize>(),
                 pairs.values().map(|p| p.missing).sum::<usize>()
             ));
@@ -291,7 +291,7 @@ impl Access {
                     }
                 });
             }
-            ui.collapsing("Directional totals", |ui| {
+            ui.collapsing("Итоги по направлениям", |ui| {
                 for ((a, b), p) in pairs {
                     ui.label(format!(
                         "{a} → {b}   {}",
@@ -407,7 +407,7 @@ impl Access {
                     let u = ((pt - a - off).dot(b - a) / (b - a).length_sq()).clamp(0., 1.);
                     if pt.distance(a + off + (b - a) * u) < 7. {
                         hit = Some(format!(
-                            "{} → {} · {} {}\n{} · {} · {} rows · {} missing",
+                            "{} → {} · {} {}\n{} · {} · строк {} · пропусков {}",
                             row.from,
                             row.to,
                             p.sum,
@@ -523,7 +523,7 @@ impl Access {
                         }
                         self.stale = true;
                     } else {
-                        self.info = "Click closer to a facade".into();
+                        self.info = "Щёлкните ближе к фасаду".into();
                     }
                 }
                 Tool::Inspect => {}
@@ -541,10 +541,10 @@ impl Access {
                             if u != v && super::walk::passable(plan, st, a, b) {
                                 plan.survey.links.push([a, b]);
                             } else {
-                                self.info = "Blocked passage or road crossing".into();
+                                self.info = "Проход или переход перекрыт".into();
                             }
                         } else {
-                            self.info = "Pick two sidewalks".into();
+                            self.info = "Выберите два тротуара".into();
                         }
                         self.stale = true;
                     } else {

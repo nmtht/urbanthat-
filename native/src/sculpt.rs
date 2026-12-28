@@ -31,7 +31,7 @@ impl Default for Brush {
 
 impl Brush {
     pub fn ui(&mut self, ui: &mut egui::Ui, datum: f32) {
-        ui.heading("Shape terrain");
+        ui.heading("Правка рельефа");
         crate::design::choices(ui, &mut self.mode, |action| match action {
             crate::design::Action::Brush(mode) => Some(mode),
             _ => None,
@@ -42,23 +42,23 @@ impl Brush {
         ui.add(
             egui::Slider::new(&mut self.radius, 1.0..=1000.)
                 .logarithmic(true)
-                .suffix(" m")
-                .text("Radius"),
+                .suffix(" м")
+                .text("Радиус"),
         );
         match self.mode {
             Mode::Raise | Mode::Lower => {
                 ui.add(
                     egui::Slider::new(&mut self.amount, 0.1..=25.)
-                        .suffix(" m")
-                        .text("Step"),
+                        .suffix(" м")
+                        .text("Шаг"),
                 );
             }
             Mode::Level => {
                 ui.horizontal(|ui| {
-                    ui.label("Target elevation");
+                    ui.label("Целевая отметка");
                     let mut absolute = self.target + datum;
                     if ui
-                        .add(egui::DragValue::new(&mut absolute).speed(0.1).suffix(" m"))
+                        .add(egui::DragValue::new(&mut absolute).speed(0.1).suffix(" м"))
                         .changed()
                     {
                         self.target = absolute - datum;
@@ -67,7 +67,7 @@ impl Brush {
             }
             _ => {}
         }
-        ui.small("Click to apply once  ·  Esc to stop  ·  Undo to revert");
+        ui.small("Щелчок применяет · Esc завершает · отмена возвращает");
     }
 
     pub fn apply(self, grid: &mut HeightGrid, origin: Option<[f64; 2]>, center: Vec2) -> usize {

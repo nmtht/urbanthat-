@@ -10,7 +10,7 @@ pub(super) fn load(path: &Path) -> Result<(ProjectData, Vec<u8>), String> {
         .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
         .map_err(|e| e.to_string())?;
     if bytes.len() > LIMIT {
-        return Err("Project exceeds 256 MiB".into());
+        return Err("Проект больше 256 МиБ".into());
     }
     let data = ProjectData::decode(&bytes)?;
     let canonical = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
@@ -19,7 +19,7 @@ pub(super) fn load(path: &Path) -> Result<(ProjectData, Vec<u8>), String> {
 
 pub(super) fn save(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     if bytes.len() > LIMIT {
-        return Err("Project exceeds 256 MiB".into());
+        return Err("Проект больше 256 МиБ".into());
     }
     ProjectData::decode(bytes)?;
     if replace && path.exists() {
@@ -31,7 +31,7 @@ pub(super) fn save(path: &Path, bytes: &[u8], replace: bool) -> Result<(), Strin
 }
 
 fn folder() -> PathBuf {
-    default_path().with_file_name("Recovery")
+    default_path().with_file_name("Восстановление")
 }
 
 pub(super) fn recoveries() -> Vec<PathBuf> {
@@ -64,7 +64,7 @@ fn rotate(dir: &Path, id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
     let stem = Path::new(name)
         .file_stem()
         .and_then(|x| x.to_str())
-        .unwrap_or("Untitled");
+        .unwrap_or("Без названия");
     let prefix = format!("{id}-");
     let path = dir.join(format!("{prefix}{}-{}.urbanthat", new_id(), stem));
     save(&path, bytes, false)?;
@@ -116,10 +116,10 @@ fn independent_recovery_after_restart() {
         &ImportState::default(),
     );
     let first = serde_json::to_vec(&data).unwrap();
-    rotate(&dir, 12, "Other", &first).unwrap();
+    rotate(&dir, 12, "Прочее", &first).unwrap();
     for i in 1..=7 {
         data.hour = i as f32;
-        rotate(&dir, 1, "District", &serde_json::to_vec(&data).unwrap()).unwrap();
+        rotate(&dir, 1, "Район", &serde_json::to_vec(&data).unwrap()).unwrap();
     }
     drop(data);
     let paths = list(&dir);

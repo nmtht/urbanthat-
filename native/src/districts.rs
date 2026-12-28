@@ -8,7 +8,7 @@ use Kind::*;
 const TYPES:[Kind;7]=[District,Park,Water,Greenway,Stream,Axis,Hub];
 impl Kind{
     pub fn area(self)->bool{matches!(self,District|Park|Water)}
-    pub fn label(self)->&'static str{match self{District=>"District",Park=>"Green core",Water=>"Water body",Greenway=>"Green corridor",Stream=>"Watercourse",Axis=>"Strategic axis",Hub=>"Centre"}}
+    pub fn label(self)->&'static str{match self{District=>"Район",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр"}}
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
@@ -96,10 +96,10 @@ pub struct Panel{
 fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,String>{
     let doc:Value=serde_json::from_str(data).map_err(|e|e.to_string())?;
     let read=|v:&Value|->Result<Vec2,String>{
-        let x=v[0].as_f64().ok_or("Missing X")?;let y=v[1].as_f64().ok_or("Missing Y")?;
+        let x=v[0].as_f64().ok_or("Нет X")?;let y=v[1].as_f64().ok_or("Нет Y")?;
         if local{return Ok(Vec2::new(x as f32,y as f32))}
-        let [lat,lon]=origin.ok_or("Set a map origin or select local metres")?;
-        if x.abs()>180.||y.abs()>90.{return Err("Expected WGS84 lon, lat".into())}
+        let [lat,lon]=origin.ok_or("Задайте начало координат или выберите локальные метры")?;
+        if x.abs()>180.||y.abs()>90.{return Err("Нужны долгота и широта WGS84".into())}
         Ok(Vec2::new(((x-lon)*111320.*lat.to_radians().cos()) as f32,((lat-y)*111132.) as f32))
     };
     let mut result=vec![];
@@ -107,24 +107,24 @@ fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,Stri
     for f in entries{
         let g=if f["geometry"].is_object(){&f["geometry"]}else{f};
         let props=&f["properties"];
-        let typ=g["type"].as_str().ok_or("Missing geometry type")?;
+        let typ=g["type"].as_str().ok_or("Нет типа геометрии")?;
         let parts=match typ{
-            "MultiPolygon"|"MultiLineString"=>g["coordinates"].as_array().ok_or("Missing parts")?.as_slice(),
+            "MultiPolygon"|"MultiLineString"=>g["coordinates"].as_array().ok_or("Нет частей")?.as_slice(),
             "Point"|"Polygon"|"LineString"=>std::slice::from_ref(&g["coordinates"]),
-            _=>return Err(format!("Unsupported geometry: {typ}")),
+            _=>return Err(format!("Геометрия не поддерживается — {typ}")),
         };
         for part in parts{
             let (mut pts,base)=if typ=="Point"{(vec![read(part)?],Hub)}else{
                 let area=typ.ends_with("Polygon");
-                if area&&part.as_array().map(Vec::len)!=Some(1){return Err("Split polygons with holes before import".into())}
+                if area&&part.as_array().map(Vec::len)!=Some(1){return Err("Разделите полигоны с отверстиями перед импортом".into())}
                 let coords=if area{&part[0]}else{part};
-                let mut pts=coords.as_array().ok_or("Missing coordinates")?.iter().map(read).collect::<Result<Vec<_>,_>>()?;
+                let mut pts=coords.as_array().ok_or("Нет координат")?.iter().map(read).collect::<Result<Vec<_>,_>>()?;
                 if area&&pts.first()==pts.last(){pts.pop();}
                 (pts,if area{District}else{Greenway})
             };
             pts.dedup();
             let kind=if props["ut_kind"].is_null(){base}else{serde_json::from_value(props["ut_kind"].clone()).map_err(|e|e.to_string())?};
-            if kind.area()!=base.area()||(kind==Hub)!=(base==Hub){return Err("Geometry type mismatch".into())}
+            if kind.area()!=base.area()||(kind==Hub)!=(base==Hub){return Err("Тип геометрии не совпадает".into())}
             let mut item=Feature::new(kind,pts,props["name"].as_str().unwrap_or(kind.label()).into());
             if let Some(v)=props["use"].as_str(){
                 let land=serde_json::from_value(json!(v)).map_err(|e|e.to_string())?;
@@ -133,15 +133,15 @@ fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,Stri
             for (name,target) in [("far",&mut item.spec.far),("height",&mut item.spec.height),("green",&mut item.spec.green),("coverage",&mut item.spec.coverage),("width",&mut item.width)]{
                 if let Some(v)=props[name].as_f64(){*target=v as f32;}
             }
-            if !item.valid(){return Err(format!("Invalid geometry or parameters · {}",item.name))}
+            if !item.valid(){return Err(format!("Ошибка геометрии или параметров · {}",item.name))}
             result.push(item);
         }
     }
-    if result.is_empty(){return Err("Empty import".into())}
+    if result.is_empty(){return Err("Нет данных для импорта".into())}
     Ok(result)
 }
 fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,String>{
-    if !local&&origin.is_none(){return Err("Missing origin".into())}
+    if !local&&origin.is_none(){return Err("Нет начала координат".into())}
     let mut features=vec![];
     for x in items{
         let mut pts:Vec<_>=x.points.iter().map(|q|{
@@ -166,7 +166,7 @@ impl Planning{
         if let Some(i)=t.move_vertex.take(){
             if let Some(item)=t.selected.and_then(|j|self.districts.get_mut(j)){
                 let old=item.points[i];item.points[i]=point;
-                if !item.valid(){item.points[i]=old;t.message="Invalid move".into();}
+                if !item.valid(){item.points[i]=old;t.message="Недопустимый сдвиг".into();}
             }
         }else if t.draw{
             if t.kind==Hub{t.draft.clear();}
@@ -177,7 +177,7 @@ impl Planning{
     }
     pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit){
         let t=&mut self.district_ui;
-        ui.heading("Districts & landscape");
+        ui.heading("Районирование");
         ui.horizontal_wrapped(|ui|{
             for k in TYPES{
                 if ui.selectable_label(t.draw&&t.kind==k,k.label()).clicked(){
@@ -186,13 +186,13 @@ impl Planning{
             }
         });
         if t.draw{
-            ui.small(format!("Click map · {} points · Esc cancels",t.draft.len()));
+            ui.small(format!("Точек {} · щелчок добавляет · Esc отменяет",t.draft.len()));
             ui.horizontal(|ui|{
-                if ui.button("Back").clicked(){t.draft.pop();}
-                if ui.button("Finish").clicked(){
+                if ui.button("Назад").clicked(){t.draft.pop();}
+                if ui.button("Завершить").clicked(){
                     let x=Feature::new(t.kind,t.draft.clone(),format!("{} {}",t.kind.label(),self.districts.len()+1));
                     if x.valid(){t.selected=Some(self.districts.len());self.districts.push(x);t.draw=false;t.draft.clear();t.message.clear();}
-                    else{t.message="Check point count and intersections".into();}
+                    else{t.message="Проверьте число точек и пересечения".into();}
                 }
             });
         }
@@ -205,49 +205,49 @@ impl Planning{
         if let Some(i)=t.selected.filter(|&i|i<self.districts.len()){
             let x=&mut self.districts[i];
             ui.text_edit_singleline(&mut x.name);
-            if ui.button("Frame on map").clicked(){
+            if ui.button("Показать на карте").clicked(){
                 let lo=x.points.iter().copied().reduce(Vec2::min).unwrap();
                 let hi=x.points.iter().copied().reduce(Vec2::max).unwrap();
                 orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);
             }
-            ui.collapsing("Edit vertices",|ui|{
-                ui.small("Select a vertex, then click its new position.");
+            ui.collapsing("Изменить вершины",|ui|{
+                ui.small("Выберите вершину и укажите новое положение.");
                 ui.horizontal_wrapped(|ui|{for n in 0..x.points.len(){
                     if ui.selectable_label(t.move_vertex==Some(n),format!("{}",n+1)).clicked(){t.move_vertex=Some(n);}
                 }});
             });
-            if x.kind.area(){ui.label(format!("{:.2} ha",poly(&x.points).unsigned_area()/10000.));}
+            if x.kind.area(){ui.label(format!("{:.2} га",poly(&x.points).unsigned_area()/10000.));}
             if x.kind==District{
                 ui.horizontal_wrapped(|ui|{
                     for use_type in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Public,LandUse::Industrial,LandUse::Park]{
                         if ui.selectable_label(x.spec.use_type==use_type,use_type.name()).clicked(){x.spec=ZoneSpec::preset(use_type);}
                     }
                 });
-                ui.add(egui::Slider::new(&mut x.spec.height,3.0..=300.).text("Height m"));
-                ui.add(egui::Slider::new(&mut x.spec.far,0.0..=15.).text("FAR"));
-                ui.add(egui::Slider::new(&mut x.spec.green,0.0..=1.).text("Green share"));
-                ui.add(egui::Slider::new(&mut x.spec.coverage,0.0..=1.).text("Coverage"));
-                ui.small("New enclosed zones inherit these values. Smallest enclosing district wins.");
+                ui.add(egui::Slider::new(&mut x.spec.height,3.0..=300.).text("Высота, м"));
+                ui.add(egui::Slider::new(&mut x.spec.far,0.0..=15.).text("КИТ"));
+                ui.add(egui::Slider::new(&mut x.spec.green,0.0..=1.).text("Доля озеленения"));
+                ui.add(egui::Slider::new(&mut x.spec.coverage,0.0..=1.).text("Доля застройки"));
+                ui.small("Новые зоны наследуют параметры наименьшего охватывающего района.");
                 let ids:Vec<_>=self.zones.iter().enumerate().filter(|(_,z)|!self.locked.contains(&z.id)&&parent(&self.districts,&z.poly).is_some_and(|p|std::ptr::eq(p,&self.districts[i]))).map(|(i,_)|i).collect();
-                if ui.button(format!("Apply to {} unlocked zones",ids.len())).clicked(){
+                if ui.button(format!("Применить к свободным зонам ({})",ids.len())).clicked(){
                     for j in ids{self.districts[i].apply(&mut self.zones[j].spec);}
                     self.dirty=true;
                 }
             }else if !x.kind.area()&&x.kind!=Hub{
-                ui.add(egui::Slider::new(&mut x.width,1.0..=500.).text("Width m"));
+                ui.add(egui::Slider::new(&mut x.width,1.0..=500.).text("Ширина, м"));
             }
-            if ui.button("Remove feature").clicked(){self.districts.remove(i);t.selected=None;t.move_vertex=None;}
+            if ui.button("Удалить объект").clicked(){self.districts.remove(i);t.selected=None;t.move_vertex=None;}
         }
         ui.separator();
-        ui.strong("GeoJSON · file path");
+        ui.strong("Путь к GeoJSON");
         ui.text_edit_singleline(&mut t.path);
-        ui.checkbox(&mut t.local,"Local metres (X east, Y south)");
-        ui.checkbox(&mut t.as_zone,"Exchange zoning polygons instead");
+        ui.checkbox(&mut t.local,"Локальные метры (X на восток, Y на юг)");
+        ui.checkbox(&mut t.as_zone,"Обмен полигонами зон");
         ui.horizontal(|ui|{
-            if ui.button("Import").clicked(){
+            if ui.button("Импорт").clicked(){
                 let res=std::fs::read_to_string(t.path.trim()).map_err(|e|e.to_string()).and_then(|s|decode(&s,origin,t.local));
                 t.message=match res{
-                    Ok(items) if t.as_zone&&items.iter().any(|x|!x.kind.area())=>"Zones require polygons".into(),
+                    Ok(items) if t.as_zone&&items.iter().any(|x|!x.kind.area())=>"Для зон нужны полигоны".into(),
                     Ok(items)=>{
                         let count=items.len();
                         if t.as_zone{
@@ -259,16 +259,16 @@ impl Planning{
                             }
                             self.dirty=true;
                         }else{t.selected=Some(self.districts.len());self.districts.extend(items);t.move_vertex=None;t.draw=false;t.draft.clear();}
-                        format!("{count} imported")
+                        format!("Импортировано {count}")
                     }
                     Err(e)=>e,
                 };
             }
-            if ui.button("Export new file").clicked(){
+            if ui.button("Экспорт в новый файл").clicked(){
                 use std::io::Write;
                 let zones;
                 let src=if t.as_zone{zones=self.zones.iter().map(|z|Feature{kind:District,points:z.poly.clone(),name:z.spec.caption.clone(),spec:z.spec.clone(),width:1.}).collect::<Vec<_>>();&zones}else{&self.districts};
-                t.message=encode(src,origin,t.local).and_then(|data|std::fs::File::create_new(t.path.trim()).and_then(|mut f|f.write_all(data.as_bytes())).map_err(|e|e.to_string())).map_or_else(|e|e,|_|"Saved".into());
+                t.message=encode(src,origin,t.local).and_then(|data|std::fs::File::create_new(t.path.trim()).and_then(|mut f|f.write_all(data.as_bytes())).map_err(|e|e.to_string())).map_or_else(|e|e,|_|"Сохранено".into());
             }
         });
         ui.label(&t.message);

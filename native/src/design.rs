@@ -26,63 +26,63 @@ use Desk::*;
 #[derive(Clone, Copy)]
 pub struct Command(pub Action, pub &'static str, pub &'static str);
 pub const COMMANDS: &[Command] = &[
-    Command(Go(Site), "Site", "участок"),
-    Command(Go(Streets), "Streets", "удс дороги"),
+    Command(Go(Site), "Участок", "Site участок"),
+    Command(Go(Streets), "Улицы", "Streets удс дороги"),
     Command(
         Go(Zones),
-        "Zoning",
-        "зонирование морфология morphology landscape",
+        "Зонирование",
+        "Zoning зонирование морфология morphology landscape",
     ),
     Command(
         Go(Architecture),
-        "Architecture",
-        "архитектура фасад facade massing roof",
+        "Архитектура",
+        "Architecture архитектура фасад facade massing roof",
     ),
-    Command(Go(Territory), "Territory", "территория район gis"),
-    Command(Go(Map), "Master plan", "карта генплан cartography"),
-    Command(Go(Analytics), "Analytics", "аналитика статистика"),
-    Command(Plan(PlanTool::Select), "Select", "выбрать V"),
-    Command(Plan(PlanTool::Vertex), "Edit vertices", "вершины M"),
-    Command(Remove, "Delete selection", "удалить"),
-    Command(Import, "Import map", "импорт osm"),
-    Command(Grade, "Terrain & grade", "рельеф"),
-    Command(Plan(PlanTool::Boundary), "Project boundary", "граница"),
-    Command(Plan(PlanTool::Zone), "Draw zone", "зона"),
-    Command(Road(Tool::Line), "Road · straight", "прямая R bridge viaduct tunnel мост эстакада тоннель"),
-    Command(Road(Tool::Curve), "Curve", "кривая C"),
-    Command(Road(Tool::Freehand), "Freehand", "эскиз F"),
-    Command(Plan(PlanTool::Junction), "Junctions", "перекресток"),
-    Command(Road(Tool::Ramp), "At-grade ramp", "съезд"),
-    Command(Fire, "Fire access road", "пожарный"),
-    Command(Plan(PlanTool::Stop), "Transit stop", "остановка"),
-    Command(Plan(PlanTool::Parking), "Surface parking", "парковка"),
-    Command(Materials, "Materials", "материалы"),
-    Command(Light, "Lighting & shadows", "свет тени"),
-    Command(Access, "Pedestrian access", "доступность маршруты"),
-    Command(Report(3), "Accessibility", "доступность изохроны"),
-    Command(Report(4), "Connectivity", "связность тупики"),
-    Command(Report(5), "Routes", "маршруты"),
-    Command(Report(6), "Public transport", "остановки пересадки"),
-    Command(Report(7), "Traffic", "трафик нагрузка"),
-    Command(Report(0), "Network metrics", "удс статистика"),
-    Command(Report(1), "Land balance", "баланс"),
-    Command(Report(2), "Floor area", "площади"),
-    Command(Brush(G::Off), "Brush off", "рельеф выключить"),
-    Command(Brush(G::Raise), "Raise", "рельеф поднять"),
-    Command(Brush(G::Lower), "Lower", "рельеф опустить"),
-    Command(Brush(G::Smooth), "Smooth", "рельеф сгладить"),
-    Command(Brush(G::Level), "Level", "рельеф выровнять"),
-    Command(Walk(W::Start), "A · Start", "access начало"),
-    Command(Walk(W::End), "B · End", "access конец"),
-    Command(Walk(W::Passage), "Passage", "access проход"),
-    Command(Walk(W::Barrier), "Barrier", "access барьер"),
-    Command(Walk(W::Door), "Entrance", "access вход"),
-    Command(Walk(W::Inspect), "Inspect", "access потоки"),
-    Command(Layer(M::Land), "Land use", "карта назначение"),
-    Command(Layer(M::Figure), "Figure / ground", "карта фигура фон"),
-    Command(Layer(M::Density), "Built FAR", "карта плотность"),
-    Command(Layer(M::Green), "Green / net area", "карта озеленение"),
-    Command(Settings, "Interface", "тема панели theme panels layout"),
+    Command(Go(Territory), "Территория", "Territory территория район gis"),
+    Command(Go(Map), "Мастер-план", "Master plan карта генплан cartography"),
+    Command(Go(Analytics), "Аналитика", "Analytics аналитика статистика"),
+    Command(Plan(PlanTool::Select), "Выбор", "Select выбрать V"),
+    Command(Plan(PlanTool::Vertex), "Изменить вершины", "Edit vertices вершины M"),
+    Command(Remove, "Удалить выбранное", "Delete selection удалить"),
+    Command(Import, "Импорт карты", "Import map импорт osm"),
+    Command(Grade, "Рельеф и уклон", "Terrain & grade рельеф"),
+    Command(Plan(PlanTool::Boundary), "Граница проекта", "Project boundary граница"),
+    Command(Plan(PlanTool::Zone), "Начертить зону", "Draw zone зона"),
+    Command(Road(Tool::Line), "Прямая дорога", "Road · straight прямая R bridge viaduct tunnel мост эстакада тоннель"),
+    Command(Road(Tool::Curve), "Кривая", "Curve кривая C"),
+    Command(Road(Tool::Freehand), "От руки", "Freehand эскиз F"),
+    Command(Plan(PlanTool::Junction), "Перекрёстки", "Junctions перекресток"),
+    Command(Road(Tool::Ramp), "Наземный съезд", "At-grade ramp съезд"),
+    Command(Fire, "Пожарный проезд", "Fire access road пожарный"),
+    Command(Plan(PlanTool::Stop), "Остановка ОТ", "Transit stop остановка"),
+    Command(Plan(PlanTool::Parking), "Парковка", "Surface parking парковка"),
+    Command(Materials, "Материалы", "Materials материалы"),
+    Command(Light, "Свет и тени", "Lighting & shadows свет тени"),
+    Command(Access, "Пешая доступность", "Pedestrian access доступность маршруты"),
+    Command(Report(3), "Доступность", "Accessibility доступность изохроны"),
+    Command(Report(4), "Связность", "Connectivity связность тупики"),
+    Command(Report(5), "Маршруты", "Routes маршруты"),
+    Command(Report(6), "Общ. транспорт", "Public transport остановки пересадки"),
+    Command(Report(7), "Загрузка дорог", "Traffic трафик нагрузка"),
+    Command(Report(0), "Показатели сети", "Network metrics удс статистика"),
+    Command(Report(1), "Баланс территории", "Land balance баланс"),
+    Command(Report(2), "Площадь этажей", "Floor area площади"),
+    Command(Brush(G::Off), "Без кисти", "Brush off рельеф выключить"),
+    Command(Brush(G::Raise), "Поднять", "Raise рельеф поднять"),
+    Command(Brush(G::Lower), "Опустить", "Lower рельеф опустить"),
+    Command(Brush(G::Smooth), "Сгладить", "Smooth рельеф сгладить"),
+    Command(Brush(G::Level), "Выровнять", "Level рельеф выровнять"),
+    Command(Walk(W::Start), "А · Начало", "A · Start access начало"),
+    Command(Walk(W::End), "Б · Конец", "B · End access конец"),
+    Command(Walk(W::Passage), "Проход", "Passage access проход"),
+    Command(Walk(W::Barrier), "Препятствие", "Barrier access барьер"),
+    Command(Walk(W::Door), "Вход", "Entrance access вход"),
+    Command(Walk(W::Inspect), "Осмотр", "Inspect access потоки"),
+    Command(Layer(M::Land), "Использование", "Land use карта назначение"),
+    Command(Layer(M::Figure), "Фигура и фон", "Figure / ground карта фигура фон"),
+    Command(Layer(M::Density), "Плотность застройки", "Built FAR карта плотность"),
+    Command(Layer(M::Green), "Доля озеленения", "Green / net area карта озеленение"),
+    Command(Settings, "Интерфейс", "Interface тема панели theme panels layout"),
 ];
 impl Action {
     pub fn territory_tool(self) -> bool {
@@ -327,7 +327,7 @@ impl Palette {
         }
         let mut result = None;
         let mut open = true;
-        egui::Window::new("Commands")
+        egui::Window::new("Команды")
             .anchor(Align2::CENTER_TOP, [0., 58.])
             .open(&mut open)
             .collapsible(false)
@@ -337,7 +337,7 @@ impl Palette {
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Search tools or workspaces…"),
+                        .hint_text("Поиск инструментов и разделов…"),
                 );
                 if self.focus {
                     edit.request_focus();
@@ -346,14 +346,14 @@ impl Palette {
                 if edit.changed() {
                     self.index = 0
                 }
-                if ui.checkbox(&mut self.local_only, format!("Only in {}", desk.title())).changed() {
+                if ui.checkbox(&mut self.local_only, format!("Только в разделе «{}»", desk.title())).changed() {
                     self.index = 0;
                     edit.request_focus();
                 }
                 let hits = results(&self.query, desk, self.local_only);
                 if hits.is_empty() {
-                    ui.weak("No matching tools or workspaces");
-                    if ui.button("Clear search and filters").clicked() {
+                    ui.weak("Ничего не найдено");
+                    if ui.button("Сбросить поиск и фильтры").clicked() {
                         self.query.clear();
                         self.local_only = false;
                         self.index = 0;
@@ -393,7 +393,7 @@ impl Palette {
                 let active = hits[self.index];
                 ui.small(format!("{} / {}   ·   {}   /   {}", self.index + 1, hits.len(),
                     active.0.target(desk).title(), active.1));
-                ui.small("↑ ↓   Navigate       Enter   Run       Esc   Close");
+                ui.small("↑ ↓ Выбор    Enter Выполнить    Esc Закрыть");
             });
         self.open = open && result.is_none();
         result
@@ -429,7 +429,7 @@ pub fn panel(
     saved: Option<egui::Pos2>,
     contents: impl FnOnce(&mut Ui),
 ) -> Option<Rect> {
-    let tools = id == "Tools";
+    let tools = id == "Инструменты";
     let min = if tools { 175. } else { 275. };
     let limit = if tools { 265_f32 } else { 540_f32 };
     let max = if float {
@@ -513,16 +513,16 @@ fn card(ui: &mut Ui, w: f32, h: f32, on: bool, label: &str) -> (Rect, bool) {
 pub fn morphology(ui: &mut Ui, z: &mut ZoneSpec) -> bool {
     use Morphology::*;
     let old = z.morphology;
-    ui.strong("Block form").on_hover_text(z.morphology.name());
+    ui.strong("Форма квартала").on_hover_text(z.morphology.name());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;
         let w = (ui.available_width() - 16.) / 5.;
         for (m, title) in [
-            (Perimeter, "Court"),
-            (Random, "Varied"),
-            (Point, "Point"),
-            (Corridor, "Linear"),
-            (Cluster, "Cluster"),
+            (Perimeter, "Двор"),
+            (Random, "Разная"),
+            (Point, "Точечная"),
+            (Corridor, "Линейная"),
+            (Cluster, "Группа"),
         ] {
             let (r, clicked) = card(ui, w, 65., m == z.morphology, title);
             let at = |x: f32, y: f32| r.min + vec2(x * r.width() / 10., y * r.height() / 10.);
@@ -637,19 +637,19 @@ pub fn section(ui: &mut Ui, z: &mut ZoneSpec) -> bool {
     p.text(
         r.right_top(),
         Align2::RIGHT_BOTTOM,
-        format!("Height  {:.1} m", z.height),
+        format!("Высота {:.1} м", z.height),
         FontId::proportional(12.),
         ui.visuals().text_color(),
     );
     p.text(
         rect.left_bottom() + vec2(12., -1.),
         Align2::LEFT_BOTTOM,
-        format!("Setback  {:.1} m", z.setback),
+        format!("Отступ {:.1} м", z.setback),
         FontId::proportional(11.),
         ui.visuals().text_color(),
     );
     res.on_hover_text(
-        "Drag roof vertically or base horizontally. Diagram uses independent scales.",
+        "Перетаскивайте крышу по вертикали или основание по горизонтали. Масштабы осей различаются.",
     );
     before != (z.height, z.setback)
 }
@@ -751,7 +751,7 @@ pub fn gallery(ui: &mut Ui, b: &mut BuildingSpec) {
             _ => 0,
         });
     ui.horizontal_wrapped(|ui| {
-        for (i, label) in ["Modern", "Historic", "Classic set"].iter().enumerate() {
+        for (i, label) in ["Современный", "Исторический", "Классика"].iter().enumerate() {
             ui.selectable_value(&mut group, i, *label);
         }
     });
@@ -771,7 +771,7 @@ pub fn gallery(ui: &mut Ui, b: &mut BuildingSpec) {
                 } else {
                     format!(
                         "{} · {}",
-                        ["Stone", "Brick", "Modern", "Glass", "Factory"][id as usize / 3],
+                        ["Камень", "Кирпич", "Современный", "Стекло", "Завод"][id as usize / 3],
                         id % 3 + 1
                     )
                 };
@@ -810,7 +810,7 @@ mod tests {
     fn ranked_results_follow_command_destinations() {
         assert!(results("  BRIDGE ", Map, false)[0].0 == Road(Tool::Line));
         assert!(results("МОСТ", Streets, true).iter().any(|c| c.0 == Road(Tool::Line)));
-        assert!(results("Bridge", Map, true).iter().all(|c| c.0 != Road(Tool::Line)));
+        assert!(results("Мост", Map, true).iter().all(|c| c.0 != Road(Tool::Line)));
         assert!(results("", Site, false).iter().all(|c| c.0 != Remove));
         assert!(results("no_such_tool", Site, false).is_empty());
         for desk in [Site, Streets, Zones, Architecture, Map, Analytics, Territory] {

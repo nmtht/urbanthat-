@@ -38,13 +38,13 @@ fn fields(line: &str) -> Result<Vec<String>, String> {
         } else if c == '"' && field.is_empty() && !closed {
             quoted = true;
         } else if c == '"' || closed && !c.is_whitespace() {
-            return Err("Invalid CSV quoting".into());
+            return Err("Ошибка кавычек CSV".into());
         } else {
             field.push(c);
         }
     }
     if quoted {
-        return Err("Unclosed quotation".into());
+        return Err("Незакрытые кавычки".into());
     }
     out.push(field.trim().to_owned());
     Ok(out)
@@ -52,7 +52,7 @@ fn fields(line: &str) -> Result<Vec<String>, String> {
 pub(super) fn parse(text: &str) -> Result<Vec<Flow>, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next() != Some(HEADER) {
-        return Err(format!("Expected {HEADER}"));
+        return Err(format!("Ожидается {HEADER}"));
     }
     let mut coords = BTreeMap::new();
     let mut rows = Vec::new();
@@ -60,7 +60,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Flow>, String> {
         if line.trim().is_empty() {
             continue;
         }
-        let err = format!("Invalid OD row {}", i + 2);
+        let err = format!("Ошибка строки матрицы {}", i + 2);
         let f = fields(line).map_err(|e| format!("{err}: {e}"))?;
         if f.len() != 10 || [0, 1, 7, 8, 9].iter().any(|&j: &usize| f[j].is_empty()) || f[0] == f[1]
         {
@@ -79,7 +79,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Flow>, String> {
         }
         for (key, p) in [(&f[0], a), (&f[1], b)] {
             if coords.insert(key.clone(), p).is_some_and(|q| q != p) {
-                return Err(format!("{err}: inconsistent coordinates for {key}"));
+                return Err(format!("{err} — разные координаты для {key}"));
             }
         }
         let value = if f[6].is_empty() {
@@ -104,7 +104,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Flow>, String> {
         });
     }
     if rows.is_empty() {
-        return Err("Empty matrix".into());
+        return Err("Пустая матрица".into());
     }
     Ok(rows)
 }
@@ -155,10 +155,10 @@ mod tests {
     fn directional_totals_and_missing() {
         let rows = parse(include_str!("../examples/access.csv")).unwrap();
         let pairs = totals(&rows, 0);
-        assert_eq!(pairs[&("Park", "Hub")].sum, 160.);
-        assert_eq!(pairs[&("Hub", "Park")].sum, 55.);
-        assert_eq!(pairs[&("School", "Hub")].zero, 1);
-        assert_eq!(pairs[&("School", "Park")].missing, 1);
+        assert_eq!(pairs[&("Парк", "Узел")].sum, 160.);
+        assert_eq!(pairs[&("Узел", "Парк")].sum, 55.);
+        assert_eq!(pairs[&("Школа", "Узел")].zero, 1);
+        assert_eq!(pairs[&("Школа", "Парк")].missing, 1);
         assert_eq!(pairs.values().map(|p| p.sum).sum::<f64>(), 310.);
         assert!(totals(&[], 0).is_empty());
     }

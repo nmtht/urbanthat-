@@ -10,13 +10,13 @@ use super::*;
 use egui::{vec2, Pos2, Rect, Shape, Stroke};
 use serde_json::Value;
 const THEMES: [&str; 7] = [
-    "Atlas",
-    "Competition",
-    "Diagram",
-    "Monochrome",
-    "Landscape",
-    "Figure Ground",
-    "Custom",
+    "Атлас",
+    "Конкурс",
+    "Схема",
+    "Монохром",
+    "Ландшафт",
+    "Фигура и фон",
+    "Свой формат",
 ];
 const COLORS: [[u32; 8]; 6] = [
     [
@@ -130,14 +130,14 @@ impl Options {
         Ink::from_rgba_unmultiplied(r, g, b, s.opacity)
     }
     pub fn layer(&mut self, ui: &mut egui::Ui, id: usize, k: usize) {
-        ui.collapsing("Line / fill / labels", |ui| {
+        ui.collapsing("Линия / заливка / подписи", |ui| {
             let p = self.pens.entry(id).or_insert_with(|| Pen::new(k));
-            ui.add(egui::Slider::new(&mut p.width, 0.2..=5.).text("Weight"));
-            ui.add(egui::Slider::new(&mut p.fill, 0..=255).text("Fill"));
+            ui.add(egui::Slider::new(&mut p.width, 0.2..=5.).text("Толщина"));
+            ui.add(egui::Slider::new(&mut p.fill, 0..=255).text("Заливка"));
             ui.horizontal(|ui| {
-                ui.checkbox(&mut p.dash, "Dash");
-                ui.checkbox(&mut p.hatch, "Hatch");
-                ui.checkbox(&mut p.labels, "Text");
+                ui.checkbox(&mut p.dash, "Штрих");
+                ui.checkbox(&mut p.hatch, "Штриховка");
+                ui.checkbox(&mut p.labels, "Текст");
             });
         });
     }
@@ -486,21 +486,21 @@ impl Map {
             }
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut opt.auto, "Auto LOD");
-            ui.checkbox(&mut opt.labels, "Labels");
-            ui.checkbox(&mut opt.legend, "Legend");
+            ui.checkbox(&mut opt.auto, "Автодетализация");
+            ui.checkbox(&mut opt.labels, "Подписи");
+            ui.checkbox(&mut opt.legend, "Легенда");
         });
         ui.small(format!(
-            "{} · {} vector objects",
+            "{} · векторных объектов {}",
             self.level,
             self.objects.len()
         ));
         self.stats(ui);
         if self.objects.is_empty() {
-            ui.small("Tile preview · rebuild package for vector controls");
+            ui.small("Предпросмотр тайлов · пересоберите пакет для векторной правки");
             return;
         }
-        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Find object or tag"));
+        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Найти объект или тег"));
         if !self.search.is_empty() {
             let q = self.search.to_lowercase();
             for (id, f) in self
@@ -528,15 +528,15 @@ impl Map {
                 }
             }
         }
-        ui.collapsing("Attribute rules", |ui| {
+        ui.collapsing("Правила атрибутов", |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut opt.filter)
-                    .hint_text("Show only · highway=primary"),
+                    .hint_text("Только highway=primary"),
             );
             ui.add(
-                egui::TextEdit::singleline(&mut opt.highlight).hint_text("Accent · building=yes"),
+                egui::TextEdit::singleline(&mut opt.highlight).hint_text("Выделить building=yes"),
             );
-            if ui.small_button("Clear rules").clicked() {
+            if ui.small_button("Убрать правила").clicked() {
                 opt.filter.clear();
                 opt.highlight.clear();
             }
@@ -551,11 +551,11 @@ impl Map {
                     }
                 });
                 if f.area > 0. {
-                    ui.label(format!("≈ {:.0} m² · {:.1} m perimeter", f.area, f.length));
+                    ui.label(format!("≈ {:.0} м² · периметр {:.1} м", f.area, f.length));
                 } else if f.length > 0. {
-                    ui.label(format!("≈ {:.1} m", f.length));
+                    ui.label(format!("≈ {:.1} м", f.length));
                 }
-                ui.collapsing("Attributes", |ui| {
+                ui.collapsing("Атрибуты", |ui| {
                     for (k, v) in &f.attrs {
                         ui.label(format!("{k} · {v}"));
                     }
@@ -563,11 +563,11 @@ impl Map {
                 if !f.name.is_empty() {
                     let mut offset = opt.offset.get(&id).copied().unwrap_or_default();
                     ui.horizontal(|ui| {
-                        ui.label("Callout");
+                        ui.label("Выноска");
                         for v in &mut offset {
                             ui.add(egui::DragValue::new(v).range(-800.0..=800.0));
                         }
-                        if ui.small_button("Reset").clicked() {
+                        if ui.small_button("Сбросить").clicked() {
                             offset = [0.; 2]
                         }
                     });
@@ -720,11 +720,11 @@ impl Map {
     pub fn begin(&mut self, p: &egui::Painter, px: f32, overlays: &[Rect], active: bool) -> Frame {
         self.legend.clear();
         self.level = match 1. / px {
-            m if m >= 100. => "Region",
-            m if m >= 25. => "Territory",
-            m if m >= 5. => "Settlement",
-            m if m >= 0.5 => "District",
-            _ => "Street",
+            m if m >= 100. => "Регион",
+            m if m >= 25. => "Территория",
+            m if m >= 5. => "Поселение",
+            m if m >= 0.5 => "Район",
+            _ => "Улица",
         };
         let click = p
             .ctx()
@@ -1116,7 +1116,7 @@ mod tests {
     #[test]
     fn cached_footprints_follow_camera_rules_and_transfers() {
         let l: Layer = serde_json::from_value(
-            json!({"name":"Buildings","bounds":[0,1,0,1],"count":1,"tiles":[],"raster":false}),
+            json!({"name":"Здания","bounds":[0,1,0,1],"count":1,"tiles":[],"raster":false}),
         )
         .unwrap();
         let style = Style {
@@ -1196,7 +1196,7 @@ mod tests {
     fn editing_snaps_to_visible_reference_geometry_only() {
         let mut browser = Browser::default();
         browser.catalog=Some(Arc::new(serde_json::from_value(json!({"version":1,"origin":[0,0],"size":2000,
-            "layers":[{"name":"Main roads","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap()));
+            "layers":[{"name":"Главные дороги","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap()));
         browser.pixels_per_meter = 1.;
         browser.set_editing(true);
         browser.snap_gis = true;

@@ -13,12 +13,12 @@ pub enum Style {
 }
 
 pub const USES: [(&str, [u8; 3]); 6] = [
-    ("Housing", [248, 180, 79]),
-    ("Retail", [235, 82, 120]),
-    ("Office", [78, 139, 220]),
-    ("Mixed", [159, 113, 209]),
-    ("Civic", [39, 177, 170]),
-    ("Service", [137, 146, 164]),
+    ("Жильё", [248, 180, 79]),
+    ("Торговля", [235, 82, 120]),
+    ("Офисы", [78, 139, 220]),
+    ("Смешанное", [159, 113, 209]),
+    ("Общественные", [39, 177, 170]),
+    ("Обслуживание", [137, 146, 164]),
 ];
 
 impl Style {
@@ -70,11 +70,11 @@ impl VisualSettings {
     pub fn presentation_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (value, name) in [
-                (Style::Architectural, "Detailed"),
-                (Style::White, "White Model"),
-                (Style::Competition, "Competition"),
-                (Style::Concept, "Concept"),
-                (Style::Diagram, "Diagram"),
+                (Style::Architectural, "Детально"),
+                (Style::White, "Белый макет"),
+                (Style::Competition, "Конкурс"),
+                (Style::Concept, "Концепция"),
+                (Style::Diagram, "Схема"),
             ] {
                 ui.selectable_value(&mut self.style, value, name);
             }
@@ -83,11 +83,11 @@ impl VisualSettings {
             Style::Competition => {
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut self.accent);
-                    ui.label("Proposal · white context");
+                    ui.label("Проект · белое окружение");
                 });
             }
             Style::Concept => {
-                ui.label("Detailed proposals · white context");
+                ui.label("Детальный проект · белое окружение");
             }
             Style::Diagram => {
                 ui.horizontal_wrapped(|ui| {
@@ -100,8 +100,8 @@ impl VisualSettings {
         }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
-            ui.label("Planting");
-            for (i, s) in ["Mixed", "Linden", "Columnar", "Pine", "Spreading"]
+            ui.label("Озеленение");
+            for (i, s) in ["Смешанное", "Липа", "Колонновидное", "Сосна", "Раскидистое"]
                 .iter()
                 .enumerate()
             {
@@ -110,7 +110,7 @@ impl VisualSettings {
         });
         ui.checkbox(
             &mut self.furniture,
-            "Benches, cycle stands & planting beds · High",
+            "Скамейки, велостойки и клумбы · высокое качество",
         );
     }
 }

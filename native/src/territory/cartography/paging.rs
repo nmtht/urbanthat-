@@ -136,7 +136,7 @@ impl LayerData {
         let count = data.features.len();
         if count as u64 != c.layers[id].count {
             return Err(format!(
-                "expected {} records, found {count}",
+                "Ожидалось записей {}, найдено {count}",
                 c.layers[id].count
             ));
         }
@@ -144,11 +144,11 @@ impl LayerData {
         let mut objects = Vec::with_capacity(count);
         for (i, raw) in data.features.into_iter().enumerate() {
             if i % 256 == 0 && cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
+                return Err("Отменено".into());
             }
             let v: Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
             let mut item = Object::read(&v, id, c.origin)
-                .ok_or_else(|| format!("invalid geometry #{}", i + 1))?;
+                .ok_or_else(|| format!("Ошибка геометрии №{}", i + 1))?;
             if paged {
                 let offset = raw.get().as_ptr() as usize - bytes.as_ptr() as usize;
                 spans.push((offset as u64, raw.get().len()));
@@ -163,7 +163,7 @@ impl LayerData {
         if let (Some(path), Some(pages)) = (path, pages.as_ref()) {
             if !cancel.load(Ordering::Relaxed) {
                 if let Err(e) = disk::write(&path, &bytes, c.origin, &objects, &spans, pages) {
-                    eprintln!("Vector cache: {e}");
+                    eprintln!("Векторный кеш — {e}");
                 }
             }
         }
@@ -339,24 +339,24 @@ impl Map {
         let cache = self.cache.lock().unwrap();
         if !cache.sources.is_empty() {
             ui.small(format!(
-                "Reused indexes · {} / {}",
+                "Повторно использовано индексов {} / {}",
                 self.restored,
                 cache.sources.len()
             ));
             ui.small(format!(
-                "{} streamed layers · {} cached shapes · ≈ {:.1} MiB",
+                "Слоёв {} · объектов в кеше {} · ≈ {:.1} МиБ",
                 cache.sources.len(),
                 cache.entries.len(),
                 cache.bytes as f32 / 1048576.
             ));
         }
         if !cache.pending.is_empty() {
-            ui.small(format!("Reading geometry · {} queued", cache.pending.len()));
+            ui.small(format!("Чтение геометрии · в очереди {}", cache.pending.len()));
         }
         if !cache.failed.is_empty() {
             ui.colored_label(
                 Ink::RED,
-                "Vector source changed or unreadable. Reopen package.",
+                "Источник изменён или недоступен. Откройте пакет снова.",
             );
         }
         for e in &self.errors {

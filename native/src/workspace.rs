@@ -25,13 +25,13 @@ const COLORS: [Ink; 7] = [
 impl Desk {
     pub fn title(self) -> &'static str {
         match self {
-            Site => "Site",
-            Streets => "Streets",
-            Zones => "Zoning",
-            Architecture => "Architecture",
-            Map => "Master plan",
-            Analytics => "Analytics",
-            Territory => "Territory",
+            Site => "Участок",
+            Streets => "Улицы",
+            Zones => "Зонирование",
+            Architecture => "Архитектура",
+            Map => "Мастер-план",
+            Analytics => "Аналитика",
+            Territory => "Территория",
         }
     }
     pub fn navigation(self, ui: &mut egui::Ui) -> Option<Self> {
@@ -85,28 +85,28 @@ impl Planning {
         let floor = zones.iter().map(|z| z.floor).sum::<f64>();
         let (value, sub) = match d {
             Streets => (
-                format!("{:.2} km", self.mobility_cache[0] / 1000.),
-                format!("Centerline · {} stops", self.metrics.stops),
+                format!("{:.2} км", self.mobility_cache[0] / 1000.),
+                format!("Оси · остановок {}", self.metrics.stops),
             ),
             Architecture => (
-                format!("{floor:.0} m²"),
+                format!("{floor:.0} м²"),
                 format!(
-                    "Floor area · {} buildings",
+                    "Площадь этажей · зданий {}",
                     zones.iter().map(|z| z.buildings).sum::<usize>()
                 ),
             ),
             _ => (
-                format!("{:.2} ha", area / 10000.),
-                format!("Gross · {} zones", zones.len()),
+                format!("{:.2} га", area / 10000.),
+                format!("Брутто · зон {}", zones.len()),
             ),
         };
         ui.add_space(10.);
         ui.separator();
-        ui.small("PROJECT TOTALS");
+        ui.small("ИТОГИ ПРОЕКТА");
         ui.label(egui::RichText::new(value).font(crate::appearance::medium(24.)));
         ui.small(sub);
         if ui
-            .selectable_label(self.stats_open, "Charts & breakdown")
+            .selectable_label(self.stats_open, "Графики и состав")
             .clicked()
         {
             self.stats_open = !self.stats_open;
@@ -121,13 +121,13 @@ impl Planning {
         };
         if count == 0 {
             ui.label(match d {
-                Architecture => "Generate a zone or import buildings in Site.",
-                Streets => "Draw a street to define its cross section.",
-                _ => "Draw a zone to generate a block.",
+                Architecture => "Создайте зону или импортируйте здания на участке.",
+                Streets => "Начертите улицу для настройки профиля.",
+                _ => "Начертите зону для генерации квартала.",
             });
             return;
         }
-        ui.small(format!("{} OBJECTS", count));
+        ui.small(format!("ОБЪЕКТОВ {}", count));
         egui::ScrollArea::vertical()
             .id_salt("inventory")
             .max_height(310.)
@@ -139,8 +139,8 @@ impl Planning {
                             (
                                 Pick::Building(b.key),
                                 format!(
-                                    "{} {:06x}   /   {} floors",
-                                    if b.imported { "Existing" } else { "Building" },
+                                    "{} {:06x} / этажей {}",
+                                    if b.imported { "Существующие" } else { "Здание" },
                                     b.key & 0xffffff,
                                     b.count
                                 ),
@@ -161,8 +161,8 @@ impl Planning {
                         Streets if i>=streets.streets.len()=>{
                             let j=i-streets.streets.len();
                             let s=&self.structures[j];
-                            let label=match s.kind{PlanTool::Tunnel=>"Tunnel",PlanTool::Viaduct=>"Viaduct",_=>"Bridge"};
-                            (Pick::Structure(j),format!("{} {} · {:.0} m",label,j+1,s.a.distance(s.b)))
+                            let label=match s.kind{PlanTool::Tunnel=>"Тоннель",PlanTool::Viaduct=>"Виадук",_=>"Мост"};
+                            (Pick::Structure(j),format!("{} {} · {:.0} м",label,j+1,s.a.distance(s.b)))
                         }
                         _ => (Pick::Street(i), streets.streets[i].name.clone()),
                     };
@@ -178,7 +178,7 @@ impl Planning {
 pub(super) fn chart(ui: &mut egui::Ui, rows: &[(&str, f64)], unit: &str) {
     let max = rows.iter().map(|r| r.1).fold(0., f64::max);
     if max <= 0. {
-        ui.weak("No quantities in this scope");
+        ui.weak("Нет данных в границах");
         return;
     }
     for (i, &(name, val)) in rows.iter().enumerate() {
@@ -201,9 +201,9 @@ pub(super) fn chart(ui: &mut egui::Ui, rows: &[(&str, f64)], unit: &str) {
 }
 pub(super) fn floor_mix(ui: &mut egui::Ui, f: [f64; 6]) {
     let total: f64 = f.iter().sum();
-    ui.strong("Generated floor area");
+    ui.strong("Площадь созданных этажей");
     if total <= 0. {
-        ui.weak("No generated floor area");
+        ui.weak("Нет созданных этажей");
         return;
     }
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 146.), egui::Sense::hover());
@@ -223,19 +223,19 @@ pub(super) fn floor_mix(ui: &mut egui::Ui, f: [f64; 6]) {
     ui.painter().text(
         r.center(),
         egui::Align2::CENTER_CENTER,
-        format!("{total:.0} m²"),
+        format!("{total:.0} м²"),
         egui::FontId::proportional(14.),
         ui.visuals().text_color(),
     );
     chart(
         ui,
         &[
-            ("Residential", f[0]),
-            ("Commercial", f[1]),
-            ("Office", f[2]),
-            ("Mixed", f[3]),
-            ("Public", f[4]),
-            ("Technical", f[5]),
+            ("Жильё", f[0]),
+            ("Коммерческая", f[1]),
+            ("Офисы", f[2]),
+            ("Смешанное", f[3]),
+            ("Общественные", f[4]),
+            ("Технические", f[5]),
         ],
         "m²",
     );
@@ -250,12 +250,12 @@ impl Planning {
         let green: f64 = zones.iter().map(|z| z.green).sum();
         ui.add_space(12.);
         ui.separator();
-        ui.small("ALL ZONES");
+        ui.small("ВСЕ ЗОНЫ");
         for (i, (label, value)) in [
-            ("Gross area", format!("{:.2} ha", gross / 10000.)),
-            ("Floor area", format!("{floor:.0} m²")),
+            ("Площадь брутто", format!("{:.2} га", gross / 10000.)),
+            ("Площадь этажей", format!("{floor:.0} м²")),
             (
-                "Built FAR",
+                "Плотность застройки",
                 if gross > 0. {
                     format!("{:.2}", floor / gross)
                 } else {
@@ -263,7 +263,7 @@ impl Planning {
                 },
             ),
             (
-                "Green / net",
+                "Озеленение / нетто",
                 if net > 0. {
                     format!("{:.1} %", green * 100. / net)
                 } else {

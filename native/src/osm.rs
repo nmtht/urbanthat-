@@ -20,6 +20,18 @@ const LAYERS: [&str; 10] = [
     "Water",
     "Farmland",
 ];
+const LAYER_NAMES: [&str; 10] = [
+    "Населённые пункты",
+    "Главные дороги",
+    "Ж/д",
+    "Реки",
+    "Местные улицы",
+    "Здания",
+    "Услуги",
+    "Леса",
+    "Вода",
+    "Сельхозугодья",
+];
 type Job = JoinHandle<Result<Value, String>>;
 
 #[derive(Default)]
@@ -77,18 +89,18 @@ fn interpreter() -> Result<String, String> {
             return Ok(path);
         }
     }
-    Err("Python with GDAL and NumPy was not found. From the native folder run bash tools/start-territory.sh".into())
+    Err("Не найдены Python, GDAL и NumPy. В каталоге native выполните bash tools/start-territory.sh".into())
 }
 fn failure(msg: &str) -> String {
     let detail = msg
         .lines()
         .filter(|l| !l.trim().is_empty())
         .last()
-        .unwrap_or("Import worker exited without a result");
+        .unwrap_or("Импорт завершён без результата");
     if detail.contains("403") {
-        format!("Network access denied. Check proxy or network settings. {detail}")
+        format!("Нет доступа к сети. Проверьте прокси и сеть. {detail}")
     } else if detail.contains("429") {
-        format!("Server request limit reached. Retry later using the same path. {detail}")
+        format!("Лимит запросов. Повторите позже с тем же путём. {detail}")
     } else {
         detail.to_owned()
     }
@@ -104,14 +116,14 @@ fn run(spec: Value, progress: Arc<Mutex<String>>) -> Result<Value, String> {
         include_str!("../tools/osm.py")
     );
     let python = interpreter()?;
-    *progress.lock().unwrap() = "Starting GIS worker…".into();
+    *progress.lock().unwrap() = "Запуск ГИС…".into();
     let mut child = Command::new(python)
         .args(["-c", &script])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Python + GDAL required · {e}"))?;
+        .map_err(|e| format!("Нужны Python и GDAL · {e}"))?;
     child
         .stdin
         .take()
@@ -209,7 +221,7 @@ impl Wizard {
         }
         egui::TopBottomPanel::top("territory_progress").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong("Territory");
+                ui.strong("Территория");
                 if self.job.is_some() {
                     ui.spinner();
                     ui.label(self.progress.lock().unwrap().as_str());
@@ -220,10 +232,10 @@ impl Wizard {
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));
                 } else {
                     ui.label(&self.status);
-                    if ui.small_button("Copy").clicked() {
+                    if ui.small_button("Копировать").clicked() {
                         ui.ctx().copy_text(self.status.clone());
                     }
-                    if ui.small_button("Dismiss").clicked() {
+                    if ui.small_button("Закрыть").clicked() {
                         self.status.clear();
                     }
                 }
@@ -232,16 +244,16 @@ impl Wizard {
     }
     pub fn open_result(&mut self, error: &str, path: &str) {
         if !error.is_empty() {
-            self.status = format!("Saved {path}. {error}");
+            self.status = format!("Сохранено {path}. {error}");
         } else {
-            self.status = format!("Opened {path}  {}", self.status);
+            self.status = format!("Открыто {path}  {}", self.status);
         }
     }
     fn start(&mut self, spec: Value) {
         self.searching = spec.get("query").is_some();
         self.status.clear();
         self.started = Some(std::time::Instant::now());
-        *self.progress.lock().unwrap() = "Checking Python, GDAL and NumPy…".into();
+        *self.progress.lock().unwrap() = "Проверка Python, GDAL и NumPy…".into();
         let p = self.progress.clone();
         self.job = Some(std::thread::spawn(move || run(spec, p)));
     }
@@ -252,12 +264,12 @@ impl Wizard {
                 .take()
                 .unwrap()
                 .join()
-                .unwrap_or_else(|_| Err("Worker stopped".into()))
+                .unwrap_or_else(|_| Err("Процесс остановлен".into()))
             {
                 Err(msg) => {
                     self.status = format!(
-                        "{} failed · {msg}",
-                        if self.searching { "Search" } else { "Creation" }
+                        "Ошибка {} · {msg}",
+                        if self.searching { "Поиск" } else { "Создание" }
                     )
                 }
                 Ok(value) if self.searching => {
@@ -266,13 +278,13 @@ impl Wizard {
                     self.area = None;
                     self.manual.clear();
                     if self.results.is_empty() {
-                        self.status = "No polygon found. Try a municipality or coordinates.".into()
+                        self.status = "Полигон не найден. Укажите муниципалитет или координаты.".into()
                     }
                 }
                 Ok(value) => {
                     self.show = false;
                     if let Some(empty) = value["empty"].as_array().filter(|v| !v.is_empty()) {
-                        self.status = format!("No features · {}", json!(empty))
+                        self.status = format!("Нет объектов · {}", json!(empty))
                     }
                     return value["path"].as_str().map(str::to_owned);
                 }
@@ -286,7 +298,7 @@ impl Wizard {
         clipboard: &mut bevy_egui::EguiClipboard,
         keys: &ButtonInput<KeyCode>,
     ) {
-        ui.heading("Create territory from map");
+        ui.heading("Создать территорию по карте");
         ui.hyperlink_to(
             "© OpenStreetMap contributors",
             "https://www.openstreetmap.org/copyright",
@@ -299,7 +311,7 @@ impl Wizard {
             return;
         }
         if ui
-            .add(egui::TextEdit::singleline(&mut self.query).hint_text("Municipality, region"))
+            .add(egui::TextEdit::singleline(&mut self.query).hint_text("Муниципалитет, регион"))
             .changed()
             && parse_box(&self.query).is_some()
         {
@@ -309,7 +321,7 @@ impl Wizard {
         if ui
             .add_enabled(
                 !self.query.trim().is_empty(),
-                egui::Button::new("Search boundaries"),
+                egui::Button::new("Поиск границ"),
             )
             .clicked()
         {
@@ -321,7 +333,7 @@ impl Wizard {
             if ui
                 .selectable_label(
                     i == self.choice && self.manual.is_empty(),
-                    v["name"].as_str().unwrap_or("Area"),
+                    v["name"].as_str().unwrap_or("Площадь"),
                 )
                 .clicked()
             {
@@ -330,7 +342,7 @@ impl Wizard {
                 self.manual.clear()
             }
         }
-        if ui.button("Pilot · Nikolayevka, Ulyanovsk · 4 km").clicked() {
+        if ui.button("Пример · Николаевка, Ульяновская область · 4 км").clicked() {
             self.manual = PILOT.into();
             self.site_map = true;
             self.offline = false;
@@ -340,10 +352,10 @@ impl Wizard {
             self.selected = Some([
                 true, true, false, false, true, false, false, false, false, false,
             ]);
-            self.path = new_package("Nikolayevka");
+            self.path = new_package("Николаевка");
             self.status.clear();
         }
-        ui.small("Or enter west, south, east, north · WGS 84");
+        ui.small("Или запад, юг, восток, север · WGS 84");
         let mut paste = false;
         ui.horizontal(|ui| {
             let field = ui.add(
@@ -354,7 +366,7 @@ impl Wizard {
             if field.changed() {
                 self.area = None;
             }
-            paste = ui.button("Paste").clicked()
+            paste = ui.button("Вставить").clicked()
                 || (field.has_focus() && paste_shortcut(keys));
         });
         if paste {
@@ -364,7 +376,7 @@ impl Wizard {
                 self.area = None;
                 self.status.clear();
             } else {
-                self.status = "Paste four coordinates in order: west, south, east, north.".into();
+                self.status = "Вставьте координаты в порядке запад, юг, восток, север.".into();
             }
         }
         let mut spec = self
@@ -376,7 +388,7 @@ impl Wizard {
         if !self.manual.is_empty() {
             extent = parse_box(&self.manual);
             if extent.is_none() {
-                ui.label("Check coordinates");
+                ui.label("Проверить координаты");
             }
             spec = json!({"box":extent});
         } else if let Some(g) = spec.get("geometry") {
@@ -429,11 +441,11 @@ impl Wizard {
                         0.,
                         accent.gamma_multiply(0.25),
                     );
-                    if ui.small_button("Reset to full boundary").clicked() {
+                    if ui.small_button("Вернуть всю границу").clicked() {
                         self.area = None
                     }
                 } else {
-                    ui.small("Drag to select a smaller area");
+                    ui.small("Выделите меньшую область мышью");
                 }
                 if let Some(area) = self.area {
                     spec["box"] = json!(area)
@@ -449,15 +461,15 @@ impl Wizard {
             let lon = (w + e) / 2.;
             let zoom = (15.0 / size.max(0.01)).log2().floor() as i32 + 12;
             ui.hyperlink_to(
-                format!("Check centre on OSM · {lat:.4}, {lon:.4}"),
+                format!("Проверить центр в OSM · {lat:.4}, {lon:.4}"),
                 format!(
                     "https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map={}/{lat}/{lon}",
                     zoom.clamp(2, 19)
                 ),
             );
-            ui.strong(format!("{x:.1} × {y:.1} km"));
+            ui.strong(format!("{x:.1} × {y:.1} км"));
             if size > 277. {
-                ui.label("Select up to 277 km");
+                ui.label("Выберите до 277 км");
             }
         }
         ui.horizontal(|ui| {
@@ -469,31 +481,31 @@ impl Wizard {
                 self.site_map = false;
             }
             if ui
-                .selectable_label(!self.offline && self.site_map, "OSM map")
+                .selectable_label(!self.offline && self.site_map, "Карта OSM")
                 .clicked()
             {
                 self.offline = false;
                 self.site_map = true;
             }
-            if ui.selectable_label(self.offline, "Local PBF").clicked() {
+            if ui.selectable_label(self.offline, "Локальный PBF").clicked() {
                 self.offline = true;
                 self.site_map = false;
             }
         });
         if self.offline {
-            ui.add(egui::TextEdit::singleline(&mut self.pbf).hint_text("Path to .osm.pbf or .osm"));
-            ui.small("Clip a local extract to the current boundary");
+            ui.add(egui::TextEdit::singleline(&mut self.pbf).hint_text("Путь к .osm.pbf или .osm"));
+            ui.small("Обрезать локальную выгрузку по границе");
         } else if self.site_map {
-            ui.small("One site up to 4.1 km · downloads a full map extract, then filters locally.");
+            ui.small("Один участок до 4,1 км · полная загрузка с локальной фильтрацией.");
             if size > 4.1 {
-                ui.label("Reduce the area or choose Overpass.");
+                ui.label("Уменьшите область или выберите Overpass.");
             }
         }
-        ui.label("Boundary included");
+        ui.label("С границей");
         let selected = self.selected.get_or_insert([
             true, true, false, false, false, false, false, false, false, false,
         ]);
-        for (i, name) in LAYERS.iter().enumerate() {
+        for (i, name) in LAYER_NAMES.iter().enumerate() {
             let limit = match i {
                 _ if self.offline => 277.,
                 4 => 65.,
@@ -508,7 +520,7 @@ impl Wizard {
                 egui::Checkbox::new(
                     &mut selected[i],
                     if !self.offline && (i == 4 || i == 5) {
-                        format!("{name} · ≤ {limit} km")
+                        format!("{name} · ≤ {limit} км")
                     } else {
                         name.to_string()
                     },
@@ -516,29 +528,29 @@ impl Wizard {
             );
         }
         ui.separator();
-        ui.strong("Landscape");
-        ui.checkbox(&mut self.copernicus, "Download Copernicus GLO-30");
+        ui.strong("Ландшафт");
+        ui.checkbox(&mut self.copernicus, "Загрузить Copernicus GLO-30");
         if !self.copernicus {
             ui.add(
                 egui::TextEdit::singleline(&mut self.dem)
-                    .hint_text("Optional DEM · GeoTIFF in metres"),
+                    .hint_text("ЦМР · GeoTIFF в метрах (необязательно)"),
             );
         }
         ui.add(
             egui::TextEdit::singleline(&mut self.imagery)
-                .hint_text("Optional orthophoto · GeoTIFF"),
+                .hint_text("Ортофото · GeoTIFF (необязательно)"),
         );
         if self.path.is_empty() {
-            self.path = new_package("Territory");
+            self.path = new_package("Территория");
         }
-        ui.label("New package path");
+        ui.label("Путь нового пакета");
         ui.text_edit_singleline(&mut self.path);
         if extent.is_none() {
-            ui.label("Select a boundary or enter four coordinates above.");
+            ui.label("Выберите границу или задайте четыре координаты.");
         } else if size > 277. {
-            ui.label("Reduce the longest side to 277 km or less.");
+            ui.label("Уменьшите длинную сторону до 277 км.");
         } else if self.path.trim().is_empty() {
-            ui.label("Enter a new package path.");
+            ui.label("Введите путь нового пакета.");
         }
         if ui
             .add_enabled(
@@ -547,7 +559,7 @@ impl Wizard {
                     && (!self.site_map || size <= 4.1)
                     && (!self.offline || !self.pbf.trim().is_empty())
                     && !self.path.trim().is_empty(),
-                egui::Button::new("Create territory"),
+                egui::Button::new("Создать территорию"),
             )
             .clicked()
         {
@@ -596,7 +608,7 @@ fn territory_failure_remains_visible() {
     assert!(wizard.poll().is_none());
     assert!(wizard.status.contains("403"));
     wizard.poll();
-    assert!(wizard.status.contains("Creation failed"));
+    assert!(wizard.status.contains("Ошибка Создание"));
 }
 
 #[test]

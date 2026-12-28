@@ -50,32 +50,32 @@ pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     let mut changed=false;let names=crate::facade::STYLES;let prev=b.style;
     egui::ComboBox::from_id_salt("building_style").selected_text(names[b.style as usize]).show_ui(ui,|ui|{for (i,n) in names.into_iter().enumerate(){ui.selectable_value(&mut b.style,i as u8,n);}});changed|=prev!=b.style;
     ui.horizontal_wrapped(|ui|{
-        ui.label("Drawing role");
-        for (role,label) in [(None,"Auto"),(Some(false),"Context"),(Some(true),"Proposal")]{
+        ui.label("Роль на схеме");
+        for (role,label) in [(None,"Авто"),(Some(false),"Окружение"),(Some(true),"Проект")]{
             changed |= ui.selectable_value(&mut b.proposal,role,label).changed();
         }
     });
     changed |= crate::planning::architecture::controls(ui,b);
     changed |= facade_controls(ui,b);
-    changed|=ui.checkbox(&mut b.green_roof,"Green roof").changed();changed|=ui.checkbox(&mut b.balconies,"Balconies").changed();changed|=ui.add(egui::Slider::new(&mut b.glazing,0.2..=0.85).text("Glazing ratio")).changed();
-    ui.collapsing("Openings & roof · High", |ui| {
-        changed |= ui.add(egui::Slider::new(&mut b.recess,0.0..=0.6).text("Reveal depth · m")).changed();
-        changed |= ui.add(egui::Slider::new(&mut b.parapet,0.0..=1.5).text("Parapet · m")).changed();
-        changed |= ui.checkbox(&mut b.rooftop_plant,"Rooftop equipment").changed();
+    changed|=ui.checkbox(&mut b.green_roof,"Зелёная кровля").changed();changed|=ui.checkbox(&mut b.balconies,"Балконы").changed();changed|=ui.add(egui::Slider::new(&mut b.glazing,0.2..=0.85).text("Доля остекления")).changed();
+    ui.collapsing("Проёмы и кровля · высокое качество", |ui| {
+        changed |= ui.add(egui::Slider::new(&mut b.recess,0.0..=0.6).text("Глубина откоса, м")).changed();
+        changed |= ui.add(egui::Slider::new(&mut b.parapet,0.0..=1.5).text("Парапет, м")).changed();
+        changed |= ui.checkbox(&mut b.rooftop_plant,"Оборудование на крыше").changed();
     });
-    changed|=ui.checkbox(&mut b.custom_color,"Custom facade colour").changed();if b.custom_color{changed|=ui.color_edit_button_rgb(&mut b.color).changed();}
-    ui.collapsing("Floor uses · ground to roof", |ui| {let uses=["Residential","Retail / commercial","Office","Mixed","Public / services","Parking / technical"];
+    changed|=ui.checkbox(&mut b.custom_color,"Свой цвет фасада").changed();if b.custom_color{changed|=ui.color_edit_button_rgb(&mut b.color).changed();}
+    ui.collapsing("Назначение этажей снизу вверх", |ui| {let uses=["Жильё","Торговля и услуги","Офисы","Смешанное","Общественные функции","Паркинг и техпомещения"];
     for (i,f) in b.floors.iter_mut().enumerate(){let before=*f;egui::ComboBox::from_id_salt(("floor_use",i)).selected_text(format!("{} · {}",i+1,uses[*f as usize])).show_ui(ui,|ui|{for (j,label) in uses.into_iter().enumerate(){ui.selectable_value(f,j as u8,label);}});changed|=before!=*f;}
     });
-    ui.collapsing("Facade pattern by floor · High", |ui| {
+    ui.collapsing("Фасады по этажам · высокое качество", |ui| {
         for (i, &usage) in b.floors.iter().enumerate() {
             let saved = b.facade_floors.get(&i).copied();
             let automatic = b.system.unwrap_or_else(||crate::facade::automatic(b.style,usage));
             let mut selected = saved;
-            let label = saved.map(crate::facade::name).unwrap_or_else(|| format!("Auto · {}",crate::facade::name(automatic)));
-            ui.label(format!("Floor {}",i+1));
+            let label = saved.map(crate::facade::name).unwrap_or_else(|| format!("Авто · {}",crate::facade::name(automatic)));
+            ui.label(format!("Этаж {}",i+1));
             egui::ComboBox::from_id_salt(("floor_facade",i)).selected_text(label).show_ui(ui,|ui|{
-                ui.selectable_value(&mut selected,None,"Inherit building");
+                ui.selectable_value(&mut selected,None,"Как у здания");
                 for id in 0..crate::facade::COUNT as u8 {
                     ui.selectable_value(&mut selected,Some(id),crate::facade::name(id));
                 }
@@ -113,10 +113,10 @@ mod tests {
 fn facade_controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     use crate::facade::{name,swatch,COUNT};
     let mut changed=false;
-    ui.label("Facade system · High");
+    ui.label("Система фасада · высокое качество");
     let before=b.system;
-    egui::ComboBox::from_id_salt("envelope").selected_text(before.map(name).unwrap_or_else(||"By use & style".into())).show_ui(ui,|ui|{
-        ui.selectable_value(&mut b.system,None,"By use & style");
+    egui::ComboBox::from_id_salt("envelope").selected_text(before.map(name).unwrap_or_else(||"По функции и стилю".into())).show_ui(ui,|ui|{
+        ui.selectable_value(&mut b.system,None,"По функции и стилю");
         for range in [15..21,21..COUNT as u8,0..15]{
             ui.separator();
             for id in range{ui.selectable_value(&mut b.system,Some(id),name(id));}
@@ -124,10 +124,10 @@ fn facade_controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     });
     crate::design::gallery(ui,b);
     changed |= before!=b.system;
-    if !b.facade_floors.is_empty() && ui.button("Clear floor overrides").clicked(){
+    if !b.facade_floors.is_empty() && ui.button("Сбросить настройки этажей").clicked(){
         b.facade_floors.clear();changed=true;
     }
-    ui.collapsing("Colour by system",|ui|{
+    ui.collapsing("Цвет по системе",|ui|{
         let mut ids=std::collections::BTreeSet::new();
         ids.extend(b.system);
         for (i,&usage) in b.floors.iter().enumerate(){
@@ -139,7 +139,7 @@ fn facade_controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
                 let mut rgb=b.finishes.get(&id).copied().unwrap_or_else(||if b.custom_color{b.color.map(|x|(255.*x) as u8)}else{swatch(id)});
                 if ui.color_edit_button_srgb(&mut rgb).changed(){b.finishes.insert(id,rgb);changed=true;}
                 ui.monospace(format!("#{:02X}{:02X}{:02X}",rgb[0],rgb[1],rgb[2]));
-                if ui.small_button("Reset").clicked(){changed|=b.finishes.remove(&id).is_some();}
+                if ui.small_button("Сбросить").clicked(){changed|=b.finishes.remove(&id).is_some();}
             });
         }
     });

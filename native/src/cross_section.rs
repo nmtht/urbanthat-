@@ -33,16 +33,16 @@ impl BandKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Travel => "Traffic lane",
-            Self::Bus => "Bus lane",
-            Self::Brt => "BRT lane",
-            Self::Tram => "Tram track",
-            Self::Rail => "Rail track",
-            Self::Cycle => "Cycle track",
-            Self::Parking => "Parking",
-            Self::Median => "Median",
-            Self::Planting => "Planting",
-            Self::Sidewalk => "Sidewalk",
+            Self::Travel => "Полоса движения",
+            Self::Bus => "Автобусная полоса",
+            Self::Brt => "Полоса BRT",
+            Self::Tram => "Трамвайный путь",
+            Self::Rail => "Ж/д путь",
+            Self::Cycle => "Велодорожка",
+            Self::Parking => "Парковка",
+            Self::Median => "Разделитель",
+            Self::Planting => "Озеленение",
+            Self::Sidewalk => "Тротуар",
         }
     }
 
@@ -227,11 +227,11 @@ impl RoadClass {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Access => "Service / access",
-            Self::Local => "Local",
-            Self::Collector => "Collector",
-            Self::Arterial => "Arterial",
-            Self::Expressway => "Expressway",
+            Self::Access => "Проезд",
+            Self::Local => "Местная",
+            Self::Collector => "Сборная",
+            Self::Arterial => "Магистраль",
+            Self::Expressway => "Скоростная",
         }
     }
 
@@ -260,9 +260,9 @@ impl Direction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Both => "Two-way",
-            Self::Forward => "One-way · start to end",
-            Self::Reverse => "One-way · end to start",
+            Self::Both => "Двустороннее",
+            Self::Forward => "В одну сторону · от начала",
+            Self::Reverse => "В одну сторону · от конца",
         }
     }
 

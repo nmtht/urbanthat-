@@ -82,7 +82,7 @@ impl Object {
             profile,
             layer,
             name: if self.name.is_empty() {
-                hw.unwrap_or("Existing street").into()
+                hw.unwrap_or("Существующая улица").into()
             } else {
                 self.name.clone()
             },
@@ -193,7 +193,7 @@ impl Browser {
         project: impl Fn(Vec2) -> Pos2,
     ) {
         let preview = Area {
-            name: "New site".into(),
+            name: "Новый участок".into(),
             center: o.target.xz(),
             side: self.side,
         };
@@ -224,7 +224,7 @@ impl Browser {
             return false;
         }
         if self.stream.loading() {
-            ui.small("Indexing vector layers…");
+            ui.small("Индексация векторных слоёв…");
             return false;
         }
         let link = &mut state.link;
@@ -232,18 +232,18 @@ impl Browser {
         ui.separator();
         let mut batch = None;
         if let Some(rect) = self.viewport {
-            ui.strong("Transfer current view");
+            ui.strong("Перенос текущего вида");
             ui.horizontal(|ui| {
                 if ui
-                    .small_button("Streets")
-                    .on_hover_text("Whole axes crossing the view")
+                    .small_button("Улицы")
+                    .on_hover_text("Целые оси в пределах вида")
                     .clicked()
                 {
                     batch = Some((rect, true));
                 }
                 if ui
-                    .small_button("Buildings")
-                    .on_hover_text("Buildings centred in view")
+                    .small_button("Здания")
+                    .on_hover_text("Здания с центром в кадре")
                     .clicked()
                 {
                     batch = Some((rect, false));
@@ -251,19 +251,19 @@ impl Browser {
             });
         }
         ui.separator();
-        ui.strong("Design areas");
-        ui.toggle_value(&mut self.preview, "+ Frame at map centre");
+        ui.strong("Проектные участки");
+        ui.toggle_value(&mut self.preview, "+ Рамка в центре карты");
         if self.preview {
             if self.side == 0. {
                 self.side = 500.
             }
-            ui.add(egui::TextEdit::singleline(&mut self.draft_area).hint_text("Site name"));
-            ui.add(egui::Slider::new(&mut self.side, 100.0..=5000.).suffix(" m"));
+            ui.add(egui::TextEdit::singleline(&mut self.draft_area).hint_text("Название участка"));
+            ui.add(egui::Slider::new(&mut self.side, 100.0..=5000.).suffix(" м"));
             let name = self.draft_area.trim();
             if ui
                 .add_enabled(
                     !name.is_empty() && !link.areas.iter().any(|a| a.name == name),
-                    egui::Button::new("Save area"),
+                    egui::Button::new("Сохранить участок"),
                 )
                 .clicked()
             {
@@ -280,13 +280,13 @@ impl Browser {
 
         for (i, a) in link.areas.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
-                if ui.button(&a.name).on_hover_text("Open in Site").clicked() {
+                if ui.button(&a.name).on_hover_text("Открыть участок").clicked() {
                     self.jump = Some((a.center, a.side * 1.6));
                     open = true;
                 }
                 if ui
                     .small_button("×")
-                    .on_hover_text("Remove frame only")
+                    .on_hover_text("Убрать только рамку")
                     .clicked()
                 {
                     remove = Some(i)
@@ -294,15 +294,15 @@ impl Browser {
             });
             ui.horizontal(|ui| {
                 if ui
-                    .small_button("Streets")
-                    .on_hover_text("Transfer whole visible axes crossing frame")
+                    .small_button("Улицы")
+                    .on_hover_text("Перенести видимые оси целиком")
                     .clicked()
                 {
                     batch = Some((a.rect(), true))
                 }
                 if ui
-                    .small_button("Buildings")
-                    .on_hover_text("Transfer visible buildings by centre")
+                    .small_button("Здания")
+                    .on_hover_text("Перенести здания по центру")
                     .clicked()
                 {
                     batch = Some((a.rect(), false))
@@ -337,7 +337,7 @@ impl Browser {
                 }
             }
             ids.sort_unstable();
-            self.transfer_note = "No new matching vectors".into();
+            self.transfer_note = "Нет новых подходящих объектов".into();
         }
         if let Some(i) = remove {
             link.areas.remove(i);
@@ -348,7 +348,7 @@ impl Browser {
                 && ui
                     .add_enabled(
                         !link.sources.contains_key(&f.key),
-                        egui::Button::new("Transfer selected"),
+                        egui::Button::new("Перенести выбор"),
                     )
                     .clicked()
             {
@@ -368,20 +368,20 @@ impl Browser {
                     n += 1;
                 }
             }
-            self.transfer_note = format!("Transferred {n} of {}", ids.len());
+            self.transfer_note = format!("Перенесено {n} из {}", ids.len());
         }
         if !self.transfer_note.is_empty() {
             ui.small(&self.transfer_note);
         }
-        ui.collapsing("District streets", |ui| {
+        ui.collapsing("Улицы района", |ui| {
             let [e, p] = self.vectors.totals(c, link, streets);
             ui.label(format!(
-                "Existing  {:.2} km\nProposed  {:.2} km\nTotal  {:.2} km",
+                "Существующие {:.2} км\nПроектные {:.2} км\nВсего {:.2} км",
                 e / 1000.,
                 p / 1000.,
                 (e + p) / 1000.
             ));
-            ui.small("Vectors + design");
+            ui.small("Векторы и проект");
         });
         open
     }
@@ -393,14 +393,14 @@ mod tests {
     use serde_json::json;
     #[test]
     fn shared_axis_after_edit_save_and_delete() {
-        let c:Catalog=serde_json::from_value(json!({"version":1,"origin":[0,0],"size":2000,"layers":[{"name":"Main roads","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap();
+        let c:Catalog=serde_json::from_value(json!({"version":1,"origin":[0,0],"size":2000,"layers":[{"name":"Главные дороги","bounds":[0,0,1,1],"count":1,"raster":false,"tiles":[]}],"places":[]})).unwrap();
         let f=Object::read(&json!({"properties":{"name":"A","lanes":"3","oneway":"yes"},"geometry":{"type":"LineString","coordinates":[[-0.001,0],[0.001,0]]}}),0,c.origin).unwrap();
         let mut link = Link::default();
         let mut streets = StreetEditor::default();
         let mut plan = Planning::default();
         for x in [0., 50.] {
             let a = Area {
-                name: format!("Area {x}"),
+                name: format!("Участок {x}"),
                 side: 100.,
                 center: Vec2::new(x, 0.),
             };

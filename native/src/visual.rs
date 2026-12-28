@@ -2,11 +2,11 @@ use super::*;
 use bevy::{image::{ImageLoaderSettings,ImageSampler,ImageSamplerDescriptor,ImageAddressMode},math::Affine2,pbr::prelude::EnvironmentMapLight};
 use bevy_egui::egui;
 pub const MATERIALS:[(&str,&str);12]=[
-    ("Asphalt","asphalt_02"),("Concrete paving","concrete_pavement_02"),("Grass","leafy_grass"),("Red brick","red_bricks_04"),
-    ("Stone blocks","sandstone_blocks_04"),("Plaster","plastered_wall_05"),("Concrete","dirty_concrete"),("Brick paving","brick_pavement"),
-    ("Brown brick","brown_brick_02"),("White brick","white_bricks"),("Cobblestone","cobblestone_floor_001"),("Painted concrete","painted_concrete_02")
+    ("Асфальт","asphalt_02"),("Бетонное мощение","concrete_pavement_02"),("Трава","leafy_grass"),("Красный кирпич","red_bricks_04"),
+    ("Каменные блоки","sandstone_blocks_04"),("Штукатурка","plastered_wall_05"),("Бетон","dirty_concrete"),("Кирпичное мощение","brick_pavement"),
+    ("Коричневый кирпич","brown_brick_02"),("Белый кирпич","white_bricks"),("Брусчатка","cobblestone_floor_001"),("Окрашенный бетон","painted_concrete_02")
 ];
-pub const ROLES:[&str;8]=["Road asphalt","Sidewalk paving","Landscape","Masonry facade","Brick facade","Modern facade","Industrial facade","Roof"];
+pub const ROLES:[&str;8]=["Асфальт дороги","Мощение тротуара","Ландшафт","Каменный фасад","Кирпичный фасад","Современный фасад","Промышленный фасад","Крыша"];
 #[derive(Clone,serde::Serialize,serde::Deserialize,PartialEq)]
 pub struct SurfaceSettings{pub preset:usize,pub tint:[f32;3],pub roughness:f32,pub tile_m:f32,pub metal:f32}
 #[derive(Clone,serde::Serialize,serde::Deserialize,PartialEq)]
@@ -47,48 +47,48 @@ impl VisualLibrary{
 pub fn load_visual_assets(mut library:ResMut<VisualLibrary>,server:Res<AssetServer>,env:Res<Environment>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>){if library.load(&server,&env.visual,streets.quality){streets.dirty=true;plan.dirty=true;}}
 pub fn material_ui(ctx:&egui::Context,env:&mut Environment,library:&VisualLibrary,pack:&mut AssetPack,server:&AssetServer,quality:u8)->bool{
     if !env.materials_open{return false}let before=env.visual.clone();let mut open=env.materials_open;
-    egui::Window::new("Material library").open(&mut open).default_width(430.).show(ctx,|ui|{
-        ui.heading("Drawing style");
+    egui::Window::new("Библиотека материалов").open(&mut open).default_width(430.).show(ctx,|ui|{
+        ui.heading("Стиль графики");
         ui.horizontal(|ui|{
-            if ui.selectable_label(!env.visual.enabled,"Architectural").clicked(){
+            if ui.selectable_label(!env.visual.enabled,"Архитектурный").clicked(){
                 env.visual.enabled=false;env.visual.hdri=false;env.visual.tree_models=false;
             }
-            ui.selectable_value(&mut env.visual.enabled,true,"Photo materials");
+            ui.selectable_value(&mut env.visual.enabled,true,"Фотоматериалы");
         });
         if !env.visual.enabled{
             env.visual.presentation_ui(ui);
-            ui.checkbox(&mut env.visual.traffic_signs,"Traffic signs");
+            ui.checkbox(&mut env.visual.traffic_signs,"Дорожные знаки");
             for i in [0,1,2,6,7]{ui.horizontal(|ui|{
                 ui.color_edit_button_rgb(&mut env.visual.surfaces[i].tint);
                 ui.label(ROLES[i]);
             });}
-            if ui.button("Reset palette").clicked(){env.visual=VisualSettings::default();}
+            if ui.button("Сбросить палитру").clicked(){env.visual=VisualSettings::default();}
             return;
         }
-        ui.checkbox(&mut env.visual.tree_models,"Use textured tree models");
-        ui.checkbox(&mut env.visual.traffic_signs,"Automatic traffic signs");
-        ui.checkbox(&mut env.visual.hdri,"HDR environment lighting");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Environment intensity"));
-        ui.separator();ui.strong("Visual asset manager");
+        ui.checkbox(&mut env.visual.tree_models,"Текстурированные деревья");
+        ui.checkbox(&mut env.visual.traffic_signs,"Автоматические знаки");
+        ui.checkbox(&mut env.visual.hdri,"Освещение HDR");ui.add(egui::Slider::new(&mut env.visual.hdri_intensity,0.0..=1200.).text("Яркость окружения"));
+        ui.separator();ui.strong("Менеджер ресурсов");
         let installed=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"1k")).count();
         let high=MATERIALS.iter().filter(|(_,slug)|complete_set(slug,"2k")).count();
         let ready=library.maps.values().filter(|m|server.is_loaded_with_dependencies(m.color.id())&&m.normal.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))&&m.arm.as_ref().is_none_or(|h|server.is_loaded_with_dependencies(h.id()))).count();
-        ui.label(format!("Optional downloaded color sets: {installed}/12 (1K), {high}/12 (2K)"));
-        ui.small("Missing maps use solid colours.");ui.label(format!("Active material sets ready in Bevy: {ready}/{}",library.maps.len()));
-        ui.label(format!("Tree models: {} · HDRI: {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
-        ui.small(format!("Asset folder: {}",asset_root().display()));
-        if quality==0{ui.colored_label(ui.visuals().error_fg_color,"Low quality displays building and tree masses. Switch to High for scanned materials.");}
+        ui.label(format!("Загруженные наборы цвета {installed}/12 (1K), {high}/12 (2K)"));
+        ui.small("Если карты нет, используется сплошной цвет.");ui.label(format!("Готовые материалы Bevy {ready}/{}",library.maps.len()));
+        ui.label(format!("Деревья {} · HDRI {}",[&library.trees,&library.fir].into_iter().filter(|h|h.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))).count(),library.diffuse.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))&&library.specular.as_ref().is_some_and(|h|server.is_loaded_with_dependencies(h.id()))));
+        ui.small(format!("Папка ресурсов — {}",asset_root().display()));
+        if quality==0{ui.colored_label(ui.visuals().error_fg_color,"На низком качестве здания и деревья упрощены. Для фотоматериалов выберите высокое.");}
         if pack.running{ui.add(egui::ProgressBar::new(pack.done as f32/pack.total.max(1) as f32).show_percentage());}
         ui.label(&pack.message);
-        ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Download optional 1K pack")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Install 2K pack")).clicked(){pack.request=Some(true);}});
-        if !pack.errors.is_empty(){ui.collapsing(format!("Download errors ({})",pack.errors.len()),|ui|{egui::ScrollArea::vertical().max_height(130.).show(ui,|ui|{for e in &pack.errors{ui.colored_label(ui.visuals().error_fg_color,e);}});});}
+        ui.horizontal_wrapped(|ui|{if ui.add_enabled(!pack.running,egui::Button::new("Скачать пакет 1K")).clicked(){pack.request=Some(false);}if ui.add_enabled(!pack.running,egui::Button::new("Установить пакет 2K")).clicked(){pack.request=Some(true);}});
+        if !pack.errors.is_empty(){ui.collapsing(format!("Ошибки загрузки ({})",pack.errors.len()),|ui|{egui::ScrollArea::vertical().max_height(130.).show(ui,|ui|{for e in &pack.errors{ui.colored_label(ui.visuals().error_fg_color,e);}});});}
         ui.separator();
         egui::ScrollArea::vertical().max_height(510.).show(ui,|ui|{for (i,role) in ROLES.iter().enumerate(){ui.collapsing(*role,|ui|{
-            let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){let slug=MATERIALS[j].1;let label=if complete_set(slug,"1k"){format!("{name} · downloaded")}else{format!("{name} · starter")};ui.selectable_value(&mut p.preset,j,label);}});
+            let p=&mut env.visual.surfaces[i];p.preset=p.preset.min(MATERIALS.len()-1);egui::ComboBox::from_id_salt(("material",i)).selected_text(MATERIALS[p.preset].0).show_ui(ui,|ui|{for (j,(name,_)) in MATERIALS.iter().enumerate(){let slug=MATERIALS[j].1;let label=if complete_set(slug,"1k"){format!("{name} · загружено")}else{format!("{name} · начальный")};ui.selectable_value(&mut p.preset,j,label);}});
             let slug=MATERIALS[p.preset].1;if let Some(path)=map_path(slug,"1k","diff").or_else(||{let starter=["asphalt","paving","grass","brick","concrete","plaster","concrete","paving","brick","plaster","paving","concrete"][p.preset];Some(format!("starter/{starter}/diff.jpg"))}){let cache_id=egui::Id::new(("material_preview",p.preset));let texture=ctx.data_mut(|d|d.get_temp::<egui::TextureHandle>(cache_id));let texture=texture.or_else(||{let image=image::open(asset_root().join(path)).ok()?.thumbnail(128,128).to_rgba8();let t=ctx.load_texture(format!("material-preview-{}",p.preset),egui::ColorImage::from_rgba_unmultiplied([image.width() as usize,image.height() as usize],image.as_raw()),egui::TextureOptions::LINEAR);ctx.data_mut(|d|d.insert_temp(cache_id,t.clone()));Some(t)});if let Some(t)=texture{ui.image((t.id(),egui::vec2(96.,96.)));}}
-            ui.color_edit_button_rgb(&mut p.tint);ui.add(egui::Slider::new(&mut p.tile_m,0.25..=20.).suffix(" m").text("Texture repeat"));ui.add(egui::Slider::new(&mut p.roughness,0.09..=1.).text("Roughness multiplier"));ui.add(egui::Slider::new(&mut p.metal,0.0..=1.).text("Metallic multiplier"));
+            ui.color_edit_button_rgb(&mut p.tint);ui.add(egui::Slider::new(&mut p.tile_m,0.25..=20.).suffix(" м").text("Масштаб текстуры"));ui.add(egui::Slider::new(&mut p.roughness,0.09..=1.).text("Множитель шероховатости"));ui.add(egui::Slider::new(&mut p.metal,0.0..=1.).text("Множитель металличности"));
         });}});
-        if ui.button("Reset material defaults").clicked(){env.visual=VisualSettings::default();}
-        ui.hyperlink_to("Photo-scanned assets • Powered by Poly Haven","https://polyhaven.com/");
+        if ui.button("Сбросить материалы").clicked(){env.visual=VisualSettings::default();}
+        ui.hyperlink_to("Фотосканирование · Poly Haven","https://polyhaven.com/");
     });env.materials_open=open;before!=env.visual
 }
 pub fn hdri_lighting(mut c:Commands,env:Res<Environment>,library:Res<VisualLibrary>,streets:Res<StreetEditor>,camera:Query<(Entity,Option<&EnvironmentMapLight>),With<Camera3d>>){

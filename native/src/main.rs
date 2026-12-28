@@ -76,9 +76,9 @@ fn window_brand(
 
 fn main() {
     #[cfg(feature="photo-starter")]
-    if let Err(e)=starter_assets::install_starter(){eprintln!("Bundled asset preparation failed: {e}");}
+    if let Err(e)=starter_assets::install_starter(){eprintln!("Не удалось подготовить ресурсы — {e}");}
     let args:Vec<_>=std::env::args().collect();if args.iter().any(|a|a=="--install-assets"){std::process::exit(if pack_cli(args.iter().any(|a|a=="--high")){0}else{1});}
-    if let Err(e)=std::fs::create_dir_all(asset_root()){eprintln!("Asset directory: {e}");}
+    if let Err(e)=std::fs::create_dir_all(asset_root()){eprintln!("Каталог ресурсов — {e}");}
     let preview=args.iter().any(|a|a=="--mobility-demo"||a=="--architecture-demo"||a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();
@@ -253,8 +253,8 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         let branch = new_id();
         let junction = Vec2::new(-45.0, 0.0);
         streets.replace(vec![
-            Street { id: avenue, points: vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)], profile, name:"Material test avenue".into(), layer:0 },
-            Street { id: branch, points: vec![junction,Vec2::new(-45.,-42.)], profile: Profile::default(), name:"Test side street".into(), layer:0 },
+            Street { id: avenue, points: vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)], profile, name:"Тестовый проспект".into(), layer:0 },
+            Street { id: branch, points: vec![junction,Vec2::new(-45.,-42.)], profile: Profile::default(), name:"Боковая улица".into(), layer:0 },
         ]);
         let a = ApproachKey { street: avenue, reversed: false };
         let b = ApproachKey { street: branch, reversed: false };

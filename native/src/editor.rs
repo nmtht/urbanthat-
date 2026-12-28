@@ -14,45 +14,45 @@ pub struct ImportState{
     pub origin:Option<[f64;2]>,pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState{fn default()->Self{Self{albums:default(),publishing:false,views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Empty project".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+impl Default for ImportState{fn default()->Self{Self{albums:default(),publishing:false,views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Пустой проект".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
 impl ImportState{pub fn cancel_pending(&mut self){self.terrain_editor.cancel_pending();self.receiver=None;self.map_open=false;self.tile_rx=None;}}
 fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
 fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
 fn coords(input:&str)->Option<(f64,f64)>{let mut it=input.split(',');let lat=it.next()?.trim().parse::<f64>().ok()?;let lon=it.next()?.trim().parse::<f64>().ok()?;if it.next().is_some()||!lat.is_finite()||!lon.is_finite()||lat.abs()>85.||lon.abs()>179.99{return None}Some((lat,lon))}
 fn start_import(state:&mut ImportState){
     if state.receiver.is_some(){return}
-    let Some((lat,lon))=coords(&state.input)else{state.status="Invalid coordinates".into();return};
-    let (tx,rx)=mpsc::channel();std::thread::spawn(move||{let _=tx.send(osm(lat,lon).map(|d|(lat,lon,d)));});state.receiver=Some(Mutex::new(rx));state.status="Importing buildings and streets…".into();
+    let Some((lat,lon))=coords(&state.input)else{state.status="Неверные координаты".into();return};
+    let (tx,rx)=mpsc::channel();std::thread::spawn(move||{let _=tx.send(osm(lat,lon).map(|d|(lat,lon,d)));});state.receiver=Some(Mutex::new(rx));state.status="Импорт зданий и улиц…".into();
 }
 fn request_tile(state:&mut ImportState){
-    let (x,y,z)=state.tile;let (tx,rx)=mpsc::channel();state.tile_rx=Some(Mutex::new(rx));state.map_status="Loading map…".into();state.texture=None;
+    let (x,y,z)=state.tile;let (tx,rx)=mpsc::channel();state.tile_rx=Some(Mutex::new(rx));state.map_status="Загрузка карты…".into();state.texture=None;
     std::thread::spawn(move||{use std::io::Read;let url=format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");let result=ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build().get(&url).set("User-Agent","UrbanThatNative/0.2 (https://github.com/nmtht/urbanthat-)").call().map_err(|e|e.to_string()).and_then(|r|{let mut b=vec![];r.into_reader().take(2_000_000).read_to_end(&mut b).map_err(|e|e.to_string())?;Ok(b)});let _=tx.send(result);});
 }
 fn section(ui:&mut egui::Ui,title:&str){ui.add_space(12.);ui.label(egui::RichText::new(title).size(12.).strong());ui.add_space(5.);}
 pub fn profile_ui(ui:&mut egui::Ui,p:&mut Profile)->bool{
     let mut changed=false;
-    section(ui,"CARRIAGEWAY");changed|=ui.checkbox(&mut p.fire_access,"Fire access / service drive").changed();if p.fire_access{ui.small("Design width depends on building height (3.5 / 4.2 / 6 m).");}
-    changed|=ui.add(egui::Slider::new(&mut p.lanes,0..=8).text("General lanes")).changed();
-    changed|=ui.add(egui::Slider::new(&mut p.lane_width,2.0..=if p.fire_access{8.0}else{4.5}).step_by(0.25).suffix(" m").text("Lane width")).changed();
-    changed|=ui.checkbox(&mut p.bus,"Dedicated bus lanes").changed();changed|=ui.checkbox(&mut p.brt,"BRT · 2 × 3.75 m").changed();
-    let rail=p.rail;egui::ComboBox::from_id_salt("rail_profile").selected_text(["No rail","Light rail / tram","Heavy rail"][p.rail as usize]).show_ui(ui,|ui|{for (i,label) in ["No rail","Light rail / tram","Heavy rail"].into_iter().enumerate(){ui.selectable_value(&mut p.rail,i as u8,label);}});changed|=p.rail!=rail;
-    section(ui,"STREET EDGE · EACH SIDE");
-    changed|=ui.add(egui::Slider::new(&mut p.bike,0.0..=4.0).step_by(0.25).suffix(" m").text("Cycle track")).changed();
-    changed|=ui.add(egui::Slider::new(&mut p.parking,0.0..=3.0).step_by(0.25).suffix(" m").text("Parking")).changed();
-    changed|=ui.add(egui::Slider::new(&mut p.green,0.0..=6.0).step_by(0.5).suffix(" m").text("Planting")).changed();
-    changed|=ui.add(egui::Slider::new(&mut p.sidewalk,0.0..=8.0).step_by(0.25).suffix(" m").text("Sidewalk")).changed();
-    section(ui,"DETAILS");
-    changed|=ui.add(egui::Slider::new(&mut p.radius,2.0..=15.0).step_by(0.5).suffix(" m").text("Corner radius")).changed();
-    changed|=ui.checkbox(&mut p.lamps,"Street lighting").changed();
-    if p.lamps{changed|=ui.add(egui::Slider::new(&mut p.lamp_spacing,6.0..=60.0).step_by(1.).suffix(" m").text("Lamp spacing")).changed();}
+    section(ui,"ПРОЕЗЖАЯ ЧАСТЬ");changed|=ui.checkbox(&mut p.fire_access,"Пожарный или служебный проезд").changed();if p.fire_access{ui.small("Ширина зависит от высоты здания (3,5 / 4,2 / 6 м).");}
+    changed|=ui.add(egui::Slider::new(&mut p.lanes,0..=8).text("Полосы движения")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.lane_width,2.0..=if p.fire_access{8.0}else{4.5}).step_by(0.25).suffix(" м").text("Ширина полосы")).changed();
+    changed|=ui.checkbox(&mut p.bus,"Автобусные полосы").changed();changed|=ui.checkbox(&mut p.brt,"BRT · 2 × 3,75 м").changed();
+    let rail=p.rail;egui::ComboBox::from_id_salt("rail_profile").selected_text(["Без рельсов","Лёгкое метро / трамвай","Железная дорога"][p.rail as usize]).show_ui(ui,|ui|{for (i,label) in ["Без рельсов","Лёгкое метро / трамвай","Железная дорога"].into_iter().enumerate(){ui.selectable_value(&mut p.rail,i as u8,label);}});changed|=p.rail!=rail;
+    section(ui,"ПО ОБЕ СТОРОНЫ");
+    changed|=ui.add(egui::Slider::new(&mut p.bike,0.0..=4.0).step_by(0.25).suffix(" м").text("Велодорожка")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.parking,0.0..=3.0).step_by(0.25).suffix(" м").text("Парковка")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.green,0.0..=6.0).step_by(0.5).suffix(" м").text("Озеленение")).changed();
+    changed|=ui.add(egui::Slider::new(&mut p.sidewalk,0.0..=8.0).step_by(0.25).suffix(" м").text("Тротуар")).changed();
+    section(ui,"ДЕТАЛИ");
+    changed|=ui.add(egui::Slider::new(&mut p.radius,2.0..=15.0).step_by(0.5).suffix(" м").text("Радиус скругления")).changed();
+    changed|=ui.checkbox(&mut p.lamps,"Уличное освещение").changed();
+    if p.lamps{changed|=ui.add(egui::Slider::new(&mut p.lamp_spacing,6.0..=60.0).step_by(1.).suffix(" м").text("Шаг фонарей")).changed();}
     ui.add_space(8.);
     ui.horizontal_wrapped(|ui|{
-        for (name,profile) in [("Local",Profile::default()),("Complete street",Profile{parking:2.25,green:1.5,..default()}),("Transit avenue",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()}),("Cycle street",Profile{bike:2.,green:1.5,..default()}),("BRT",Profile{brt:true,lanes:2,..default()}),("Tram",Profile{rail:1,lanes:2,..default()}),("Railway",Profile{rail:2,lanes:0,sidewalk:0.,lamps:false,..default()}),("Fire access",Profile{lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
+        for (name,profile) in [("Местная",Profile::default()),("Полный профиль",Profile{parking:2.25,green:1.5,..default()}),("Проспект с ОТ",Profile{lanes:4,bus:true,green:2.,sidewalk:3.,..default()}),("Велоулица",Profile{bike:2.,green:1.5,..default()}),("BRT",Profile{brt:true,lanes:2,..default()}),("Трамвай",Profile{rail:1,lanes:2,..default()}),("Железная дорога",Profile{rail:2,lanes:0,sidewalk:0.,lamps:false,..default()}),("Пожарный проезд",Profile{lanes:1,lane_width:6.,sidewalk:0.,lamps:false,fire_access:true,..default()})]{if ui.button(name).clicked(){*p=profile;changed=true;}}
     });changed
 }
 pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
     let mut changed = false;
-    section(ui, "1 · Direction & speed");
+    section(ui, "1 · Направление и скорость");
     egui::ComboBox::from_id_salt("road_class")
         .selected_text(profile.road_class.label())
         .show_ui(ui, |ui| {
@@ -69,29 +69,29 @@ pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
         });
     let mut speed = profile.speed_limit_kph.unwrap_or(0);
     if ui.add(egui::DragValue::new(&mut speed)
-        .range(0..=200).suffix(" km/h").prefix("Speed limit ")).on_hover_text("0 leaves the limit unspecified").changed()
+        .range(0..=200).suffix(" км/ч").prefix("Ограничение ")).on_hover_text("0 — без ограничения в модели").changed()
     {
         profile.speed_limit_kph = (speed > 0).then_some(speed);
         changed = true;
     }
-    section(ui, "2 · Street width & bands");
+    section(ui, "2 · Ширина и полосы");
     if let Some(cross_section) = &mut profile.section {
         changed |= edit_cross_section(ui, cross_section);
-        section(ui, "3 · Corners & lighting");
+        section(ui, "3 · Скругления и свет");
         changed |= ui.add(egui::Slider::new(&mut profile.radius, 2.0..=15.0)
-            .suffix(" m").text("Corner radius")).changed();
-        changed |= ui.checkbox(&mut profile.lamps, "Street lighting").changed();
+            .suffix(" м").text("Радиус скругления")).changed();
+        changed |= ui.checkbox(&mut profile.lamps, "Уличное освещение").changed();
         if profile.lamps {
             changed |= ui.add(egui::Slider::new(&mut profile.lamp_spacing, 6.0..=60.0)
-                .suffix(" m").text("Lamp spacing")).changed();
+                .suffix(" м").text("Шаг фонарей")).changed();
         }
-        changed |= ui.checkbox(&mut profile.fire_access, "Fire access / service drive").changed();
-        if ui.button("Restore symmetric profile").clicked() {
+        changed |= ui.checkbox(&mut profile.fire_access, "Пожарный или служебный проезд").changed();
+        if ui.button("Вернуть симметрию").clicked() {
             profile.section = None;
             changed = true;
         }
     } else {
-        if ui.button("Customize cross-section…").clicked() {
+        if ui.button("Настроить профиль…").clicked() {
             let mut custom = CrossSection::from_legacy(profile);
             if custom.len() == 0 {
                 custom.center.push(Band::new(BandKind::Travel, BandKind::Travel.default_width()));
@@ -109,34 +109,34 @@ pub fn street_profile_ui(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
 }
 
 fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
-    ui.small("Left and right face from the start of the street toward its end.");
+    ui.small("Стороны определяются от начала улицы к концу.");
     let mut changed = false;
-    if ui.button("Complete walking & cycling edges").on_hover_text("Add missing sidewalks and buffered cycle lanes on each side. Increases total width.").clicked(){
+    if ui.button("Добавить тротуары и велодорожки").on_hover_text("Добавляет недостающие тротуары и защищённые велополосы с обеих сторон. Общая ширина увеличится.").clicked(){
         changed|=section.active_edges();
     }
     let mut count = section.len();
-    ui.collapsing("Fit to right-of-way",|ui|{
+    ui.collapsing("Вписать в полосу отвода",|ui|{
         let [lo,hi]=section.bounds();
         let id=ui.id().with(("width",section.bands().next().map(|b|b.id)));
         let mut target=ui.data(|d|d.get_temp::<f32>(id)).unwrap_or(hi-lo);
-        ui.add(egui::DragValue::new(&mut target).speed(0.1).range(1.0..=500.).suffix(" m"));
+        ui.add(egui::DragValue::new(&mut target).speed(0.1).range(1.0..=500.).suffix(" м"));
         ui.data_mut(|d|d.insert_temp(id,target));
         let mut preview=section.clone();
         let fits=preview.fit_travel(target);
         if fits {
             let w=preview.bands().find(|b|b.kind==BandKind::Travel).unwrap().width;
-            ui.small(format!("Travel lanes → {w:.2} m each. Other widths stay fixed."));
-            if ui.button("Apply lane widths").clicked(){*section=preview;changed=true;}
-        } else {ui.small("Add travel lanes or increase available width.");}
-        if ui.button("Mirror street").on_hover_text("Swap edges and reverse central bands. Traffic direction stays unchanged.").clicked(){
+            ui.small(format!("Полосы движения по {w:.2} м. Остальные размеры сохраняются."));
+            if ui.button("Применить ширину").clicked(){*section=preview;changed=true;}
+        } else {ui.small("Добавьте полосы или увеличьте ширину.");}
+        if ui.button("Отразить улицу").on_hover_text("Поменять стороны и порядок центральных полос без изменения направления движения.").clicked(){
             std::mem::swap(&mut section.left,&mut section.right);
             section.center.reverse();changed=true;
         }
     });
     for (name, bands) in [
-        ("Left · axis to edge", &mut section.left),
-        ("Center · left to right", &mut section.center),
-        ("Right · axis to edge", &mut section.right),
+        ("Слева · от оси", &mut section.left),
+        ("Центр · слева направо", &mut section.center),
+        ("Справа · от оси", &mut section.right),
     ] {
         egui::CollapsingHeader::new(name).default_open(true).show(ui, |ui| {
             let mut remove = None;
@@ -153,14 +153,14 @@ fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
                                 }
                             });
                         changed |= ui.add(egui::DragValue::new(&mut band.width).range(0.25..=100.0)
-                            .speed(0.05).fixed_decimals(2).suffix(" m")).changed();
-                        if ui.add_enabled(index > 0, egui::Button::new("↑")).on_hover_text("Move up").clicked() {
+                            .speed(0.05).fixed_decimals(2).suffix(" м")).changed();
+                        if ui.add_enabled(index > 0, egui::Button::new("↑")).on_hover_text("Выше").clicked() {
                             reorder = Some((index, index - 1));
                         }
-                        if ui.add_enabled(!last, egui::Button::new("↓")).on_hover_text("Move down").clicked() {
+                        if ui.add_enabled(!last, egui::Button::new("↓")).on_hover_text("Ниже").clicked() {
                             reorder = Some((index, index + 1));
                         }
-                        if ui.add_enabled(count > 1, egui::Button::new("×")).on_hover_text("Remove band").clicked() {
+                        if ui.add_enabled(count > 1, egui::Button::new("×")).on_hover_text("Удалить полосу").clicked() {
                             remove = Some(index);
                         }
                     });
@@ -175,7 +175,7 @@ fn edit_cross_section(ui: &mut egui::Ui, section: &mut CrossSection) -> bool {
                 changed = true;
             }
             ui.add_enabled_ui(count < CrossSection::MAX_BANDS, |ui| {
-                ui.menu_button("Add band", |ui| {
+                ui.menu_button("Добавить полосу", |ui| {
                     for kind in BandKind::ALL {
                         if ui.button(kind.label()).clicked() {
                             bands.push(Band::new(kind, kind.default_width()));
@@ -206,7 +206,7 @@ pub fn diagram(ui:&mut egui::Ui,p:&mut Profile)->bool{
     }else{None};
     let section=p.section.as_ref().or(cached.as_ref()).unwrap();
     let [min,max]=section.bounds();
-    if max<=min{ui.weak("Empty section");return false}
+    if max<=min{ui.weak("Пустой профиль");return false}
     let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),46.),egui::Sense::hover());
     let scale=rect.width()/(max-min);
     let x=|o:f32|rect.left()+(o-min)*scale;
@@ -232,7 +232,7 @@ pub fn diagram(ui:&mut egui::Ui,p:&mut Profile)->bool{
             ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,format!("{:.2}",band.width),egui::FontId::monospace(11.),ink);
         }
         if hit.hovered()||hit.dragged(){
-            hint=Some(format!("{} · {:.2} m",span.kind.label(),band.width));
+            hint=Some(format!("{} · {:.2} м",span.kind.label(),band.width));
             ui.painter().rect_stroke(r,2.,egui::Stroke::new(1.5_f32,ui.visuals().text_color()));
         }
         if adjustable{
@@ -244,7 +244,7 @@ pub fn diagram(ui:&mut egui::Ui,p:&mut Profile)->bool{
         }
     }
     ui.painter().vline(x(0.),rect.y_range(),ui.visuals().widgets.noninteractive.fg_stroke);
-    ui.small(hint.unwrap_or_else(||if p.section.is_some(){"Drag a band to resize · m"}else{"Drag to resize matching bands · m"}.into()));
+    ui.small(hint.unwrap_or_else(||if p.section.is_some(){"Тяните полосу для изменения ширины, м"}else{"Тяните для изменения парных полос, м"}.into()));
     if let Some((id,kind,width))=edit{return resize_band(p,id,kind,width)}
     false
 }
@@ -335,12 +335,12 @@ impl Performance {
         if !self.open || self.frames.is_empty() {return}
         let mean = self.frames.iter().sum::<f32>() / self.frames.len() as f32;
         let worst = self.frames.iter().copied().fold(0.,f32::max);
-        egui::Window::new("Performance").open(&mut self.open).resizable(false).show(ctx,|ui|{
-            ui.monospace(format!("{:.1} FPS   {:.1} ms/frame",1000./mean,mean));
-            ui.small(format!("Peak over {} frames   {:.1} ms",self.frames.len(),worst));
+        egui::Window::new("Производительность").open(&mut self.open).resizable(false).show(ctx,|ui|{
+            ui.monospace(format!("{:.1} кадр/с · {:.1} мс/кадр",1000./mean,mean));
+            ui.small(format!("Пик за {} кадров · {:.1} мс",self.frames.len(),worst));
             crate::performance::panel(ui,&self.frames);
             if self.switch_ms > 0. {
-                ui.label(format!("Workspace → next UI tick   {:.1} ms",self.switch_ms));
+                ui.label(format!("Отклик интерфейса · {:.1} мс",self.switch_ms));
             }
         });
     }
@@ -350,7 +350,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     perf.tick();
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     let shortcut = |key: &str| format!("{modifier}{key}");
-    let narrow = ctx.screen_rect().width() < 1120.;
+    let narrow = ctx.screen_rect().width() < 1330.;
     let previous_desk = atlas.desk;
     poll_terrain(&mut state,&mut orbit);
     atlas.browser.sync(&state.link);
@@ -387,87 +387,87 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             let logo = design::brand(ui);
             egui::menu::menu_custom_button(ui, egui::Button::image(logo).frame(false), |ui|{
                 ui.set_min_width(245.);
-                ui.small("FILE");
-                if ui.add(egui::Button::new("New project").shortcut_text(shortcut("N"))).clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}
-                if ui.add(egui::Button::new("Open…").shortcut_text(shortcut("O"))).clicked(){project.show_file_dialog(ProjectAction::Open);ui.close_menu();}
-                if ui.add(egui::Button::new("Save").shortcut_text(shortcut("S"))).clicked(){project.request=Some(ProjectAction::Save);ui.close_menu();}
-                if ui.add(egui::Button::new("Save as…").shortcut_text(shortcut("Shift+S"))).clicked(){project.show_file_dialog(ProjectAction::Save);ui.close_menu();}
-                if ui.button("Recover autosave").clicked(){project.request=Some(ProjectAction::Recover);ui.close_menu();}
-                if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Import OpenStreetMap…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);ui.close_menu();}
-                ui.separator();ui.small("EDIT");
-                if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").shortcut_text(shortcut("Z"))).clicked(){project.request=Some(ProjectAction::Undo);ui.close_menu();}
-                if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").shortcut_text(shortcut("Shift+Z"))).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
-                ui.separator();ui.small("PREFERENCES");
-                if ui.button("Interface…").clicked(){appearance.open=true;ui.close_menu();}
-                ui.checkbox(&mut project.history_open,"Project history");
-                ui.checkbox(&mut project.autosave,"Recovery autosave");
-                ui.checkbox(&mut perf.open,"Performance");
-                let quality=streets.quality;ui.menu_button(format!("Graphics · {}",["Low","Medium","High"][quality as usize]),|ui|{for (i,label) in ["Low","Medium","High"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
-                if ui.button("Materials & visual assets").clicked(){env.materials_open=true;ui.close_menu();}
-                if ui.button("Environment settings").clicked(){env.open=true;ui.close_menu();}
-                ui.checkbox(&mut streets.snap_enabled,"Snap to geometry");ui.separator();ui.small(&project.message);
+                ui.small("ФАЙЛ");
+                if ui.add(egui::Button::new("Новый проект").shortcut_text(shortcut("N"))).clicked(){project.request=Some(ProjectAction::New);ui.close_menu();}
+                if ui.add(egui::Button::new("Открыть…").shortcut_text(shortcut("O"))).clicked(){project.show_file_dialog(ProjectAction::Open);ui.close_menu();}
+                if ui.add(egui::Button::new("Сохранить").shortcut_text(shortcut("S"))).clicked(){project.request=Some(ProjectAction::Save);ui.close_menu();}
+                if ui.add(egui::Button::new("Сохранить как…").shortcut_text(shortcut("Shift+S"))).clicked(){project.show_file_dialog(ProjectAction::Save);ui.close_menu();}
+                if ui.button("Восстановить автосохранение").clicked(){project.request=Some(ProjectAction::Recover);ui.close_menu();}
+                if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Импорт OpenStreetMap…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);ui.close_menu();}
+                ui.separator();ui.small("ПРАВКА");
+                if ui.add_enabled(project.can_undo(),egui::Button::new("Отменить").shortcut_text(shortcut("Z"))).clicked(){project.request=Some(ProjectAction::Undo);ui.close_menu();}
+                if ui.add_enabled(project.can_redo(),egui::Button::new("Повторить").shortcut_text(shortcut("Shift+Z"))).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
+                ui.separator();ui.small("НАСТРОЙКИ");
+                if ui.button("Интерфейс…").clicked(){appearance.open=true;ui.close_menu();}
+                ui.checkbox(&mut project.history_open,"История проекта");
+                ui.checkbox(&mut project.autosave,"Автосохранение");
+                ui.checkbox(&mut perf.open,"Производительность");
+                let quality=streets.quality;ui.menu_button(format!("Графика · {}",["Низкое","Среднее","Высокое"][quality as usize]),|ui|{for (i,label) in ["Низкое","Среднее","Высокое"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
+                if ui.button("Материалы и ресурсы").clicked(){env.materials_open=true;ui.close_menu();}
+                if ui.button("Параметры окружения").clicked(){env.open=true;ui.close_menu();}
+                ui.checkbox(&mut streets.snap_enabled,"Привязка к геометрии");ui.separator();ui.small(&project.message);
             });
-            if ui.button(if project.dirty{"Save •"}else{"Save"}).on_hover_text(&project.message).clicked(){project.request=Some(ProjectAction::Save);}
+            if ui.button(if project.dirty{"Сохранить •"}else{"Сохранить"}).on_hover_text(&project.message).clicked(){project.request=Some(ProjectAction::Save);}
             if !narrow {
-            let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Untitled");ui.add_sized([144.,ui.spacing().interact_size.y],egui::Label::new(egui::RichText::new(name).strong()).truncate()).on_hover_text(&project.path);
+            let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Без названия");ui.add_sized([144.,ui.spacing().interact_size.y],egui::Label::new(egui::RichText::new(name).strong()).truncate()).on_hover_text(&project.path);
             }
             ui.separator();
-            if ui.add_enabled(project.can_undo(),egui::Button::new("Undo").frame(false)).on_hover_text(shortcut("Z")).clicked(){project.request=Some(ProjectAction::Undo);}
-            if ui.add_enabled(project.can_redo(),egui::Button::new("Redo").frame(false)).on_hover_text(shortcut("Shift+Z")).clicked(){project.request=Some(ProjectAction::Redo);}
+            if ui.add_enabled(project.can_undo(),egui::Button::new("Отменить").frame(false)).on_hover_text(shortcut("Z")).clicked(){project.request=Some(ProjectAction::Undo);}
+            if ui.add_enabled(project.can_redo(),egui::Button::new("Повторить").frame(false)).on_hover_text(shortcut("Shift+Z")).clicked(){project.request=Some(ProjectAction::Redo);}
             ui.separator();
-            if ui.button(format!("Search  {}",shortcut("K"))).clicked(){appearance.palette.start();}
+            if ui.button(format!("Поиск {}",shortcut("K"))).clicked(){appearance.palette.start();}
             ui.separator();
             atlas.controls(ui);
             if narrow {
-                ui.menu_button("Output", |ui| {
-                    if ui.toggle_value(&mut views.open,"Views").clicked(){ui.close_menu();}
-                    if ui.button("Publishing").clicked(){book.open=true;ui.close_menu();}
+                ui.menu_button("Вывод", |ui| {
+                    if ui.toggle_value(&mut views.open,"Виды").clicked(){ui.close_menu();}
+                    if ui.button("Альбомы").clicked(){book.open=true;ui.close_menu();}
                 });
             } else {
-            ui.toggle_value(&mut views.open,"Views");
-            if ui.button("Publishing").clicked(){book.open=true;}
+            ui.toggle_value(&mut views.open,"Виды");
+            if ui.button("Альбомы").clicked(){book.open=true;}
             }
             studio.controls(ui,&mut orbit,&mut atlas);
             if state.link.attached() && atlas.desk!=Desk::Territory {
-                show_territory=ui.button("Territory").on_hover_text("Map at current position").clicked();
+                show_territory=ui.button("Территория").on_hover_text("Карта в текущей точке").clicked();
             }
             if atlas.locked!=Some(Scale::Plan){atlas.access.open=false;}
-            if ui.button("Frame").on_hover_text("Reset view").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
+            if ui.button("Вписать").on_hover_text("Сбросить вид").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
             ui.separator();
-            if ui.selectable_label(*focus,if *focus {"Exit focus"} else {"Focus"}).on_hover_text("Hide side panels and lighting controls").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
-            if ui.button("Precision").clicked(){plan.toggle_precision();}
+            if ui.selectable_label(*focus,if *focus {"Выйти из фокуса"} else {"Фокус"}).on_hover_text("Скрыть панели и управление светом").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
+            if ui.button("Точность").clicked(){plan.toggle_precision();}
             ui.separator();
-            ui.menu_button("Studio",|ui|{
-                if ui.button("Environment").clicked(){env.open=true;ui.close_menu();}
-                if ui.button("Materials").on_hover_text(&pack.message).clicked(){env.materials_open=true;ui.close_menu();}
-                if ui.button("Interface & layout…").clicked(){appearance.open=true;ui.close_menu();}
+            ui.menu_button("Студия",|ui|{
+                if ui.button("Окружение").clicked(){env.open=true;ui.close_menu();}
+                if ui.button("Материалы").on_hover_text(&pack.message).clicked(){env.materials_open=true;ui.close_menu();}
+                if ui.button("Интерфейс и панели…").clicked(){appearance.open=true;ui.close_menu();}
             });
         });
     });
     egui::TopBottomPanel::bottom("status").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
             if env.visual.drawing()==Style::Diagram{
-                ui.label(if atlas.map(){"Ground floor"}else{"Floor use"});
+                ui.label(if atlas.map(){"Первый этаж"}else{"Функции этажей"});
                 for (name,[r,g,b]) in presentation::USES{
                     let (rect,_)=ui.allocate_exact_size(egui::vec2(10.,10.),egui::Sense::hover());
                     ui.painter().rect_filled(rect,2.,egui::Color32::from_rgb(r,g,b));ui.small(name);
                 }
                 ui.separator();
             }
-            ui.strong(if state.terrain.has_grid(){"Terrain"}else{"Flat ground"});
+            ui.strong(if state.terrain.has_grid(){"Рельеф"}else{"Плоский рельеф"});
             if let Some(p)=if plan.tool==PlanTool::None{streets.hover}else{plan.hover}{
                 if !state.terrain_editor.owns_click(){
-                    ui.monospace(format!("X {:.1}   Z {:.1}   ΔH {:.2} m",p.x,p.y,state.elevation(p)));
+                    ui.monospace(format!("X {:.1}   Z {:.1}   ΔH {:.2} м",p.x,p.y,state.elevation(p)));
                 }
             }
-            ui.separator();ui.small(format!("{} road sections",streets.streets.len()+plan.section_count()));
+            ui.separator();ui.small(format!("Участков дорог {}",streets.streets.len()+plan.section_count()));
             if narrow {
                 let name = std::path::Path::new(&project.path).file_stem()
-                    .and_then(|s| s.to_str()).unwrap_or("Untitled");
+                    .and_then(|s| s.to_str()).unwrap_or("Без названия");
                 ui.add_sized([128., 18.], egui::Label::new(egui::RichText::new(name).small()).truncate())
                     .on_hover_text(&project.path);
             }
-            if state.status!="Empty project"{ui.small(&state.status);}ui.separator();ui.small(&project.message);
+            if state.status!="Пустой проект"{ui.small(&state.status);}ui.separator();ui.small(&project.message);
             ui.small("© OpenStreetMap contributors");
         });
     });
@@ -499,8 +499,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if command.is_some(){*focus=false;}
     if !*focus{
     let nav=|ui:&mut egui::Ui|{
-        if float_tools {ui.set_min_width(177.);}
-        section(ui,"WORKSPACE");
+        if float_tools {ui.set_min_width(208.);}
+        section(ui,"РАБОЧАЯ ОБЛАСТЬ");
         if narrow || ui.available_height() < 520. {
             egui::ComboBox::from_id_salt("workspace_switcher")
                 .width(ui.available_width())
@@ -520,18 +520,18 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory {
             let editing=atlas.browser.editing();
-            if ui.selectable_label(plan.district_ui.open,"Districts & landscape").clicked(){
+            if ui.selectable_label(plan.district_ui.open,"Районирование").clicked(){
                 plan.district_ui.open=!plan.district_ui.open;
                 atlas.browser.set_editing(false);atlas.locked=Some(Scale::Plan);plan.enter(&mut streets,desk);return
             }
-            if plan.district_ui.open{ui.small("Design districts, green corridors and water systems in the inspector.");return}
+            if plan.district_ui.open{ui.small("Создавайте районы, зелёные коридоры и водные системы в инспекторе.");return}
             ui.horizontal(|ui|{
-                if ui.selectable_label(!editing,"Explore").clicked() && editing {
+                if ui.selectable_label(!editing,"Обзор").clicked() && editing {
                     atlas.browser.set_editing(false);
                     plan.enter(&mut streets,desk);
                     plan.clear_selection();
                 }
-                if ui.selectable_label(editing,"Draw & edit").clicked() && !editing {
+                if ui.selectable_label(editing,"Правка").clicked() && !editing {
                     atlas.browser.set_editing(true);
                     plan.enter(&mut streets,desk);
                 }
@@ -541,27 +541,27 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         if state.link.attached(){
             if desk==Desk::Territory && !atlas.browser.editing() && atlas.browser.site_navigation(ui,&mut orbit){command=Some(Action::Go(Desk::Site));}
             if desk==Desk::Site{
-                if ui.button("Back to Territory").clicked(){command=Some(Action::Go(Desk::Territory));}
-                ui.checkbox(&mut atlas.browser.hide_reference,"Hide GIS outlines");
+                if ui.button("К территории").clicked(){command=Some(Action::Go(Desk::Territory));}
+                ui.checkbox(&mut atlas.browser.hide_reference,"Скрыть контуры ГИС");
             }
         }
         if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit,&mut clipboard,&keys);return}
         if desk==Desk::Analytics{
-            section(ui,"TRANSPORT");
-            for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if i==1{section(ui,"PROJECT");}if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
-            if ui.button("Pedestrian access → map").on_hover_text("Walk times, routes, barriers and reachable stops").clicked(){command=Some(Action::Access);}
-            plan.overview(ui);ui.separator();ui.small("Network metrics and project reports follow the boundary.");
+            section(ui,"ТРАНСПОРТ");
+            for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if i==1{section(ui,"ПРОЕКТ");}if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
+            if ui.button("Пешком → карта").on_hover_text("Время пешком, маршруты, барьеры и остановки").clicked(){command=Some(Action::Access);}
+            plan.overview(ui);ui.separator();ui.small("Расчёт показателей сети и проекта ведётся в границе.");
             return
         }
         if desk==Desk::Map{
-            section(ui,"CARTOGRAPHY");
+            section(ui,"КАРТОГРАФИЯ");
             atlas.map_tools(ui);
             let cmd=design::COMMANDS.iter().find(|c|c.0==Action::Access).unwrap();
             if design::button(ui,*cmd,atlas.access.open).clicked(){command=Some(cmd.0);}
             if atlas.access.open{return}
         }
         if !matches!(desk,Desk::Site|Desk::Territory) && !atlas.access.open{plan.summary(ui,desk);}
-        section(ui,"TOOLS");
+        section(ui,"ИНСТРУМЕНТЫ");
         ui.spacing_mut().item_spacing.y=2.;
         for &cmd in design::COMMANDS{
             if !cmd.0.visible(desk){continue}
@@ -579,12 +579,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         }
         if atlas.access.open{return}
         ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
-            Desk::Architecture=>"Pick a building to edit its massing, facade and roof.",Desk::Zones=>"Pick a zone, including under a building.",Desk::Streets=>"Pick a street, stop, structure or parking lot.",_=>"Select any object or use the scene list."},PlanTool::Vertex=>"Select object, then drag a vertex.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Click vertices; Enter to finish.",PlanTool::Stop=>"Click on a compatible corridor.",PlanTool::Junction=>"Click a junction marker to edit it.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Click start and end.",PlanTool::None=>match streets.tool{Tool::Curve=>"Click start, through point, end.",Tool::Ramp=>"Click the source street, a point on the curve, then the destination street.",Tool::Freehand=>"Drag to sketch.",_=>"Click start and end."}});
+            Desk::Architecture=>"Выберите здание для правки объёма, фасада и крыши.",Desk::Zones=>"Выберите зону, в том числе под зданием.",Desk::Streets=>"Выберите улицу, остановку, сооружение или парковку.",_=>"Выберите объект на сцене или в списке."},PlanTool::Vertex=>"Выберите объект и тяните вершину.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Укажите вершины, затем нажмите Enter.",PlanTool::Stop=>"Укажите подходящий коридор.",PlanTool::Junction=>"Щёлкните по метке перекрёстка.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Укажите начало и конец.",PlanTool::None=>match streets.tool{Tool::Curve=>"Укажите начало, промежуточную точку и конец.",Tool::Ramp=>"Выберите исходную улицу, точку кривой и конечную улицу.",Tool::Freehand=>"Ведите курсор с зажатой кнопкой.",_=>"Укажите начало и конец."}});
 
-        ui.add_space(10.);ui.collapsing("Navigation shortcuts",|ui|{ui.small("T · Top / perspective");ui.small("Esc · Select");ui.small("Right drag · Orbit / top pan");ui.small("Shift + right · Pan");ui.small(if cfg!(target_os="macos") {"⌘ + right · Zoom"} else {"Ctrl + right · Zoom"});ui.small("WASD · Move");});
+        ui.add_space(10.);ui.collapsing("Управление камерой",|ui|{ui.small("T · План / перспектива");ui.small("Esc · Выбор");ui.small("ПКМ · Вращение / сдвиг плана");ui.small("Shift + ПКМ · Сдвиг");ui.small(if cfg!(target_os="macos") {"⌘ + ПКМ · Масштаб"} else {"Ctrl + ПКМ · Масштаб"});ui.small("WASD · Перемещение");});
     });};
     let index=mirror as usize*2;
-    let tools_rect=design::panel(ctx,"Tools",!mirror,float_tools,199.,appearance.position(index),nav);
+    let tools_rect=design::panel(ctx,"Инструменты",!mirror,float_tools,228.,appearance.position(index),nav);
     appearance.record_panel(ctx,index,tools_rect);
     overlays.extend(tools_rect);
     let recall=views.show(ctx,&mut state,&atlas,&orbit,&studio,&env,&streets,&plan);
@@ -671,35 +671,35 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if state.terrain_editor.open{atlas.access.open=false;}
     let desk=atlas.desk;
     let report=desk==Desk::Analytics;
-    let props_rect=design::panel(ctx,if report{"Reports"}else{"Properties"},mirror,float_props,if report{430.}else{335.},appearance.position(index+1),|ui|{
+    let props_rect=design::panel(ctx,if report{"Отчёты"}else{"Свойства"},mirror,float_props,if report{430.}else{335.},appearance.position(index+1),|ui|{
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             ui.heading(desk.title());
-            ui.weak(if report { "Reports" } else { "Properties" });
+            ui.weak(if report { "Отчёты" } else { "Свойства" });
         });
         ui.separator();
         if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit));return}
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
         if desk==Desk::Territory {
             ui.horizontal(|ui|{
-                ui.toggle_value(&mut streets.snap_enabled,"Snap");
+                ui.toggle_value(&mut streets.snap_enabled,"Привязка");
                 ui.add_enabled_ui(streets.snap_enabled,|ui|{
-                    ui.checkbox(&mut atlas.browser.snap_gis,"GIS vertices & edges");
+                    ui.checkbox(&mut atlas.browser.snap_gis,"Вершины и рёбра ГИС");
                 });
             });
             if streets.snap_enabled {
-                ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=30.).suffix(" m").text("Tolerance"));
+                ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=30.).suffix(" м").text("Допуск"));
             }
         }
         if !report && !atlas.access.open && desk!=Desk::Site {
             ui.horizontal(|ui|{
-                ui.selectable_value(&mut plan.stats_open,false,"Properties");
-                ui.selectable_value(&mut plan.stats_open,true,"Statistics");
+                ui.selectable_value(&mut plan.stats_open,false,"Свойства");
+                ui.selectable_value(&mut plan.stats_open,true,"Статистика");
             });
         }
         egui::ScrollArea::vertical().id_salt(("inspector",desk as u8,plan.stats_open,plan.stats_tab)).show(ui,|ui|{
             if report && plan.stats_tab>=3{
-                if !atlas.map() && ui.button("Return to 2D plan").clicked(){atlas.locked=Some(Scale::Plan);}
+                if !atlas.map() && ui.button("Вернуться к плану 2D").clicked(){atlas.locked=Some(Scale::Plan);}
                 plan.analytics_panel(ui,&streets,&state,&mut orbit,mirror);return}
             if report||plan.stats_open{statistics(ui,&mut plan,&streets);return}
 
@@ -707,14 +707,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if matches!(desk,Desk::Site|Desk::Streets|Desk::Zones){
             ui.horizontal_wrapped(|ui|{
                 if desk==Desk::Site{
-                    ui.selectable_value(&mut state.terrain_editor.open,false,"Inspector");
-                    ui.selectable_value(&mut state.terrain_editor.open,true,"Terrain");
+                    ui.selectable_value(&mut state.terrain_editor.open,false,"Инспектор");
+                    ui.selectable_value(&mut state.terrain_editor.open,true,"Рельеф");
                 }
-                ui.toggle_value(&mut streets.snap_enabled,"Snap");
+                ui.toggle_value(&mut streets.snap_enabled,"Привязка");
             });
             ui.separator();
             if state.terrain_editor.open{terrain_ui(ui,&mut state,&mut streets,&mut orbit);return}
-            ui.collapsing("Snapping",|ui|{ui.checkbox(&mut streets.snap_enabled,"Enable snapping");ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=12.).suffix(" m").text("Tolerance"));ui.checkbox(&mut streets.snap_ends,"Endpoints");ui.checkbox(&mut streets.snap_intersections,"Junctions");ui.checkbox(&mut streets.snap_midpoints,"Midpoints");ui.checkbox(&mut streets.snap_center,"Centerlines");ui.checkbox(&mut streets.snap_edges,"Road edges (land tools)");ui.checkbox(&mut streets.snap_grid,"Grid");if streets.snap_grid{ui.add(egui::Slider::new(&mut streets.grid_step,1.0..=25.).suffix(" m"));}});
+            ui.collapsing("Привязки",|ui|{ui.checkbox(&mut streets.snap_enabled,"Включить привязки");ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=12.).suffix(" м").text("Допуск"));ui.checkbox(&mut streets.snap_ends,"Концы");ui.checkbox(&mut streets.snap_intersections,"Перекрёстки");ui.checkbox(&mut streets.snap_midpoints,"Середины");ui.checkbox(&mut streets.snap_center,"Оси");ui.checkbox(&mut streets.snap_edges,"Края дорог для участков");ui.checkbox(&mut streets.snap_grid,"Сетка");if streets.snap_grid{ui.add(egui::Slider::new(&mut streets.grid_step,1.0..=25.).suffix(" м"));}});
             }
             if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex) && !plan.kind_matches(desk){
                 plan.browse(ui,desk,&streets);return
@@ -728,26 +728,26 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 inspector_ui(ui,&mut plan,&mut streets,desk);return}
             let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
             if streets.tool==Tool::Ramp {
-                ui.heading("At-grade ramp");
+                ui.heading("Наземный съезд");
                 ui.strong(match streets.draft.len(){
-                    0=>"1 / 3 · Pick the source street",
-                    1=>"2 / 3 · Click a point on the curve",
-                    _=>"3 / 3 · Pick a different destination street",
+                    0=>"1 / 3 · Укажите исходную улицу",
+                    1=>"2 / 3 · Укажите точку кривой",
+                    _=>"3 / 3 · Укажите другую улицу",
                 });
-                ui.small("One way · ground level · no intermediate crossings · 8 m minimum between ends");
+                ui.small("Односторонний наземный съезд без пересечений, минимум 8 м между концами");
                 if streets.draft.len()!=1 {
-                    ui.label(if streets.hover.is_some() {"Street in range"} else {"Move closer to a motor street"});
+                    ui.label(if streets.hover.is_some() {"Улица найдена"} else {"Приблизьтесь к автодороге"});
                 }
-                if !streets.draft.is_empty() && ui.button("Back one step · Backspace").clicked(){
+                if !streets.draft.is_empty() && ui.button("Назад · Backspace").clicked(){
                     streets.draft.pop();plan.notice.clear();
                 }
-                ui.small("Esc · Cancel");
+                ui.small("Esc · Отмена");
                 if !plan.notice.is_empty() {ui.small(&plan.notice);}
                 return;
             }
-            ui.heading(if selected.is_some(){"Street inspector"}else{"New street"});
-            let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("{len:.1} m centerline"));streets.streets[i].profile.clone()}else{ui.small("Default profile for drawing tools");streets.default_profile.clone()};
-            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} m",profile.total())).font(crate::appearance::medium(30.)));ui.small("Total right-of-way");let resized=diagram(ui,&mut profile);
+            ui.heading(if selected.is_some(){"Параметры улицы"}else{"Новая улица"});
+            let mut profile=if let Some(i)=selected{ui.label(&streets.streets[i].name);let len:f32=streets.streets[i].points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.small(format!("Длина оси {len:.1} м"));streets.streets[i].profile.clone()}else{ui.small("Исходный профиль для черчения");streets.default_profile.clone()};
+            ui.add_space(8.);ui.label(egui::RichText::new(format!("{:.2} м",profile.total())).font(crate::appearance::medium(30.)));ui.small("Ширина полосы отвода");let resized=diagram(ui,&mut profile);
             if street_profile_ui(ui,&mut profile)||resized{if let Some(i)=selected{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=profile;streets.dirty=true;}else{streets.default_profile=profile;}}
             if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}
         });
@@ -755,15 +755,15 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     appearance.record_panel(ctx,index+1,props_rect);overlays.extend(props_rect);
     if matches!(desk,Desk::Site|Desk::Architecture){egui::TopBottomPanel::bottom("timeline").show(ctx,|ui|{
         ui.horizontal_wrapped(|ui|{
-            ui.strong("Sun");
+            ui.strong("Солнце");
             let min=(streets.hour*60.) as u32;
             ui.monospace(format!("{:02}:{:02}",min/60,min%60));
             ui.add(egui::Slider::new(&mut streets.hour,0.0..=23.99).show_value(false));
-            for (h,label) in [(6.,"Dawn"),(12.,"Noon"),(18.,"Dusk"),(23.,"Night")]{
+            for (h,label) in [(6.,"Рассвет"),(12.,"Полдень"),(18.,"Сумерки"),(23.,"Ночь")]{
                 if ui.selectable_label((streets.hour-h).abs()<0.1,label).clicked(){streets.hour=h;}
             }
             if !(6.0..18.0).contains(&streets.hour){
-                ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Night light"));
+                ui.add(egui::Slider::new(&mut streets.night_gain,0.5..=3.0).text("Ночной свет"));
             }
         });
     });}
@@ -789,11 +789,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
 }
 fn map_dialog(ctx:&egui::Context,state:&mut ImportState){
-    let result=state.tile_rx.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Map worker stopped".into())),Err(mpsc::TryRecvError::Empty)=>None});
-    if let Some(result)=result{state.tile_rx=None;match result.and_then(|b|image::load_from_memory(&b).map_err(|e|e.to_string())){Ok(img)=>{let rgba=img.to_rgba8();state.texture=Some(ctx.load_texture("osm",egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize,rgba.height() as usize],rgba.as_raw()),egui::TextureOptions::LINEAR));state.map_status="Map ready".into();},Err(e)=>state.map_status=format!("Map error: {e}")}}
-    let mut open=true;egui::Window::new("Import OpenStreetMap").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,egui::vec2(0.,0.)).show(ctx,|ui|{
-        ui.small("Navigate the map or enter latitude, longitude.");
-        ui.horizontal(|ui|{ui.text_edit_singleline(&mut state.input);if ui.button("Go to").clicked(){if let Some((lat,lon))=coords(&state.input){state.tile=tile_for(lat,lon,state.tile.2);request_tile(state);}else{state.map_status="Invalid coordinates".into();}}});
+    let result=state.tile_rx.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Загрузка карты остановлена".into())),Err(mpsc::TryRecvError::Empty)=>None});
+    if let Some(result)=result{state.tile_rx=None;match result.and_then(|b|image::load_from_memory(&b).map_err(|e|e.to_string())){Ok(img)=>{let rgba=img.to_rgba8();state.texture=Some(ctx.load_texture("osm",egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize,rgba.height() as usize],rgba.as_raw()),egui::TextureOptions::LINEAR));state.map_status="Карта готова".into();},Err(e)=>state.map_status=format!("Ошибка карты — {e}")}}
+    let mut open=true;egui::Window::new("Импорт OpenStreetMap").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,egui::vec2(0.,0.)).show(ctx,|ui|{
+        ui.small("Перемещайтесь по карте или введите широту и долготу.");
+        ui.horizontal(|ui|{ui.text_edit_singleline(&mut state.input);if ui.button("Перейти").clicked(){if let Some((lat,lon))=coords(&state.input){state.tile=tile_for(lat,lon,state.tile.2);request_tile(state);}else{state.map_status="Неверные координаты".into();}}});
         let mut move_tile=(0,0,0);
         if let Some(tex)=&state.texture{
             let response=ui.add(egui::Image::new((tex.id(),egui::vec2(440.,440.))).sense(egui::Sense::drag()));
@@ -801,18 +801,18 @@ fn map_dialog(ctx:&egui::Context,state:&mut ImportState){
             if response.drag_stopped(){move_tile.0=-(state.drag.x/220.).round() as i32;move_tile.1=-(state.drag.y/220.).round() as i32;state.drag=egui::Vec2::ZERO;}
             if response.hovered(){let scroll=ctx.input(|i|i.smooth_scroll_delta.y);if scroll.abs()>10.{move_tile.2=if scroll>0.{1}else{-1};}}
         }else{ui.allocate_ui(egui::vec2(440.,440.),|ui|{ui.label(&state.map_status);});}
-        ui.horizontal(|ui|{for (label,dx,dy,dz) in [("West",-1,0,0),("East",1,0,0),("North",0,-1,0),("South",0,1,0),("−",0,0,-1),("+",0,0,1)]{if ui.button(label).clicked(){move_tile=(dx,dy,dz);}}});
+        ui.horizontal(|ui|{for (label,dx,dy,dz) in [("Запад",-1,0,0),("Восток",1,0,0),("Север",0,-1,0),("Юг",0,1,0),("−",0,0,-1),("+",0,0,1)]{if ui.button(label).clicked(){move_tile=(dx,dy,dz);}}});
         if move_tile!=(0,0,0){let (mut x,mut y,mut z)=state.tile;x+=move_tile.0;y+=move_tile.1;let new_z=(z+move_tile.2).clamp(12,18);if new_z!=z{let (lat,lon)=tile_center((x,y,z));(x,y,z)=tile_for(lat,lon,new_z);}let n=1_i32<<z;state.tile=(x.rem_euclid(n),y.clamp(0,n-1),z);let (lat,lon)=tile_center(state.tile);state.input=format!("{lat:.7}, {lon:.7}");request_tile(state);}
-        ui.small(&state.map_status);ui.small("Import uses a fixed geographic area around the entered coordinates.");
-        ui.horizontal(|ui|{if ui.button("Import area").clicked(){if coords(&state.input).is_some(){start_import(state);state.map_open=false;}else{state.map_status="Invalid coordinates".into();}}if ui.button("Cancel").clicked(){state.map_open=false;}ui.hyperlink_to("© OpenStreetMap contributors","https://www.openstreetmap.org/copyright");});
+        ui.small(&state.map_status);ui.small("Импортируется участок фиксированного размера вокруг заданной точки.");
+        ui.horizontal(|ui|{if ui.button("Загрузить участок").clicked(){if coords(&state.input).is_some(){start_import(state);state.map_open=false;}else{state.map_status="Неверные координаты".into();}}if ui.button("Отмена").clicked(){state.map_open=false;}ui.hyperlink_to("© OpenStreetMap contributors","https://www.openstreetmap.org/copyright");});
     });if !open{state.map_open=false;}
 }
 pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Assets<Mesh>>,mut a:ResMut<Assets<StandardMaterial>>,old:Query<Entity,With<CityGeometry>>,mut orbit:ResMut<Orbit>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>){
-    let result=state.receiver.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Import worker stopped".into())),Err(mpsc::TryRecvError::Empty)=>None});
+    let result=state.receiver.as_ref().and_then(|rx|match rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Импорт остановлен".into())),Err(mpsc::TryRecvError::Empty)=>None});
     if let Some(result)=result{
         state.receiver=None;
         match result{
-            Err(e)=>state.status=format!("Import failed: {e}"),
+            Err(e)=>state.status=format!("Ошибка импорта — {e}"),
             Ok((lat,lon,data))=>{
                 let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut footprints=Vec::new();let mut imported_buildings=Vec::new();
 
@@ -838,8 +838,8 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                 if buildings+roads>0{
                     for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();plan.existing_footprints=footprints;plan.imported_buildings=imported_buildings;
                     state.origin=Some([lat,lon]);orbit.target=Vec3::ZERO;orbit.distance=650.;
-                    state.status=format!("Imported {buildings} buildings / {roads} roads");
-                }else{state.status="No supported OSM geometry; previous scene retained".into();}
+                    state.status=format!("Загружено зданий {buildings}, дорог {roads}");
+                }else{state.status="Нет подходящей геометрии OSM. Сцена сохранена.".into();}
             }
         }
     }

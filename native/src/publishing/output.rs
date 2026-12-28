@@ -60,11 +60,11 @@ fn source(data: Vec<u8>) -> Result<Source, String> {
     let mime = match reader.format() {
         Some(image::ImageFormat::Png) => "png",
         Some(image::ImageFormat::Jpeg) => "jpeg",
-        _ => return Err("Expected PNG or JPEG".into()),
+        _ => return Err("Нужен PNG или JPEG".into()),
     };
     let (w, h) = reader.into_dimensions().map_err(|e| e.to_string())?;
     if w == 0 || h == 0 || w as u64 * h as u64 > 48_000_000 {
-        return Err("Invalid image or more than 48 MP".into());
+        return Err("Ошибка изображения или больше 48 Мп".into());
     }
     image::load_from_memory(&data).map_err(|e| e.to_string())?;
     Ok(Source {
@@ -76,14 +76,14 @@ fn load_frame(views: &Book, id: Option<u64>) -> Result<Source, String> {
     let (_, _, data) = views
         .frames()
         .find(|f| Some(f.0) == id)
-        .ok_or("Missing saved view")?;
+        .ok_or("Нет сохранённого вида")?;
     source(STANDARD.decode(data).map_err(|e| e.to_string())?)
 }
 fn load_image(path: &str) -> Result<Source, String> {
     let path = path.trim().trim_matches('"');
     let meta = fs::metadata(path).map_err(|e| format!("{path} · {e}"))?;
     if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
-        return Err(format!("Invalid file or over 64 MiB · {path}"));
+        return Err(format!("Ошибка файла или больше 64 МиБ · {path}"));
     }
     source(fs::read(path).map_err(|e| e.to_string())?)
 }
@@ -109,8 +109,8 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
             layout::Kind::Scale => {
                 let ratio = b
                     .scale_ratio(p, views)
-                    .ok_or("Scale bar needs a linked plan view")?;
-                writeln!(report, "Map scale 1:{ratio:.1} at 100% print size").unwrap();
+                    .ok_or("Для линейки нужен план")?;
+                writeln!(report, "Масштаб карты 1:{ratio:.1} при печати 100 %").unwrap();
                 None
             }
             _ => None,
@@ -199,7 +199,7 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
                 b.y,
                 rgb(match stroke.color {
                     egui::epaint::ColorMode::Solid(c) => c,
-                    _ => return Err("Unsupported stroke".into()),
+                    _ => return Err("Неизвестный штрих".into()),
                 }),
                 stroke.width
             )
@@ -238,14 +238,14 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
                 }
             }
             Shape::Mesh(mesh) => {
-                let img = images.get(&mesh.texture_id).ok_or("Unregistered image")?;
+                let img = images.get(&mesh.texture_id).ok_or("Изображение не зарегистрировано")?;
                 let r = mesh.calc_bounds();
                 let ppi = img.size.x * 25.4 * U / r.width();
                 writeln!(
                     report,
-                    "Image {:.1} ppi{}",
+                    "Изображение {:.1} пикс./дюйм{}",
                     ppi,
-                    if ppi < 150. { " · low resolution" } else { "" }
+                    if ppi < 150. { " · низкое разрешение" } else { "" }
                 )
                 .unwrap();
                 write!(
@@ -256,14 +256,14 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
                 )
                 .unwrap();
             }
-            _ => return Err("Unsupported sheet primitive".into()),
+            _ => return Err("Элемент листа не поддерживается".into()),
         }
         if clipped {
             out.push_str("</g>");
         }
     }
     if texts == 0 && images.is_empty() {
-        report.push_str("Empty sheet\n")
+        report.push_str("Пустой лист\n")
     }
     out.push_str("</svg>");
     Ok(out)
@@ -272,13 +272,13 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
 fn pixels(p: &Page, dpi: u32) -> Result<(u32, u32), String> {
     let [w, h] = [p.w, p.h].map(|d| (d * dpi as f32 / 25.4).round() as u32);
     if w == 0 || h == 0 || w as u64 * h as u64 > 80_000_000 {
-        return Err("PNG exceeds 80 MP. Reduce DPI.".into());
+        return Err("PNG больше 80 Мп. Уменьшите разрешение.".into());
     }
     Ok((w, h))
 }
 fn png_file(tree: &usvg::Tree, p: &Page, dpi: u32, path: &Path) -> Result<(), String> {
     let (w, h) = pixels(p, dpi)?;
-    let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("Invalid raster size")?;
+    let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("Неверный размер растра")?;
     pix.fill(tiny_skia::Color::WHITE);
     let size = tree.size();
     resvg::render(
@@ -321,12 +321,12 @@ fn pdf_page(
         .media_box(bounds)
         .trim_box(bounds)
         .contents(stream);
-    page.resources().x_objects().pair(Name(b"Sheet"), form);
+    page.resources().x_objects().pair(Name(b"Лист"), form);
     page.finish();
     let mut content = Content::new();
     content
         .transform([w, 0., 0., h, 0., 0.])
-        .x_object(Name(b"Sheet"));
+        .x_object(Name(b"Лист"));
     pdf.stream(stream, &content.finish());
     Ok(id)
 }
@@ -358,7 +358,7 @@ impl Settings {
             || self.selected.is_empty()
             || self.folder.trim().is_empty()
         {
-            return Err("Select sheets, formats and a folder".into());
+            return Err("Выберите листы, форматы и папку".into());
         }
         let parent = PathBuf::from(self.folder.trim());
         fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
@@ -368,7 +368,7 @@ impl Settings {
         fs::create_dir(&temp).map_err(|e| e.to_string())?;
         let result = self.write(a, views, &temp).and_then(|report| {
             fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
-            Ok(format!("Saved {}\n{report}", dest.display()))
+            Ok(format!("Сохранено {}\n{report}", dest.display()))
         });
         if result.is_err() {
             let _ = fs::remove_dir_all(&temp);
@@ -386,7 +386,7 @@ impl Settings {
         let catalog = alloc.bump();
         let parent = alloc.bump();
         let mut kids = Vec::new();
-        let mut report = format!("{} · print at 100% · trim size without bleed\n", a.name);
+        let mut report = format!("{} · печать 100 % · обрезной формат без вылетов\n", a.name);
         let mut count = 0;
         for (i, p) in a
             .pages
@@ -397,9 +397,9 @@ impl Settings {
             count += 1;
             let file = format!("sheet-{:03}", i + 1);
             let number = a.number(i);
-            writeln!(report, "\n{number} · {} · {} × {} mm", p.title, p.w, p.h).unwrap();
+            writeln!(report, "\n{number} · {} · {} × {} мм", p.title, p.w, p.h).unwrap();
             let text =
-                svg(a, i, views, &mut report).map_err(|e| format!("Sheet {number} · {e}"))?;
+                svg(a, i, views, &mut report).map_err(|e| format!("Лист {number} · {e}"))?;
             let tree = usvg::Tree::from_str(&text, &opt).map_err(|e| e.to_string())?;
             if self.pdf {
                 kids.push(pdf_page(&mut pdf, &mut alloc, parent, &tree, p)?);
@@ -409,13 +409,13 @@ impl Settings {
             }
             if self.png {
                 png_file(&tree, p, self.dpi, &dir.join(format!("{file}.png")))
-                    .map_err(|e| format!("Sheet {number} · {e}"))?;
+                    .map_err(|e| format!("Лист {number} · {e}"))?;
                 let (w, h) = pixels(p, self.dpi)?;
-                writeln!(report, "PNG {w} × {h} px · {} dpi", self.dpi).unwrap();
+                writeln!(report, "PNG {w} × {h} пикс. · {} т/дюйм", self.dpi).unwrap();
             }
         }
         if count == 0 {
-            return Err("No matching sheets".into());
+            return Err("Нет подходящих листов".into());
         }
         if self.pdf {
             pdf.catalog(catalog).pages(parent);
@@ -456,8 +456,8 @@ impl Dialog {
                 _ => {
                     self.message = match done {
                         Ok(Ok(ok)) => ok,
-                        Ok(Err(e)) => format!("Export failed · {e}"),
-                        _ => "Export interrupted".into(),
+                        Ok(Err(e)) => format!("Ошибка экспорта · {e}"),
+                        _ => "Экспорт прерван".into(),
                     };
                     self.worker = None;
                 }
@@ -467,13 +467,13 @@ impl Dialog {
         egui::TopBottomPanel::top("output_top").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.set_min_height(40.);
-                if ui.button("← Publishing").clicked()
+                if ui.button("← Альбомы").clicked()
                     || (!ctx.wants_keyboard_input()
                         && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
                 {
                     self.open = false;
                 }
-                ui.heading("Export");
+                ui.heading("Экспорт");
                 ui.separator();
                 ui.label(&a.name);
             });
@@ -481,15 +481,15 @@ impl Dialog {
         egui::SidePanel::left("export_sheets")
             .default_width(345.)
             .show(ctx, |ui| {
-                ui.heading(format!("Sheets · {} / {}", s.selected.len(), a.pages.len()));
+                ui.heading(format!("Листы · {} / {}", s.selected.len(), a.pages.len()));
                 ui.horizontal(|ui| {
-                    if ui.button("All").clicked() {
+                    if ui.button("Все").clicked() {
                         s.selected = a.pages.iter().map(|p| p.id).collect();
                     }
-                    if ui.button("Current").clicked() {
+                    if ui.button("Текущий").clicked() {
                         s.selected = a.pages.get(current).map(|p| p.id).into_iter().collect();
                     }
-                    if ui.button("None").clicked() {
+                    if ui.button("Снять выбор").clicked() {
                         s.selected.clear();
                     }
                 });
@@ -501,7 +501,7 @@ impl Dialog {
                             .checkbox(
                                 &mut checked,
                                 format!(
-                                    "{}   {}    ·    {} × {} mm",
+                                    "{}   {}    ·    {} × {} мм",
                                     a.number(i),
                                     p.title,
                                     p.w,
@@ -521,25 +521,25 @@ impl Dialog {
             });
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.heading("Formats");
-                ui.checkbox(&mut s.pdf, "PDF   ·   One multipage document");
-                ui.checkbox(&mut s.svg, "SVG   ·   Individual vector sheets");
-                ui.checkbox(&mut s.png, "PNG   ·   Individual images");
+                ui.heading("Форматы");
+                ui.checkbox(&mut s.pdf, "PDF · один многостраничный документ");
+                ui.checkbox(&mut s.svg, "SVG · отдельные векторные листы");
+                ui.checkbox(&mut s.png, "PNG · отдельные изображения");
                 if s.png {
                     ui.add(
                         egui::DragValue::new(&mut s.dpi)
                             .range(72..=600)
-                            .suffix(" dpi"),
+                            .suffix(" т/дюйм"),
                     );
                 }
                 ui.separator();
-                ui.strong("Destination folder");
+                ui.strong("Папка назначения");
                 ui.add(
                     egui::TextEdit::singleline(&mut s.folder).desired_width(ui.available_width()),
                 );
-                ui.small("Each export creates a new folder. Sheets use trim size without bleed.");
+                ui.small("Каждый экспорт создаёт папку. Листы без вылетов.");
                 ui.separator();
-                ui.strong("Print at 100% · disable fit to page");
+                ui.strong("Печать 100 % · отключите подгонку");
                 let mut valid = !s.selected.is_empty()
                     && (s.pdf || s.svg || s.png)
                     && !s.folder.trim().is_empty();
@@ -562,13 +562,13 @@ impl Dialog {
                         valid = false;
                         ui.colored_label(
                             Ink::from_rgb(206, 84, 48),
-                            format!("{} · Repair missing links in Layout", a.number(i)),
+                            format!("{} · восстановите связи в макете", a.number(i)),
                         );
                     }
                     if s.png {
                         match pixels(p, s.dpi) {
                             Ok((w, h)) => {
-                                ui.small(format!("{}   {w} × {h} px", a.number(i)));
+                                ui.small(format!("{}   {w} × {h} пикс.", a.number(i)));
                             }
                             Err(e) => {
                                 valid = false;
@@ -581,15 +581,15 @@ impl Dialog {
                     }
                     for b in &p.blocks {
                         if let Some(scale) = b.scale_ratio(p, views) {
-                            ui.small(format!("{}   Map 1:{scale:.1}", a.number(i)));
+                            ui.small(format!("{}   Карта 1:{scale:.1}", a.number(i)));
                         }
                     }
                 }
                 if self.worker.is_some() {
                     ui.spinner();
-                    ui.label("Writing files…");
+                    ui.label("Запись файлов…");
                 } else if ui
-                    .add_enabled(valid, egui::Button::new("Export selected sheets"))
+                    .add_enabled(valid, egui::Button::new("Экспорт выбранных листов"))
                     .clicked()
                 {
                     let (tx, rx) = mpsc::channel();
@@ -652,7 +652,7 @@ mod tests {
         assert!(s
             .export(&a, &views)
             .unwrap_err()
-            .contains("Missing saved view"));
+            .contains("Нет сохранённого вида"));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -687,21 +687,21 @@ mod atlas_test{
         use bevy::prelude::Vec2;
         let mut scene=auto::Scene::default();
         scene.boundary=vec![Vec2::ZERO,Vec2::X*200.,Vec2::splat(200.),Vec2::Y*200.];
-        scene.zones.push((scene.boundary.clone(),"Residential".into()));
+        scene.zones.push((scene.boundary.clone(),"Жильё".into()));
         for x in 0..4{for y in 0..3{
             let start=Vec2::new(12.+x as f32*46.,15.+y as f32*64.);
             scene.blocks.push((scene.boundary.iter().map(|q|start+*q*0.14).collect(),10.+x as f32*4.));
         }}
         scene.roads.push((vec![Vec2::new(-40.,60.),Vec2::new(260.,60.)],12.,0));
         scene.stops.push(Vec2::new(120.,60.));
-        scene.summary.push("12 buildings".into());
-        scene.summary.push("1 transit stop".into());
-        scene.summary.push("1 component".into());
+        scene.summary.push("12 зданий".into());
+        scene.summary.push("1 остановка".into());
+        scene.summary.push("1 компонента".into());
         scene.overlay.push((scene.roads[0].0.clone(),[20,145,128]));
-        scene.report.push(("Drive · 300 m · 0.5 min".into(),[20,145,128]));
+        scene.report.push(("Авто · 300 м · 0,5 мин".into(),[20,145,128]));
         let mut a=Album::new();a.pages.clear();
         use auto::Kind::*;
-        for (kind,title) in [(Context,"Context"),(Master,"Master plan"),(Perspective,"Perspective"),(Metrics,"Metrics"),(Analysis,"Routes")]{
+        for (kind,title) in [(Context,"Окружение"),(Master,"Мастер-план"),(Perspective,"Перспектива"),(Metrics,"Показатели"),(Analysis,"Маршруты")]{
             let mut p=Page::new();p.title=title.into();p.drawing=Some(scene.drawing(kind));a.pages.push(p);
         }
         let dir=std::env::temp_dir().join(format!("atlas-{}",crate::new_id()));

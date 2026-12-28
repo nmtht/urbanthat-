@@ -27,7 +27,7 @@ fn fetch(agent:&ureq::Agent,url:&str,limit:u64)->Result<Vec<u8>,String>{
     let mut last=String::new();
     for attempt in 0..2{
         match agent.get(url).set("User-Agent","UrbanThatNative/0.4 (https://github.com/nmtht/urbanthat-)").call(){
-            Ok(response)=>{let mut data=vec![];match response.into_reader().take(limit+1).read_to_end(&mut data){Ok(_) if data.len() as u64<=limit&&!data.is_empty()=>return Ok(data),Ok(_)=>return Err(format!("Invalid or oversized asset: {url}")),Err(e)=>last=e.to_string()}},
+            Ok(response)=>{let mut data=vec![];match response.into_reader().take(limit+1).read_to_end(&mut data){Ok(_) if data.len() as u64<=limit&&!data.is_empty()=>return Ok(data),Ok(_)=>return Err(format!("Некорректный или слишком большой ресурс — {url}")),Err(e)=>last=e.to_string()}},
             Err(e)=>last=e.to_string(),
         }
         if attempt==0{std::thread::sleep(Duration::from_millis(650));}
@@ -46,10 +46,10 @@ fn verified(bytes:&[u8],meta:&Value)->bool{
 }
 fn download(agent:&ureq::Agent,meta:&Value,path:&Path,check:impl Fn(&[u8])->bool)->Result<(),String>{
     if let Ok(bytes)=std::fs::read(path){if verified(&bytes,meta)&&check(&bytes){return Ok(())}}
-    let url=meta["url"].as_str().ok_or("Asset metadata has no download URL")?;
-    if !url.starts_with("https://"){return Err("Only HTTPS asset downloads are allowed".into())}
+    let url=meta["url"].as_str().ok_or("Нет ссылки для скачивания")?;
+    if !url.starts_with("https://"){return Err("Загрузка доступна только по HTTPS".into())}
     let bytes=fetch(agent,url,MAX_FILE)?;
-    if !verified(&bytes,meta)||!check(&bytes){return Err(format!("Invalid downloaded file: {}",path.display()))}
+    if !verified(&bytes,meta)||!check(&bytes){return Err(format!("Некорректный файл — {}",path.display()))}
     atomic(path,&bytes)
 }
 fn image_ok(bytes:&[u8])->bool{image::load_from_memory(bytes).is_ok_and(|i|i.width()>0&&i.height()>0)}
@@ -57,7 +57,7 @@ fn provider_map(agent:&ureq::Agent,slug:&str,data:&Value,res:&str,kind:&str,alia
     for alias in aliases{let Some((_,map))=data.as_object().and_then(|o|o.iter().find(|(k,_)|k.eq_ignore_ascii_case(alias)))else{continue};for ext in ["jpg","jpeg","png"]{let Some((_,meta))=map[res].as_object().and_then(|o|o.iter().find(|(k,_)|k.eq_ignore_ascii_case(ext)))else{continue};if meta["url"].is_string(){let ext=if ext=="jpeg"{"jpg"}else{ext};download(agent,meta,&asset_root().join(format!("materials/{slug}/{res}/{kind}.{ext}")),image_ok)?;return Ok(true)}}}Ok(false)
 }
 fn material_set(agent:&ureq::Agent,slug:&str,data:&Value,res:&str)->Result<(),String>{
-    if !provider_map(agent,slug,data,res,"diff",&["diff","diffuse","albedo","basecolor","color"])?{return Err(format!("{slug}/{res}: no compatible color map; provider keys: {}",data.as_object().map(|o|o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()))}
+    if !provider_map(agent,slug,data,res,"diff",&["diff","diffuse","albedo","basecolor","color"])?{return Err(format!("{slug}/{res} — нет подходящей карты цвета. Ключи поставщика {}",data.as_object().map(|o|o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()))}
     let _=provider_map(agent,slug,data,res,"nor_gl",&["nor_gl","normal_gl","normal"])?;
     if !provider_map(agent,slug,data,res,"arm",&["arm","orm"])?{
         let _=provider_map(agent,slug,data,res,"rough",&["rough","roughness"])?;
@@ -111,12 +111,12 @@ fn bounds_node(doc:&Value,index:usize,parent:Mat4,depth:u32,lo:&mut Vec3,hi:&mut
 }
 fn normalize_tree(doc:&mut Value)->Result<u64,String>{
     let scene=doc["scene"].as_u64().unwrap_or(0) as usize;
-    let roots=doc["scenes"][scene]["nodes"].as_array().ok_or("glTF has no scene roots")?.clone();
+    let roots=doc["scenes"][scene]["nodes"].as_array().ok_or("Нет корневых узлов glTF")?.clone();
     let mut lo=Vec3::splat(f32::INFINITY);let mut hi=Vec3::splat(f32::NEG_INFINITY);let mut count=0;
     for root in &roots{if let Some(i)=root.as_u64(){bounds_node(doc,i as usize,Mat4::IDENTITY,0,&mut lo,&mut hi,&mut count);}}
-    if !lo.is_finite()||!hi.is_finite()||hi.y-lo.y<0.01||count==0||count>3_000_000{return Err(format!("Unsupported vegetation bounds or triangle count: {count}"))}
+    if !lo.is_finite()||!hi.is_finite()||hi.y-lo.y<0.01||count==0||count>3_000_000{return Err(format!("Недопустимые границы растения или число треугольников — {count}"))}
     let center=Vec3::new((lo.x+hi.x)/2.,lo.y,(lo.z+hi.z)/2.);let scale=6./(hi.y-lo.y);
-    let nodes=doc["nodes"].as_array_mut().ok_or("glTF has no nodes")?;let index=nodes.len();
+    let nodes=doc["nodes"].as_array_mut().ok_or("Нет узлов glTF")?;let index=nodes.len();
     nodes.push(serde_json::json!({"name":"UrbanThat normalized vegetation","children":roots,"scale":[scale,scale,scale],"translation":[-center.x*scale,-center.y*scale,-center.z*scale]}));
     doc["scenes"][scene]["nodes"]=serde_json::json!([index]);
     // The Bevy loader selects Scene0 consistently.
@@ -126,19 +126,19 @@ fn normalize_tree(doc:&mut Value)->Result<u64,String>{
 fn install_tree(agent:&ureq::Agent,slug:&str,name:&str)->Result<(),String>{
     if tree_path(name).is_some(){return Ok(())}
     let data=api(agent,slug)?;let mut urls=vec![];collect_urls(&data["gltf"]["1k"],&mut urls);
-    let primary=urls.iter().copied().find(|v|v["url"].as_str().is_some_and(|s|s.ends_with(".gltf"))).ok_or("Provider has no 1K glTF file")?;
+    let primary=urls.iter().copied().find(|v|v["url"].as_str().is_some_and(|s|s.ends_with(".gltf"))).ok_or("Нет файла glTF 1K")?;
     let bytes=fetch(agent,primary["url"].as_str().unwrap(),8*1024*1024)?;
-    if !verified(&bytes,primary){return Err("glTF checksum mismatch".into())}
+    if !verified(&bytes,primary){return Err("Ошибка контрольной суммы glTF".into())}
     let mut doc:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
     let count=normalize_tree(&mut doc)?;
     let folder=asset_root().join("trees").join(name);
     let mut total=0_u64;
     for key in ["buffers","images"]{if let Some(items)=doc[key].as_array(){for item in items{
         let Some(uri)=item["uri"].as_str()else{continue};if uri.starts_with("data:"){continue}
-        let rel=safe_uri(uri).ok_or_else(||format!("Unsafe glTF dependency: {uri}"))?;
-        let filename=rel.file_name().and_then(|p|p.to_str()).ok_or("Invalid glTF file name")?;
-        let meta=urls.iter().copied().find(|v|v["url"].as_str().is_some_and(|s|s.rsplit('/').next()==Some(filename))).ok_or_else(||format!("Missing provider dependency: {uri}"))?;
-        total=total.saturating_add(meta["size"].as_u64().unwrap_or(0));if total>300*1024*1024{return Err("Vegetation asset exceeds download budget".into())}
+        let rel=safe_uri(uri).ok_or_else(||format!("Небезопасная зависимость glTF — {uri}"))?;
+        let filename=rel.file_name().and_then(|p|p.to_str()).ok_or("Неверное имя glTF")?;
+        let meta=urls.iter().copied().find(|v|v["url"].as_str().is_some_and(|s|s.rsplit('/').next()==Some(filename))).ok_or_else(||format!("Нет зависимости — {uri}"))?;
+        total=total.saturating_add(meta["size"].as_u64().unwrap_or(0));if total>300*1024*1024{return Err("Превышен лимит загрузки растительности".into())}
         download(agent,meta,&folder.join(rel),|b|!b.is_empty())?;
     }}}
     // Publish the normalized scene last so partial downloads are never loaded.
@@ -158,19 +158,19 @@ pub fn install_pack(high:bool,emit:impl Fn(PackEvent)){
             match api(&agent,slug).and_then(|data|material_set(&agent,slug,&data,res)){Ok(())=>emit(PackEvent::Ready),Err(e)=>emit(PackEvent::Error(format!("{name} {res}: {e}")))}done+=1;
         }
     }
-    emit(PackEvent::Progress("HDR environment".into(),done,total));match environment_maps(&agent){Ok(())=>emit(PackEvent::Ready),Err(e)=>emit(PackEvent::Error(e))}done+=1;
-    emit(PackEvent::Progress("Finished".into(),total,total));emit(PackEvent::Done);
+    emit(PackEvent::Progress("Окружение HDR".into(),done,total));match environment_maps(&agent){Ok(())=>emit(PackEvent::Ready),Err(e)=>emit(PackEvent::Error(e))}done+=1;
+    emit(PackEvent::Progress("Готово".into(),total,total));emit(PackEvent::Done);
 }
 #[derive(Resource,Default)]
 pub struct AssetPack{pub running:bool,pub message:String,pub done:usize,pub total:usize,pub errors:Vec<String>,pub request:Option<bool>,pub auto_checked:bool,rx:Option<Mutex<mpsc::Receiver<PackEvent>>>}
 impl AssetPack{
-    fn start(&mut self,high:bool){if self.running{return}let (tx,rx)=mpsc::channel();self.rx=Some(Mutex::new(rx));self.running=true;self.errors.clear();self.done=0;self.total=0;self.message="Connecting to Poly Haven…".into();std::thread::spawn(move||install_pack(high,|e|{let _=tx.send(e);}));}
+    fn start(&mut self,high:bool){if self.running{return}let (tx,rx)=mpsc::channel();self.rx=Some(Mutex::new(rx));self.running=true;self.errors.clear();self.done=0;self.total=0;self.message="Подключение к Poly Haven…".into();std::thread::spawn(move||install_pack(high,|e|{let _=tx.send(e);}));}
 }
 pub fn poll_asset_pack(mut pack:ResMut<AssetPack>,mut library:ResMut<VisualLibrary>){
-    if !pack.auto_checked{pack.auto_checked=true;pack.message="Bundled starter assets ready. Optional online packs can be installed here.".into();}
+    if !pack.auto_checked{pack.auto_checked=true;pack.message="Начальные ресурсы готовы. Здесь можно установить дополнительные пакеты.".into();}
     if let Some(high)=pack.request.take(){pack.start(high);}
-    let mut events=vec![];if let Some(rx)=&pack.rx{if let Ok(rx)=rx.lock(){loop{match rx.try_recv(){Ok(e)=>events.push(e),Err(mpsc::TryRecvError::Disconnected)=>{if !events.iter().any(|e|matches!(e,PackEvent::Done)){events.push(PackEvent::Error("Asset downloader disconnected".into()));events.push(PackEvent::Done);}break},Err(mpsc::TryRecvError::Empty)=>break}}}}
-    for e in events{match e{PackEvent::Progress(name,done,total)=>{pack.message=name;pack.done=done;pack.total=total;},PackEvent::Ready=>library.invalidate(),PackEvent::Error(e)=>pack.errors.push(e),PackEvent::Done=>{pack.running=false;pack.rx=None;pack.message=if pack.errors.is_empty(){"Visual pack installed".into()}else{"Finished with errors — retry available".into()};library.invalidate();}}}
+    let mut events=vec![];if let Some(rx)=&pack.rx{if let Ok(rx)=rx.lock(){loop{match rx.try_recv(){Ok(e)=>events.push(e),Err(mpsc::TryRecvError::Disconnected)=>{if !events.iter().any(|e|matches!(e,PackEvent::Done)){events.push(PackEvent::Error("Загрузчик отключён".into()));events.push(PackEvent::Done);}break},Err(mpsc::TryRecvError::Empty)=>break}}}}
+    for e in events{match e{PackEvent::Progress(name,done,total)=>{pack.message=name;pack.done=done;pack.total=total;},PackEvent::Ready=>library.invalidate(),PackEvent::Error(e)=>pack.errors.push(e),PackEvent::Done=>{pack.running=false;pack.rx=None;pack.message=if pack.errors.is_empty(){"Пакет установлен".into()}else{"Есть ошибки · можно повторить".into()};library.invalidate();}}}
 }
 pub fn pack_cli(high:bool)->bool{let failed=std::cell::Cell::new(false);install_pack(high,|e|match e{PackEvent::Progress(s,d,t)=>println!("[{d}/{t}] {s}"),PackEvent::Error(s)=>{failed.set(true);eprintln!("{s}")},_=>{}});!failed.get()}
 #[cfg(test)]mod tests{use super::*;

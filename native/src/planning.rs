@@ -38,10 +38,10 @@ use bevy_egui::egui;
 pub enum PlanTool{#[default] None,Zone,Parking,Bridge,Viaduct,Tunnel,Select,Boundary,Stop,Vertex,Junction}
 #[derive(Clone,Copy,PartialEq,Eq,Debug,Default,serde::Serialize,serde::Deserialize)]
 pub enum LandUse{#[default] Residential,Mixed,Commercial,Industrial,Park,Public}
-impl LandUse{pub(crate) fn name(self)->&'static str{match self{Self::Residential=>"Residential",Self::Mixed=>"Mixed use",Self::Commercial=>"Commercial",Self::Industrial=>"Industrial",Self::Park=>"Park / green",Self::Public=>"Public / civic"}}}
+impl LandUse{pub(crate) fn name(self)->&'static str{match self{Self::Residential=>"Жильё",Self::Mixed=>"Смешанная",Self::Commercial=>"Коммерческая",Self::Industrial=>"Промышленная",Self::Park=>"Парки и зелень",Self::Public=>"Общественная"}}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Default,serde::Serialize,serde::Deserialize)]
 pub enum Morphology{#[default] Perimeter,Random,Point,Corridor,Cluster,Towers,Hybrid,Townhouse,Detached}
-impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Perimeter / courtyard",Self::Random=>"Varied / random",Self::Point=>"Point buildings",Self::Corridor=>"Linear / corridor",Self::Cluster=>"Cluster",Self::Towers=>"Towers",Self::Hybrid=>"Slabs + towers",Self::Townhouse=>"Townhouses",Self::Detached=>"Detached"}}}
+impl Morphology{pub fn name(self)->&'static str{match self{Self::Perimeter=>"Периметр / двор",Self::Random=>"Переменная",Self::Point=>"Точечная",Self::Corridor=>"Линейная",Self::Cluster=>"Группа",Self::Towers=>"Башни",Self::Hybrid=>"Пластины и башни",Self::Townhouse=>"Таунхаусы",Self::Detached=>"Отдельные дома"}}}
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
 pub struct ZoneSpec{#[serde(default)] pub rules:generator::Rules,#[serde(default)] pub caption:String,#[serde(default)] pub court_program:u8,#[serde(default)] pub palette:u8,#[serde(default="courtyard_default")] pub courtyard:bool,pub use_type:LandUse,pub far:f32,pub height:f32,pub setback:f32,pub green:f32,pub coverage:f32,pub lot:f32,pub floor:f32,pub tree_spacing:f32,pub morphology:Morphology,pub fire_width:f32,pub seed:u32,pub random_trees:bool,pub perimeter_depth:f32,pub auto_fire:bool}
 fn courtyard_default()->bool{true}
@@ -85,7 +85,7 @@ pub struct PlanningData {
 }
 impl PlanningData {
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
-    pub fn validate(&self)->Result<(),String>{if self.districts.iter().any(|d|!d.valid())||self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>8||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|!b.architecture.valid()||b.operations.len()>=massing::LIMIT||b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Invalid planning objects".into())}Ok(())}
+    pub fn validate(&self)->Result<(),String>{if self.districts.iter().any(|d|!d.valid())||self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>8||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|!b.architecture.valid()||b.operations.len()>=massing::LIMIT||b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Ошибка объектов планировки".into())}Ok(())}
 }
 // Deliberate, isolated visual acceptance scene; normal projects still start empty.
 pub fn sample_facades(plan:&mut Planning,first:u8){
@@ -151,7 +151,7 @@ impl Planning {
             Pick::Building(k)=>if let Some(b)=self.buildings.iter().find(|b|b.key==k){let spec=self.building_overrides.get(&k).cloned().unwrap_or_else(||generator::appearance(self.zones.iter().find(|z|Some(z.id)==b.owner).map(|z|&z.spec),b.count,b.kind));copied.push(ClipboardObject::Building(b.clone(),spec));},
             Pick::Boundary=>{},
         }}
-        self.clipboard=copied;self.notice=format!("Copied {} objects",self.clipboard.len());
+        self.clipboard=copied;self.notice=format!("Скопировано объектов {}",self.clipboard.len());
     }
     pub fn paste_selection(&mut self,streets:&mut StreetEditor){
         let mut ids=vec![];let offset=self.transform_delta;let mut objects=self.clipboard.clone();
@@ -166,7 +166,7 @@ impl Planning {
             ClipboardObject::Building(mut b,spec)=>{b.footprint=map_poly(&b.footprint,|p|p+offset);if self.buildings.iter().any(|o|o.footprint.intersects(&b.footprint))||self.pinned.values().any(|o|o.footprint.intersects(&b.footprint))||road_obstacles(streets).iter().any(|o|o.intersects(&b.footprint)){continue}b.key=new_id();b.owner=None;b.imported=false;self.building_ids.insert(b.key,id);self.building_overrides.insert(b.key,spec);self.pinned.insert(b.key,b);},
         }ids.push(id);}
         if ids.len()>1{let group=new_id();for &id in &ids{self.groups.insert(id,group);}}
-        self.notice=format!("Pasted {} objects",ids.len());self.set_tool(PlanTool::Select);self.multi=ids;self.selected=None;self.dirty=true;
+        self.notice=format!("Вставлено объектов {}",ids.len());self.set_tool(PlanTool::Select);self.multi=ids;self.selected=None;self.dirty=true;
     }
 
     fn transform_selection(&mut self,streets:&mut StreetEditor,copy:bool){
@@ -190,15 +190,15 @@ impl Planning {
         self.multi=next;self.selected=None;self.dirty=true;
     }
     pub fn selection_ui(&mut self,ui:&mut egui::Ui,streets:&mut StreetEditor){
-        ui.collapsing("Layers / visibility",|ui|{for (bit,label) in [(1,"Streets"),(2,"Planning / infrastructure"),(4,"Buildings"),(8,"Terrain"),(16,"Fine details")]{let mut v=self.layer_mask&bit!=0;if ui.checkbox(&mut v,label).changed(){if v{self.layer_mask|=bit}else{self.layer_mask&=!bit}}}});
-        let ids=self.selected_ids(streets);if ids.is_empty(){if !self.clipboard.is_empty()&&ui.button("Paste ⌘V").clicked(){self.paste_selection(streets);}return}
-        ui.collapsing(format!("Selection actions · {}",ids.len()),|ui|{
-        if let Some(id)=self.selected.and_then(|p|self.object_id(p,streets)){ui.small(format!("Object ID {id}"));}
-        ui.horizontal(|ui|{if ui.button("Lock").clicked(){self.locked.extend(ids.iter().copied());}if ui.button("Unlock").clicked(){for id in &ids{self.locked.remove(id);}}if ui.button("Clear selection").clicked(){self.clear_selection();self.multi.clear();}});
-        ui.horizontal(|ui|{if ui.add_enabled(ids.len()>1,egui::Button::new("Group")).clicked(){let group=new_id();for &id in &ids{self.groups.insert(id,group);}}if ui.button("Ungroup").clicked(){for id in &ids{self.groups.remove(id);}}});
-        if let Some(id)=ids.first(){if let Some(g)=self.groups.get(id).copied(){if ui.button("Select group").clicked(){self.multi=self.groups.iter().filter_map(|(&id,&group)|(group==g).then_some(id)).collect();}}}
-        ui.horizontal(|ui|{if ui.button("Copy ⌘C").clicked(){self.copy_selection(streets);}if ui.button("Paste ⌘V").clicked(){self.paste_selection(streets);}});
-        ui.collapsing("Transform",|ui|{ui.add(egui::DragValue::new(&mut self.transform_delta.x).prefix("X ").suffix(" m"));ui.add(egui::DragValue::new(&mut self.transform_delta.y).prefix("Y ").suffix(" m"));ui.add(egui::DragValue::new(&mut self.transform_angle).prefix("Rotate ").suffix("°"));ui.horizontal(|ui|{if ui.button("Move / rotate").clicked(){self.transform_selection(streets,false);}if ui.button("Duplicate ⌘D").clicked(){self.transform_selection(streets,true);}});});
+        ui.collapsing("Слои и видимость",|ui|{for (bit,label) in [(1,"Улицы"),(2,"Планировка и инфраструктура"),(4,"Здания"),(8,"Рельеф"),(16,"Мелкие детали")]{let mut v=self.layer_mask&bit!=0;if ui.checkbox(&mut v,label).changed(){if v{self.layer_mask|=bit}else{self.layer_mask&=!bit}}}});
+        let ids=self.selected_ids(streets);if ids.is_empty(){if !self.clipboard.is_empty()&&ui.button("Вставить ⌘V").clicked(){self.paste_selection(streets);}return}
+        ui.collapsing(format!("Действия с выбором · {}",ids.len()),|ui|{
+        if let Some(id)=self.selected.and_then(|p|self.object_id(p,streets)){ui.small(format!("Код объекта {id}"));}
+        ui.horizontal(|ui|{if ui.button("Закрепить").clicked(){self.locked.extend(ids.iter().copied());}if ui.button("Открепить").clicked(){for id in &ids{self.locked.remove(id);}}if ui.button("Снять выделение").clicked(){self.clear_selection();self.multi.clear();}});
+        ui.horizontal(|ui|{if ui.add_enabled(ids.len()>1,egui::Button::new("Сгруппировать")).clicked(){let group=new_id();for &id in &ids{self.groups.insert(id,group);}}if ui.button("Разгруппировать").clicked(){for id in &ids{self.groups.remove(id);}}});
+        if let Some(id)=ids.first(){if let Some(g)=self.groups.get(id).copied(){if ui.button("Выбрать группу").clicked(){self.multi=self.groups.iter().filter_map(|(&id,&group)|(group==g).then_some(id)).collect();}}}
+        ui.horizontal(|ui|{if ui.button("Копировать ⌘C").clicked(){self.copy_selection(streets);}if ui.button("Вставить ⌘V").clicked(){self.paste_selection(streets);}});
+        ui.collapsing("Преобразование",|ui|{ui.add(egui::DragValue::new(&mut self.transform_delta.x).prefix("X ").suffix(" м"));ui.add(egui::DragValue::new(&mut self.transform_delta.y).prefix("Y ").suffix(" м"));ui.add(egui::DragValue::new(&mut self.transform_angle).prefix("Поворот ").suffix("°"));ui.horizontal(|ui|{if ui.button("Перенос и поворот").clicked(){self.transform_selection(streets,false);}if ui.button("Дублировать ⌘D").clicked(){self.transform_selection(streets,true);}});});
         });
     }
 }
@@ -206,25 +206,25 @@ impl Planning{
     pub fn set_tool(&mut self,t:PlanTool){if self.tool!=t{self.precision.measuring=false;self.pick_parking_entrance=None;self.tool=t;self.draft.clear();self.drag=None;if !matches!(t,PlanTool::Select|PlanTool::Vertex){self.selected=None;self.multi.clear();}}}
     pub fn snap_transport(&self,p:Vec2,streets:&StreetEditor)->Vec2{self.precise(p,streets,None,false)}
     fn move_structure(&mut self,index:usize,start:Vec2,end:Vec2,streets:&mut StreetEditor){
-        if start.distance(end)<10.{self.notice="Structure must be at least 10 m long.".into();return}
+        if start.distance(end)<10.{self.notice="Длина сооружения от 10 м.".into();return}
         let old=[self.structures[index].a,self.structures[index].b];let new=[start,end];
         let mut modified=streets.streets.clone();let mut changed=false;
         for street in &mut modified{if street.layer!=0||street.points.len()<2{continue}let last=street.points.len()-1;
-            for k in [0,last]{for j in 0..2{if old[j]!=new[j] && street.points[k].distance(old[j])<0.35{if self.locked.contains(&street.id){self.notice="A connected street is locked".into();return}street.points[k]=new[j];changed=true;break}}}
+            for k in [0,last]{for j in 0..2{if old[j]!=new[j] && street.points[k].distance(old[j])<0.35{if self.locked.contains(&street.id){self.notice="Связанная улица закреплена".into();return}street.points[k]=new[j];changed=true;break}}}
         }
-        if modified.iter().any(|r|r.points.windows(2).any(|w|w[0].distance(w[1])<0.15)){self.notice="Move would collapse a connected street segment.".into();return}
+        if modified.iter().any(|r|r.points.windows(2).any(|w|w[0].distance(w[1])<0.15)){self.notice="Сдвиг обнулит участок улицы.".into();return}
         let mut spans=self.structures.clone();
         for (i,s) in spans.iter_mut().enumerate(){
             if i==index{continue}
             for p in [&mut s.a,&mut s.b]{
                 for j in 0..2{
                     if old[j]!=new[j] && p.distance(old[j])<0.35{
-                        if self.locked.contains(&s.id){self.notice="A connected span is locked.".into();return}
+                        if self.locked.contains(&s.id){self.notice="Связанный пролёт закреплён.".into();return}
                         *p=new[j];break
                     }
                 }
             }
-            if s.a.distance(s.b)<10.{self.notice="Move would collapse the next span.".into();return}
+            if s.a.distance(s.b)<10.{self.notice="Сдвиг обнулит соседний пролёт.".into();return}
         }
         self.structures=spans;
         if changed{streets.checkpoint();streets.streets=modified;streets.dirty=true;}
@@ -237,7 +237,7 @@ impl Planning{
             match p{Pick::Zone(i)=>{self.zones.remove(i);},Pick::Parking(i)=>{self.parking.remove(i);let id=self.parking_ids.remove(i);self.parking_entrances.remove(&id);},Pick::Structure(i)=>{self.structures.remove(i);},Pick::Stop(i)=>{self.stops.remove(i);},Pick::Boundary=>self.boundary.clear(),Pick::Building(key)=>{self.deleted_buildings.insert(key);self.pinned.remove(&key);},Pick::Street(i)=>{streets.selected=Some(i);streets.delete();}}
             self.layers.member.remove(&id);self.groups.remove(&id);removed+=1;
         }
-        self.clear_selection();self.notice=format!("Deleted {removed} unlocked objects");self.dirty=true;
+        self.clear_selection();self.notice=format!("Удалено свободных объектов {removed}");self.dirty=true;
     }
     pub fn has_selection(&self)->bool{self.selected.is_some()||!self.multi.is_empty()}
     pub fn clear_selection(&mut self){self.selected=None;self.drag=None;self.multi.clear();}
@@ -249,15 +249,15 @@ impl Planning{
         Some(Pick::Stop(i))=>vec![stop_location(self.stops[i].p,self.stops[i].mode,streets).map(|p|p.0).unwrap_or(self.stops[i].p)],Some(Pick::Boundary)=>self.boundary.clone(),Some(Pick::Building(key))=>self.buildings.iter().find(|b|b.key==key).map(|b|ring_points(b.footprint.exterior())).unwrap_or_default(),None=>vec![]}}
     fn apply_vertices(&mut self,streets:&mut StreetEditor,points:Vec<Vec2>){if self.is_locked(streets){return}
         match self.selected{
-            Some(Pick::Street(i))=>{if points.len()<2||points.windows(2).any(|w|w[0].distance(w[1])<0.15){self.notice="Street vertices must be distinct.".into();return}if i>=streets.streets.len(){return}let old=streets.streets[i].points.clone();for (a,b) in [(old[0],points[0]),(*old.last().unwrap(),*points.last().unwrap())]{for s in &mut self.structures{if self.locked.contains(&s.id){continue}if s.a.distance(a)<0.35&&b.distance(s.b)>=10.{s.a=b;}if s.b.distance(a)<0.35&&b.distance(s.a)>=10.{s.b=b;}}}streets.checkpoint();streets.streets[i].points=points;streets.dirty=true;},
-            Some(Pick::Structure(i))=>{if points.len()!=2||points[0].distance(points[1])<10.{self.notice="Structure must be at least 10 m long.".into();return}self.move_structure(i,points[0],points[1],streets);},
-            Some(Pick::Zone(i))=>{if !precision::simple_ring(&points){self.notice="Invalid polygon; change rejected.".into();return}self.zones[i].poly=points;},
-            Some(Pick::Parking(i))=>{if !valid(&points){self.notice="Invalid polygon; change rejected.".into();return}self.parking[i]=points;},
-            Some(Pick::Boundary)=>{if !valid(&points){self.notice="Invalid boundary; change rejected.".into();return}self.boundary=points;},
-            Some(Pick::Stop(i))=>{if let Some((q,_))=stop_location(points[0],self.stops[i].mode,streets){self.stops[i].p=q;}else{self.notice="Stop needs a compatible road or track.".into();return}},
-            Some(Pick::Building(_))=>{self.notice="Edit building attributes in Properties; its footprint belongs to the zone generator.".into();return},
+            Some(Pick::Street(i))=>{if points.len()<2||points.windows(2).any(|w|w[0].distance(w[1])<0.15){self.notice="Вершины улицы должны различаться.".into();return}if i>=streets.streets.len(){return}let old=streets.streets[i].points.clone();for (a,b) in [(old[0],points[0]),(*old.last().unwrap(),*points.last().unwrap())]{for s in &mut self.structures{if self.locked.contains(&s.id){continue}if s.a.distance(a)<0.35&&b.distance(s.b)>=10.{s.a=b;}if s.b.distance(a)<0.35&&b.distance(s.a)>=10.{s.b=b;}}}streets.checkpoint();streets.streets[i].points=points;streets.dirty=true;},
+            Some(Pick::Structure(i))=>{if points.len()!=2||points[0].distance(points[1])<10.{self.notice="Длина сооружения от 10 м.".into();return}self.move_structure(i,points[0],points[1],streets);},
+            Some(Pick::Zone(i))=>{if !precision::simple_ring(&points){self.notice="Изменение отклонено из-за формы полигона.".into();return}self.zones[i].poly=points;},
+            Some(Pick::Parking(i))=>{if !valid(&points){self.notice="Изменение отклонено из-за формы полигона.".into();return}self.parking[i]=points;},
+            Some(Pick::Boundary)=>{if !valid(&points){self.notice="Изменение границы отклонено.".into();return}self.boundary=points;},
+            Some(Pick::Stop(i))=>{if let Some((q,_))=stop_location(points[0],self.stops[i].mode,streets){self.stops[i].p=q;}else{self.notice="Нужна подходящая дорога или путь.".into();return}},
+            Some(Pick::Building(_))=>{self.notice="Свойства здания меняются в инспекторе. Контур задаёт генератор зоны.".into();return},
             None=>return,
-        }self.dirty=true;self.notice="Geometry updated".into();
+        }self.dirty=true;self.notice="Геометрия обновлена".into();
     }
 }
 #[derive(Component)]pub struct PlanMesh;
@@ -294,14 +294,14 @@ pub(crate) fn valid(p:&[Vec2])->bool{
 fn complete(plan:&mut Planning,streets:&StreetEditor){
     let mut p=plan.draft.clone();p.dedup_by(|a,b|a.distance(*b)<0.2);
     match plan.tool{
-        PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>{if !precision::simple_ring(&p){plan.notice="Invalid polygon: use at least 3 non-crossing points.".into();return}if plan.tool==PlanTool::Boundary{plan.boundary=p;plan.selected=Some(Pick::Boundary);}else if plan.tool==PlanTool::Zone{let mut spec=plan.spec.clone();if let Some(d)=districts::parent(&plan.districts,&p){d.apply(&mut spec);}plan.zones.push(Zone{id:new_id(),poly:p,spec});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.parking_ids.push(new_id());plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
-        PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Structure must be at least 10 m long.".into();return}
+        PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>{if !precision::simple_ring(&p){plan.notice="Нужны минимум три точки без самопересечений.".into();return}if plan.tool==PlanTool::Boundary{plan.boundary=p;plan.selected=Some(Pick::Boundary);}else if plan.tool==PlanTool::Zone{let mut spec=plan.spec.clone();if let Some(d)=districts::parent(&plan.districts,&p){d.apply(&mut spec);}plan.zones.push(Zone{id:new_id(),poly:p,spec});plan.selected=Some(Pick::Zone(plan.zones.len()-1));}else{plan.parking.push(p);plan.parking_ids.push(new_id());plan.selected=Some(Pick::Parking(plan.parking.len()-1));}},
+        PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{if p.len()!=2||p[0].distance(p[1])<10.{plan.notice="Длина сооружения от 10 м.".into();return}
             if plan.structures.iter().any(|s| (s.a.distance(p[0])<0.35 && s.b.distance(p[1])<0.35)||(s.a.distance(p[1])<0.35 && s.b.distance(p[0])<0.35)){
-                plan.draft.truncate(1);plan.notice="This span already exists.".into();return
+                plan.draft.truncate(1);plan.notice="Пролёт уже существует.".into();return
             }
             plan.structures.push(Structure{id:new_id(),a:p[0],b:p[1],height:plan.height,kind:plan.tool,profile:plan.deck_profile.clone().unwrap_or_else(||Profile{section:None,..streets.default_profile.clone()}),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:if plan.tool==PlanTool::Tunnel{0}else{plan.bridge_style}});plan.selected=Some(Pick::Structure(plan.structures.len()-1));},
         _=>return
-    }plan.dirty=true;plan.notice="Geometry created".into();plan.set_tool(PlanTool::Select);
+    }plan.dirty=true;plan.notice="Геометрия создана".into();plan.set_tool(PlanTool::Select);
 }
 fn ray_triangle(origin:Vec3,dir:Vec3,a:Vec3,b:Vec3,c:Vec3)->Option<f32>{
     let e=b-a;let f=c-a;let h=dir.cross(f);let det=e.dot(h);if det.abs()<0.000001{return None}
@@ -458,7 +458,7 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
         };let picked=picked.filter(|&o|!atlas.map()||plan.object_id(o,streets).is_none_or(|id|plan.layers.visible(id)));if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){if let Some(old)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&old){plan.multi.push(old);}}if let Some(id)=picked.and_then(|p|plan.object_id(p,streets)){if let Some(i)=plan.multi.iter().position(|&x|x==id){plan.multi.remove(i);plan.selected=plan.multi.last().and_then(|&id|plan.pick_id(id,streets));}else{plan.multi.push(id);plan.selected=picked;}}}else{plan.multi.clear();plan.selected=picked;}streets.selected=if let Some(Pick::Street(i))=plan.selected{Some(i)}else{None};return
     }
     if plan.tool==PlanTool::Stop{
-        if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{id:new_id(),p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Click a compatible street or rail corridor with enough platform length.".into();}return
+        if let Some((q,_))=stop_location(p,plan.stop_mode,streets){plan.stops.push(Stop{id:new_id(),p:q,mode:plan.stop_mode,shelter:true});plan.selected=Some(Pick::Stop(plan.stops.len()-1));plan.dirty=true;plan.set_tool(PlanTool::Select);}else{plan.notice="Укажите улицу или путь с местом под платформу.".into();}return
     }
     let mut q=plan.hover.unwrap_or(p);
     if plan.drawing_deck() && streets.snap_enabled{
@@ -1754,7 +1754,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
             let s=&plan.structures[j];
             if s.raised() || s.profile.band_count(BandKind::Travel)==0 {network.closed.insert(idx);}
             network.decks.insert(idx,(s.profile.direction,s.profile.speed_limit_kph));
-            network.deck_names.insert(idx,match s.kind{PlanTool::Tunnel=>"Tunnel",PlanTool::Viaduct=>"Viaduct",_=>"Bridge"});
+            network.deck_names.insert(idx,match s.kind{PlanTool::Tunnel=>"Тоннель",PlanTool::Viaduct=>"Виадук",_=>"Мост"});
             network.modes.insert(idx,if s.raised(){[false,false]}else{flags(&s.profile)});
             let len=s.a.distance(s.b);
             let ramp=(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45);
@@ -1793,162 +1793,162 @@ fn deck_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     let old=(s.kind,s.profile.clone());
     if s.a!=s.b {
         ui.horizontal_wrapped(|ui|{
-            crate::design::alignment(ui,&mut s.kind,PlanTool::Bridge,"Bridge");
-            crate::design::alignment(ui,&mut s.kind,PlanTool::Viaduct,"Viaduct");
-            crate::design::alignment(ui,&mut s.kind,PlanTool::Tunnel,"Tunnel");
+            crate::design::alignment(ui,&mut s.kind,PlanTool::Bridge,"Мост");
+            crate::design::alignment(ui,&mut s.kind,PlanTool::Viaduct,"Виадук");
+            crate::design::alignment(ui,&mut s.kind,PlanTool::Tunnel,"Тоннель");
         });
         if s.kind==PlanTool::Tunnel{s.style=0;}
     }
     let p=&mut s.profile;
     ui.separator();
-    ui.strong(format!("Deck · {:.2} m",p.total()));
+    ui.strong(format!("Полотно · {:.2} м",p.total()));
     ui.horizontal_wrapped(|ui|{
-        for (i,label) in ["Road","Foot","Cycle","Rail"].iter().enumerate(){
+        for (i,label) in ["Дорога","Пешком","Вело","Ж/д"].iter().enumerate(){
             if ui.button(*label).clicked(){
                 *p=Profile{lanes:if i==0{2}else{0},sidewalk:if i<2{2.}else{0.},
                     bike:if i==2{2.}else{0.},rail:if i==3{2}else{0},lamps:false,..default()};
             }
         }
     });
-    ui.add(egui::Slider::new(&mut p.lanes,0..=8).text("Motor lanes"));
+    ui.add(egui::Slider::new(&mut p.lanes,0..=8).text("Автополосы"));
     if p.lanes>0 {
-        ui.add(egui::Slider::new(&mut p.lane_width,2.0..=4.5).text("Lane width").suffix(" m"));
-        ui.checkbox(&mut p.bus,"Bus lanes");
+        ui.add(egui::Slider::new(&mut p.lane_width,2.0..=4.5).text("Ширина полосы").suffix(" м"));
+        ui.checkbox(&mut p.bus,"Полосы автобуса");
         ui.checkbox(&mut p.brt,"BRT");
     } else {p.bus=false;p.brt=false;}
     ui.horizontal_wrapped(|ui|{
-        ui.selectable_value(&mut p.rail,0,"No tracks");
-        ui.selectable_value(&mut p.rail,1,"Tram");
-        ui.selectable_value(&mut p.rail,2,"Rail");
+        ui.selectable_value(&mut p.rail,0,"Без путей");
+        ui.selectable_value(&mut p.rail,1,"Трамвай");
+        ui.selectable_value(&mut p.rail,2,"Ж/д");
     });
-    ui.add(egui::Slider::new(&mut p.sidewalk,0.0..=6.).text("Walk / side").suffix(" m"));
-    ui.add(egui::Slider::new(&mut p.bike,0.0..=4.).text("Cycle / side").suffix(" m"));
+    ui.add(egui::Slider::new(&mut p.sidewalk,0.0..=6.).text("Тротуар с каждой стороны").suffix(" м"));
+    ui.add(egui::Slider::new(&mut p.bike,0.0..=4.).text("Вело с каждой стороны").suffix(" м"));
     ui.horizontal_wrapped(|ui|{
-        ui.selectable_value(&mut p.direction,Direction::Both,"Both");
+        ui.selectable_value(&mut p.direction,Direction::Both,"Оба");
         ui.selectable_value(&mut p.direction,Direction::Forward,"A → B");
         ui.selectable_value(&mut p.direction,Direction::Reverse,"B → A");
     });
     let mut speed=p.speed_limit_kph.unwrap_or(15);
-    if ui.add(egui::Slider::new(&mut speed,1..=160).text("Speed").suffix(" km/h")).changed(){
+    if ui.add(egui::Slider::new(&mut speed,1..=160).text("Скорость").suffix(" км/ч")).changed(){
         p.speed_limit_kph=Some(speed);
     }
     if p.lanes==0 && p.rail==0 && p.sidewalk+p.bike<0.5 {
         p.sidewalk=1.5;
-        ui.small("An empty deck needs a path. Footway restored.");
+        ui.small("Нужен путь движения. Восстановлен тротуар.");
     }
     if s.kind!=PlanTool::Tunnel && p.lanes>0 {
         if p.sidewalk>0. && p.sidewalk<1.5 {
-            ui.small("SP 35.13330.2011 §5.61 · urban sidewalk below 1.5 m. Check applicability.");
+            ui.small("СП 35.13330.2011 п. 5.61 · тротуар уже 1,5 м. Проверьте применимость.");
         }
-        if p.sidewalk==0. {ui.small("Check service passages and exceptions · SP 35 §5.61");}
-        ui.small("Review longitudinal and cross drainage slopes · SP 35 §5.76");
+        if p.sidewalk==0. {ui.small("Проверьте служебные проходы и исключения · СП 35 п. 5.61");}
+        ui.small("Проверьте уклоны водоотвода · СП 35 п. 5.76");
     }
     old.0!=s.kind || old.1!=*p
 }
 
 fn bridge_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     let mut dirty=false;
-    dirty|=ui.add(egui::Slider::new(&mut s.height,3.0..=45.).suffix(" m").text("Height / depth")).changed();
-    dirty|=ui.add(egui::Slider::new(&mut s.grade,2.0..=12.).suffix("%").text("Design ramp grade")).changed();
+    dirty|=ui.add(egui::Slider::new(&mut s.height,3.0..=45.).suffix(" м").text("Высота / глубина")).changed();
+    dirty|=ui.add(egui::Slider::new(&mut s.grade,2.0..=12.).suffix("%").text("Уклон подхода")).changed();
     if s.kind!=PlanTool::Tunnel{
-        dirty|=ui.add(egui::Slider::new(&mut s.span,6.0..=80.).suffix(" m").text("Pier spacing")).changed();
-        dirty|=ui.add(egui::Slider::new(&mut s.pier_width,0.5..=5.).suffix(" m").text("Pier width")).changed();
-        dirty|=ui.add(egui::Slider::new(&mut s.deck,0.3..=3.).suffix(" m").text("Deck thickness")).changed();
-        s.railing=true;ui.small("Edge barriers · included");
+        dirty|=ui.add(egui::Slider::new(&mut s.span,6.0..=80.).suffix(" м").text("Шаг опор")).changed();
+        dirty|=ui.add(egui::Slider::new(&mut s.pier_width,0.5..=5.).suffix(" м").text("Ширина опоры")).changed();
+        dirty|=ui.add(egui::Slider::new(&mut s.deck,0.3..=3.).suffix(" м").text("Толщина полотна")).changed();
+        s.railing=true;ui.small("С ограждениями");
         let style=s.style;egui::ComboBox::from_id_salt("bridge_style").selected_text(BRIDGE_TYPES[s.style.min(7) as usize]).show_ui(ui,|ui|{for (i,label) in BRIDGE_TYPES.into_iter().enumerate(){ui.selectable_value(&mut s.style,i as u8,label);}});if s.style>=7{
             let mut raised=s.style==8;
-            if ui.checkbox(&mut raised,"Raise leaves · close to all traffic").changed(){s.style=if raised{8}else{7};}
+            if ui.checkbox(&mut raised,"Развести мост и закрыть движение").changed(){s.style=if raised{8}else{7};}
         }
         dirty|=style!=s.style;
     }
-    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Length {len:.1} m · ramp {actual:.1}%"));
+    let len=s.a.distance(s.b);if len>1.{let actual=(1.5*s.height/(1.5*s.height/(s.grade/100.).max(0.01)).min(len*0.45))*100.;ui.label(format!("Длина {len:.1} м · уклон {actual:.1} %"));
         if s.kind==PlanTool::Tunnel && s.profile.lanes>0 && actual>4. {
-            ui.small("SP 122.13330.2023 · above 40‰ guidance. Check terrain, drainage and project-specific exceptions.");
+            ui.small("СП 122.13330.2023 · выше 40 ‰. Проверьте рельеф, водоотвод и исключения.");
         }
-        if s.kind!=PlanTool::Tunnel {ui.small(format!("Midspan underside ≈ {:.1} m above local grade · check clearance and supports",s.height-s.deck));}
-        if actual>s.grade+0.1{ui.colored_label(ui.visuals().error_fg_color,"Span too short for requested slope.");
+        if s.kind!=PlanTool::Tunnel {ui.small(format!("Низ пролёта ≈ {:.1} м над рельефом · проверьте габарит и опоры",s.height-s.deck));}
+        if actual>s.grade+0.1{ui.colored_label(ui.visuals().error_fg_color,"Пролёт слишком короток для уклона.");
         let max_height=len*0.45*s.grade/150.;
-        ui.small(format!("Required length {:.1} m",150.*s.height/(0.45*s.grade)));
-        if max_height>=3. && ui.button(format!("Fit height / depth to grade · {max_height:.2} m")).clicked(){
+        ui.small(format!("Нужная длина {:.1} м",150.*s.height/(0.45*s.grade)));
+        if max_height>=3. && ui.button(format!("Подобрать высоту / глубину · {max_height:.2} м")).clicked(){
             s.height=max_height;dirty=true;
         }}}
     dirty |= deck_controls(ui,s);
     dirty
 }
-fn stop_controls(ui:&mut egui::Ui,mode:&mut u8)->bool{let prev=*mode;egui::ComboBox::from_id_salt("stop_mode").selected_text(["Bus","BRT","Light rail","Rail"][*mode as usize]).show_ui(ui,|ui|{for (i,label) in ["Bus","BRT","Light rail","Rail"].into_iter().enumerate(){ui.selectable_value(mode,i as u8,label);}});prev!=*mode}
+fn stop_controls(ui:&mut egui::Ui,mode:&mut u8)->bool{let prev=*mode;egui::ComboBox::from_id_salt("stop_mode").selected_text(["Автобус","BRT","Лёгкое метро","Ж/д"][*mode as usize]).show_ui(ui,|ui|{for (i,label) in ["Автобус","BRT","Лёгкое метро","Ж/д"].into_iter().enumerate(){ui.selectable_value(mode,i as u8,label);}});prev!=*mode}
 fn spec_ui(ui:&mut egui::Ui,p:&mut ZoneSpec)->bool{
     let mut change=false;let mut kind=p.use_type;egui::ComboBox::from_id_salt("land_use").selected_text(kind.name()).show_ui(ui,|ui|{for k in [LandUse::Residential,LandUse::Mixed,LandUse::Commercial,LandUse::Industrial,LandUse::Park,LandUse::Public]{ui.selectable_value(&mut kind,k,k.name());}});if kind!=p.use_type{let caption=std::mem::take(&mut p.caption);let rules=p.rules.clone();*p=ZoneSpec::preset(kind);p.rules=rules;p.caption=caption;change=true;}
-    change|=ui.add(egui::TextEdit::singleline(&mut p.caption).hint_text("Map label").char_limit(48)).changed();
+    change|=ui.add(egui::TextEdit::singleline(&mut p.caption).hint_text("Подпись на карте").char_limit(48)).changed();
     change|=crate::design::morphology(ui,p);
     change|=generator::controls(ui,p);
-    ui.collapsing("Fire access",|ui|{
-    change|=ui.checkbox(&mut p.auto_fire,"Auto-connect fire access to streets").changed();
-    change|=ui.add(egui::Slider::new(&mut p.fire_width,3.5..=8.).suffix(" m").text("Fire access width")).changed();ui.small(format!("SP 4.13130 design minimum {:.1} m; facade distance reference {:.0}–{:.0} m",fire_min_width(p.height),fire_clearance(p.height),if p.height>28.{10.}else{8.}));
+    ui.collapsing("Пожарный проезд",|ui|{
+    change|=ui.checkbox(&mut p.auto_fire,"Соединять пожарные проезды с улицами").changed();
+    change|=ui.add(egui::Slider::new(&mut p.fire_width,3.5..=8.).suffix(" м").text("Ширина пожарного проезда")).changed();ui.small(format!("СП 4.13130 · минимум {:.1} м, ориентир до фасада {:.0}–{:.0} м",fire_min_width(p.height),fire_clearance(p.height),if p.height>28.{10.}else{8.}));
     });
-    ui.collapsing("Landscape & courtyard",|ui|{
+    ui.collapsing("Озеленение и двор",|ui|{
 
     ui.horizontal_wrapped(|ui|{
-        for (i,label) in ["Global","Linden","Columnar","Pine","Spreading","Mixed"].iter().enumerate(){
+        for (i,label) in ["Общие","Липа","Колонновидное","Сосна","Раскидистое","Смешанное"].iter().enumerate(){
             change|=ui.selectable_value(&mut p.palette,i as u8,*label).changed();
         }
     });
     if matches!(p.use_type,LandUse::Residential|LandUse::Mixed) && p.morphology==Morphology::Perimeter{
-        change|=ui.checkbox(&mut p.courtyard,"Courtyard · furniture on High").changed();
+        change|=ui.checkbox(&mut p.courtyard,"Двор · мебель при высоком качестве").changed();
         if p.courtyard {ui.horizontal_wrapped(|ui|{
-            for (i,label) in ["Seating","Shared table","Pergola","Open"].iter().enumerate(){
+            for (i,label) in ["Скамейки","Общий стол","Пергола","Открыть"].iter().enumerate(){
                 change|=ui.selectable_value(&mut p.court_program,i as u8,*label).changed();
             }
         });}
     }
-    change|=ui.checkbox(&mut p.random_trees,"Natural tree distribution").changed();
-    if p.morphology==Morphology::Random||p.random_trees{change|=ui.add(egui::DragValue::new(&mut p.seed).prefix("Seed ")).changed();}
-change|=ui.add(egui::Slider::new(&mut p.tree_spacing,4.0..=30.).suffix(" m").text("Tree spacing")).changed();
+    change|=ui.checkbox(&mut p.random_trees,"Естественная посадка деревьев").changed();
+    if p.morphology==Morphology::Random||p.random_trees{change|=ui.add(egui::DragValue::new(&mut p.seed).prefix("Зерно ")).changed();}
+change|=ui.add(egui::Slider::new(&mut p.tree_spacing,4.0..=30.).suffix(" м").text("Шаг деревьев")).changed();
     });
-    ui.separator();ui.strong("Development targets");
+    ui.separator();ui.strong("Параметры застройки");
     change|=crate::design::section(ui,p);
     ui.horizontal_wrapped(|ui|{
-        change|=ui.add(egui::DragValue::new(&mut p.height).range(3.2..=90.).speed(0.1).prefix("Height ").suffix(" m")).changed();
-        change|=ui.add(egui::DragValue::new(&mut p.setback).range(0.0..=10.).speed(0.1).prefix("Setback ").suffix(" m")).changed();
+        change|=ui.add(egui::DragValue::new(&mut p.height).range(3.2..=90.).speed(0.1).prefix("Высота ").suffix(" м")).changed();
+        change|=ui.add(egui::DragValue::new(&mut p.setback).range(0.0..=10.).speed(0.1).prefix("Отступ ").suffix(" м")).changed();
     });
-    if p.morphology==Morphology::Perimeter{change|=ui.add(egui::Slider::new(&mut p.perimeter_depth,4.0..=24.).suffix(" m").text("Building depth")).changed();}
-    change|=ui.add(egui::Slider::new(&mut p.far,0.0..=8.).text("Target FAR")).changed();change|=ui.add(egui::Slider::new(&mut p.floor,2.8..=4.5).suffix(" m").text("Floor height")).changed();change|=ui.add(egui::Slider::new(&mut p.coverage,0.0..=0.9).text("Max coverage")).changed();change|=ui.add(egui::Slider::new(&mut p.green,0.0..=1.).text("Green share")).changed();change|=ui.add(egui::Slider::new(&mut p.lot,8.0..=40.).suffix(" m").text("Lot module")).changed();change
+    if p.morphology==Morphology::Perimeter{change|=ui.add(egui::Slider::new(&mut p.perimeter_depth,4.0..=24.).suffix(" м").text("Глубина корпуса")).changed();}
+    change|=ui.add(egui::Slider::new(&mut p.far,0.0..=8.).text("Целевой КИТ")).changed();change|=ui.add(egui::Slider::new(&mut p.floor,2.8..=4.5).suffix(" м").text("Высота этажа")).changed();change|=ui.add(egui::Slider::new(&mut p.coverage,0.0..=0.9).text("Макс. застройка")).changed();change|=ui.add(egui::Slider::new(&mut p.green,0.0..=1.).text("Доля озеленения")).changed();change|=ui.add(egui::Slider::new(&mut p.lot,8.0..=40.).suffix(" м").text("Модуль участка")).changed();change
 }
 fn object_list(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
-    ui.collapsing("Scene objects",|ui|{egui::ScrollArea::vertical().max_height(190.).show(ui,|ui|{
+    ui.collapsing("Объекты сцены",|ui|{egui::ScrollArea::vertical().max_height(190.).show(ui,|ui|{
         let mut pick=None;
-        if !plan.boundary.is_empty()&&ui.button("Project boundary").clicked(){pick=Some(Pick::Boundary);}
-        for (i,s) in plan.structures.iter().enumerate(){if ui.button(format!("{} {}",match s.kind{PlanTool::Bridge=>"Bridge",PlanTool::Viaduct=>"Viaduct",_=>"Tunnel"},i+1)).clicked(){pick=Some(Pick::Structure(i));}}
-        for b in plan.buildings.iter().take(500){if ui.button(format!("Building {:06x} · {} floors",b.key&0xffffff,b.count)).clicked(){pick=Some(Pick::Building(b.key));}}
-        for (i,z) in plan.zones.iter().enumerate(){if ui.button(format!("Zone {} · {}",i+1,z.spec.use_type.name())).clicked(){pick=Some(Pick::Zone(i));}}
-        for i in 0..plan.parking.len(){if ui.button(format!("Parking {}",i+1)).clicked(){pick=Some(Pick::Parking(i));}}
-        for i in 0..plan.stops.len(){if ui.button(format!("Stop {}",i+1)).clicked(){pick=Some(Pick::Stop(i));}}
+        if !plan.boundary.is_empty()&&ui.button("Граница проекта").clicked(){pick=Some(Pick::Boundary);}
+        for (i,s) in plan.structures.iter().enumerate(){if ui.button(format!("{} {}",match s.kind{PlanTool::Bridge=>"Мост",PlanTool::Viaduct=>"Виадук",_=>"Тоннель"},i+1)).clicked(){pick=Some(Pick::Structure(i));}}
+        for b in plan.buildings.iter().take(500){if ui.button(format!("Здание {:06x} · этажей {}",b.key&0xffffff,b.count)).clicked(){pick=Some(Pick::Building(b.key));}}
+        for (i,z) in plan.zones.iter().enumerate(){if ui.button(format!("Зона {} · {}",i+1,z.spec.use_type.name())).clicked(){pick=Some(Pick::Zone(i));}}
+        for i in 0..plan.parking.len(){if ui.button(format!("Парковка {}",i+1)).clicked(){pick=Some(Pick::Parking(i));}}
+        for i in 0..plan.stops.len(){if ui.button(format!("Остановка {}",i+1)).clicked(){pick=Some(Pick::Stop(i));}}
         for (i,s) in streets.streets.iter().enumerate(){if ui.button(format!("{} · {}",i+1,s.name)).clicked(){pick=Some(Pick::Street(i));}}
         if let Some(p)=pick{if ui.input(|i|i.modifiers.shift){if let Some(id)=plan.selected.and_then(|p|plan.object_id(p,streets)){if !plan.multi.contains(&id){plan.multi.push(id);}}if let Some(id)=plan.object_id(p,streets){if !plan.multi.contains(&id){plan.multi.push(id);}}}else{plan.multi.clear();}plan.selected=Some(p);plan.drag=None;}
     });});
 }
 pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEditor,desk:Desk){
     match plan.tool{
-        PlanTool::Boundary=>{ui.heading("Project boundary");ui.label("Define the analysis and generation extent. Enter to close polygon.");if valid(&plan.boundary){ui.label(format!("{:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));if ui.button("Clear boundary").clicked(){plan.boundary.clear();plan.dirty=true;}}},
+        PlanTool::Boundary=>{ui.heading("Граница проекта");ui.label("Задайте границу расчёта и генерации. Enter замыкает контур.");if valid(&plan.boundary){ui.label(format!("{:.2} га",poly(&plan.boundary).unsigned_area()/10000.));if ui.button("Удалить границу").clicked(){plan.boundary.clear();plan.dirty=true;}}},
         PlanTool::Junction=>{streets.junction_ui(ui,&plan.locked);},
-        PlanTool::Stop=>{ui.heading("Transit stop");stop_controls(ui,&mut plan.stop_mode);ui.small("Only compatible roads or tracks accept a stop; the preview snaps to the platform position.");},
-        PlanTool::Zone=>{ui.heading("New zone");spec_ui(ui,&mut plan.spec);ui.small("Roads, buildings and access lanes are excluded from footprints.");},
-        PlanTool::Parking=>{ui.heading("Surface parking");ui.label("Draw a boundary. The layout fits rows, drive aisles and accessible bays inside it.");},
+        PlanTool::Stop=>{ui.heading("Остановка ОТ");stop_controls(ui,&mut plan.stop_mode);ui.small("Остановка привязывается к платформе подходящей дороги или пути.");},
+        PlanTool::Zone=>{ui.heading("Новая зона");spec_ui(ui,&mut plan.spec);ui.small("Здания, дороги и проезды исключаются из пятна.");},
+        PlanTool::Parking=>{ui.heading("Парковка");ui.label("Задайте контур для рядов, проездов и доступных мест.");},
         PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>{
-            ui.heading("Road section");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:plan.deck_profile.clone().unwrap_or_else(||Profile{section:None,..streets.default_profile.clone()}),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
+            ui.heading("Участок дороги");let mut s=Structure{id:new_id(),a:Vec2::ZERO,b:Vec2::ZERO,height:plan.height,kind:plan.tool,profile:plan.deck_profile.clone().unwrap_or_else(||Profile{section:None,..streets.default_profile.clone()}),span:plan.bridge_span,pier_width:plan.bridge_pier,deck:plan.bridge_deck,grade:plan.bridge_grade,railing:plan.bridge_railing,style:plan.bridge_style};
             if bridge_controls(ui,&mut s){plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;plan.bridge_deck=s.deck;plan.bridge_grade=s.grade;plan.bridge_railing=s.railing;plan.bridge_style=s.style;plan.tool=s.kind;plan.deck_profile=Some(s.profile);}
         },
         PlanTool::Select|PlanTool::Vertex=>{if matches!(desk,Desk::Map|Desk::Site|Desk::Territory){object_list(ui,plan,streets);}
-            else{ui.collapsing("Change object",|ui|plan.browse(ui,desk,streets));}
-            plan.selection_ui(ui,streets);ui.separator();if plan.is_locked(streets){ui.label("Locked — unlock to edit properties");return}match plan.selected{
-            Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Imported building"}else{"Generated building"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Pin geometry across regeneration").changed(){if fixed{
+            else{ui.collapsing("Сменить объект",|ui|plan.browse(ui,desk,streets));}
+            plan.selection_ui(ui,streets);ui.separator();if plan.is_locked(streets){ui.label("Для правки открепите объект");return}match plan.selected{
+            Some(Pick::Building(key))=>{if let Some(b)=plan.buildings.iter().find(|b|b.key==key).cloned(){ui.label(if b.imported{"Импортированное здание"}else{"Созданное здание"});let mut fixed=plan.pinned.contains_key(&key);if ui.checkbox(&mut fixed,"Закрепить при повторной генерации").changed(){if fixed{
                 let base=generator::appearance(plan.zones.iter().find(|z|Some(z.id)==b.owner).map(|z|&z.spec),b.count,b.kind);
                 plan.building_overrides.entry(key).or_insert(base);
                 plan.pinned.insert(key,b.clone());
-            }else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("{} floors · {:.1} m · {:.0} m² footprint",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||generator::appearance(plan.zones.iter().find(|z|Some(z.id)==b.owner).map(|z|&z.spec),b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
+            }else{plan.pinned.remove(&key);}plan.dirty=true;}ui.label(format!("Этажей {} · {:.1} м · пятно {:.0} м²",b.count,b.height,b.footprint.unsigned_area()));let mut spec=plan.building_overrides.get(&key).cloned().unwrap_or_else(||generator::appearance(plan.zones.iter().find(|z|Some(z.id)==b.owner).map(|z|&z.spec),b.count,b.kind));spec.floors.resize(b.count,b.kind);let form_changed=massing::controls(ui,&b,&mut spec);if building_ui(ui,&mut spec)||form_changed{plan.building_overrides.insert(key,spec);plan.dirty=true;}}},
             Some(Pick::Zone(i))=>{if spec_ui(ui,&mut plan.zones[i].spec){plan.dirty=true;}if let Some(m)=plan.metrics.zones.get(i){ui.separator();generator::report(ui,m,&plan.zones[i].spec);
-                ui.label(format!("Gross {:.0} m² · net {:.0} m²",m.gross,m.net));ui.label(format!("FAR {:.2} / {:.2} · {} buildings",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Green {:.0} m² · access {:.0} m²",m.green,m.fire_area));ui.label(format!("Fire access {:.1} m · {} road connections",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"No internal fire access could be generated.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("{} internal access components without road connection",m.fire_unconnected));}ui.label(format!("{} candidate 15 × 15 m turning pads",m.fire_turning));ui.small("SP 4.13130 / SP 42 preliminary review: verify all dead ends, 150 m intervals, facade coverage, load and class; not a compliance certificate.");}},
+                ui.label(format!("Брутто {:.0} м² · нетто {:.0} м²",m.gross,m.net));ui.label(format!("КИТ {:.2} / {:.2} · зданий {}",m.floor/m.gross.max(1.),plan.zones[i].spec.far,m.buildings));ui.label(format!("Зелень {:.0} м² · проезды {:.0} м²",m.green,m.fire_area));ui.label(format!("Пожарный проезд {:.1} м · связей {}",m.fire_width,m.fire_connections));if m.buildings>0&&m.fire_area<1.{ui.colored_label(ui.visuals().error_fg_color,"Не удалось создать пожарный проезд.");}if m.fire_unconnected>0{ui.colored_label(ui.visuals().error_fg_color,format!("Участков проезда без связи с дорогой {}",m.fire_unconnected));}ui.label(format!("Возможных разворотных площадок 15 × 15 м — {}",m.fire_turning));ui.small("Предварительная проверка СП 4.13130 и СП 42. Проверьте тупики, интервалы 150 м, охват фасадов, нагрузки и класс. Соответствие не подтверждено.");}},
             Some(Pick::Structure(i))=>{
-                if ui.button("Continue road from B").clicked(){
+                if ui.button("Продолжить дорогу от Б").clicked(){
                     let s=plan.structures[i].clone();
                     plan.set_tool(s.kind);plan.draft.push(s.b);plan.deck_profile=Some(s.profile);
                     plan.height=s.height;plan.bridge_span=s.span;plan.bridge_pier=s.pier_width;
@@ -1957,43 +1957,43 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
                 }
                 if bridge_controls(ui,&mut plan.structures[i]){plan.dirty=true;}let s=&plan.structures[i];
                 let (mut a,mut b)=(s.a,s.b);
-                for (label,p) in [("Start",&mut a),("End",&mut b)]{
+                for (label,p) in [("Начало",&mut a),("Конец",&mut b)]{
                     if plan.structures.iter().any(|o|o.id!=s.id && (o.a.distance(*p)<0.35||o.b.distance(*p)<0.35)){
-                        ui.small(format!("{label} · connected to next span"));
+                        ui.small(format!("{label} · связь со следующим пролётом"));
                     }else if let Some(q)=landing(*p,streets,&s.profile){
                         let gap=q.distance(*p);
-                        if gap<0.35 {ui.small(format!("{label} · connected"));}
-                        else if ui.button(format!("Snap {label} to street · {gap:.1} m")).clicked(){*p=q;}
-                    }else{ui.small(format!("{label} · no compatible street within 12 m"));}
+                        if gap<0.35 {ui.small(format!("{label} · соединено"));}
+                        else if ui.button(format!("Привязать {label} к улице · {gap:.1} м")).clicked(){*p=q;}
+                    }else{ui.small(format!("{label} · нет подходящей улицы в 12 м"));}
                 }
                 if a!=s.a || b!=s.b {plan.move_structure(i,a,b,streets);}
-                ui.collapsing("Endpoints",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Start X",&mut start.x),("Start Y",&mut start.y),("End X",&mut end.x),("End Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Structure must be at least 10 m long.".into();}});},
-            Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"No compatible corridor — stop is hidden.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="No compatible corridor at this stop".into();}}if ui.checkbox(&mut s.shelter,"Shelter").changed(){plan.dirty=true;}},
-            Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("{:.2} m right-of-way · {len:.1} m length",p.total()));let resized=super::editor::diagram(ui,&mut p);if super::editor::street_profile_ui(ui,&mut p)||resized{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Project area {:.2} ha",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Parking polygon: {:.0} m²",poly(&plan.parking[i]).unsigned_area()));
+                ui.collapsing("Концы",|ui|{let s=&plan.structures[i];let(mut start,mut end)=(s.a,s.b);let mut changed=false;for (label,v) in [("Начало X",&mut start.x),("Начало Y",&mut start.y),("Конец X",&mut end.x),("Конец Y",&mut end.y)]{ui.horizontal(|ui|{ui.label(label);changed|=ui.add(egui::DragValue::new(v).speed(0.5)).changed();});}if changed&&start.distance(end)>=10.{plan.move_structure(i,start,end,streets);}else if changed{plan.notice="Длина сооружения от 10 м.".into();}});},
+            Some(Pick::Stop(i))=>{let s=&mut plan.stops[i];if stop_location(s.p,s.mode,streets).is_none(){ui.colored_label(ui.visuals().error_fg_color,"Нет подходящего коридора. Остановка скрыта.");}let mut mode=s.mode;let changed=stop_controls(ui,&mut mode);if changed{if let Some((q,_))=stop_location(s.p,mode,streets){s.mode=mode;s.p=q;plan.dirty=true;}else{plan.notice="Нет подходящего коридора для остановки".into();}}if ui.checkbox(&mut s.shelter,"Навес").changed(){plan.dirty=true;}},
+            Some(Pick::Street(i))=>{if let Some(street)=streets.streets.get(i){ui.label(&street.name);let mut p=street.profile.clone();let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();ui.label(format!("Полоса отвода {:.2} м · длина {len:.1} м",p.total()));let resized=super::editor::diagram(ui,&mut p);if super::editor::street_profile_ui(ui,&mut p)||resized{if !streets.profile_drag{streets.checkpoint();}streets.profile_drag=ui.input(|i|i.pointer.any_down());streets.streets[i].profile=p;streets.dirty=true;}if !ui.input(|i|i.pointer.any_down()){streets.profile_drag=false;}}},Some(Pick::Boundary)=>{ui.label(format!("Площадь проекта {:.2} га",poly(&plan.boundary).unsigned_area()/10000.));},Some(Pick::Parking(i))=>{ui.label(format!("Парковка {:.0} м²",poly(&plan.parking[i]).unsigned_area()));
                 if let Some(&[total,accessible])=plan.metrics.parking_lots.get(i){
-                    ui.label(format!("{total} spaces · {accessible} accessible"));
-                    if total==0 {ui.small("No parking row with a connected drive aisle fits this site.");}
-                    else if accessible==0 {ui.small("A widened accessible bay and transfer aisle do not fit this layout.");}
+                    ui.label(format!("Мест {total} · доступных {accessible}"));
+                    if total==0 {ui.small("Нет места для ряда с проездом.");}
+                    else if accessible==0 {ui.small("Расширенное место и проход не помещаются.");}
                     if let Some(check)=plan.metrics.parking_access.get(i) {
-                        if let Some(street)=&check.street {ui.label(format!("Driveway → {street}"));ui.small(format!("{} connections · {:.1} m total driveway",check.exits,check.drive_length));}
-                        else if total>0 {ui.small("No clear driveway to a nearby street.");}
+                        if let Some(street)=&check.street {ui.label(format!("Въезд → {street}"));ui.small(format!("Связей {} · общая длина {:.1} м",check.exits,check.drive_length));}
+                        else if total>0 {ui.small("Нет свободного въезда с улицы.");}
                         if plan.parking_entrances.contains_key(&plan.parking_ids[i]) {
-                            ui.label(format!("{} / {accessible} transfer areas connected to the entry point",check.routes.len()));
-                            ui.small("Plan clearance only. Marked routes can share vehicle aisles.");
+                            ui.label(format!("С входом связано {} из {accessible} площадок",check.routes.len()));
+                            ui.small("Проверка в плане. Маршруты могут совпадать с проездами.");
                         }
                     }
                 }
                 let id=plan.parking_ids[i];
-                if ui.button("Set pedestrian entry on plan…").clicked() {plan.pick_parking_entrance=Some(id);}
-                if plan.pick_parking_entrance==Some(id) {ui.small("Click the approach to a building entrance. Esc cancels.");}
-                if plan.parking_entrances.contains_key(&id)&&ui.button("Clear pedestrian entry").clicked(){
+                if ui.button("Указать пеший вход…").clicked() {plan.pick_parking_entrance=Some(id);}
+                if plan.pick_parking_entrance==Some(id) {ui.small("Укажите подход к зданию. Esc отменяет.");}
+                if plan.parking_entrances.contains_key(&id)&&ui.button("Убрать пеший вход").clicked(){
                     plan.parking_entrances.remove(&id);plan.dirty=true;
-                }},None=>{ui.label("Select a zone, car park, stop or structure.");}}
-            if plan.selected.is_some()&&!matches!(plan.selected,Some(Pick::Building(_))){ui.horizontal(|ui|{if ui.selectable_label(plan.tool==PlanTool::Vertex,"Edit vertices").clicked(){plan.set_tool(PlanTool::Vertex);}if ui.selectable_label(plan.tool==PlanTool::Select,"Properties").clicked(){plan.set_tool(PlanTool::Select);}});}
-            if ui.add_enabled(plan.selected.is_some(),egui::Button::new("Delete object")).clicked(){plan.delete(streets);}},
+                }},None=>{ui.label("Выберите зону, парковку, остановку или сооружение.");}}
+            if plan.selected.is_some()&&!matches!(plan.selected,Some(Pick::Building(_))){ui.horizontal(|ui|{if ui.selectable_label(plan.tool==PlanTool::Vertex,"Изменить вершины").clicked(){plan.set_tool(PlanTool::Vertex);}if ui.selectable_label(plan.tool==PlanTool::Select,"Свойства").clicked(){plan.set_tool(PlanTool::Select);}});}
+            if ui.add_enabled(plan.selected.is_some(),egui::Button::new("Удалить объект")).clicked(){plan.delete(streets);}},
         _=>{}
     }
-    ui.separator();if ui.checkbox(&mut plan.show_zones,"Show zoning surfaces").changed(){plan.dirty=true;}if ui.checkbox(&mut plan.show_tunnels,"Show tunnel overlay").changed(){plan.dirty=true;}ui.small(&plan.notice);
+    ui.separator();if ui.checkbox(&mut plan.show_zones,"Показать зоны").changed(){plan.dirty=true;}if ui.checkbox(&mut plan.show_tunnels,"Показать тоннели").changed(){plan.dirty=true;}ui.small(&plan.notice);
 }
 fn clipped_length(a:Vec2,b:Vec2,region:Option<&Polygon<f64>>)->f32{
     let len=a.distance(b);let Some(region)=region else{return len};if len<0.0001{return 0.}
@@ -2010,41 +2010,41 @@ fn mobility_metrics(streets:&StreetEditor,boundary:Option<&Polygon<f64>>)->[f64;
 }
 pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};
-        if let Some(b)=&boundary{ui.heading(format!("{:.2} ha · Project boundary",b.unsigned_area()/10000.));}else{ui.heading("Entire scene");ui.small("Draw Project boundary to scope analytics.");}
-        ui.small(["NETWORK","LAND BALANCE","FLOOR AREA"][plan.stats_tab.min(2) as usize]);
+        if let Some(b)=&boundary{ui.heading(format!("{:.2} га · граница проекта",b.unsigned_area()/10000.));}else{ui.heading("Вся сцена");ui.small("Задайте границу расчёта.");}
+        ui.small(["СЕТЬ","БАЛАНС ТЕРРИТОРИИ","ПЛОЩАДЬ ЭТАЖЕЙ"][plan.stats_tab.min(2) as usize]);
         ui.separator();
         if plan.stats_tab==2{
             floor_mix(ui,plan.metrics.floor_uses);
             ui.separator();
-            ui.label(format!("Existing · {} buildings · {:.0} m² footprint",plan.existing_count,plan.existing_area));
+            ui.label(format!("Существующие здания {} · пятно {:.0} м²",plan.existing_count,plan.existing_area));
             return
         }
         if plan.stats_tab==0{
 
             let [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]=plan.mobility_cache;
             let junctions=streets.junctions_inside(boundary.as_ref());
-            ui.label(egui::RichText::new(format!("{:.2} km",len/1000.)).font(crate::appearance::medium(27.)));ui.label(format!("{junctions} junctions · {} stops · {lights:.0} estimated lamps",plan.metrics.stops));ui.label(format!("{:.2} ha gross right-of-way",area/10000.));
-            if let Some(b)=&boundary{ui.label(format!("{:.2} km/km² centerline density",len*1000./b.unsigned_area().max(1.)));}
-            ui.separator();ui.strong("Network length");chart(ui,&[("General lanes",lane/1000.),("Bus lanes",bus/1000.),("BRT lanes",brt/1000.),("Cycle lanes",bike/1000.),("Light rail corridor",lrt/1000.),("Rail corridor",rail/1000.)],"km");
-            ui.separator();ui.strong("Street and deck edges");chart(ui,&[("Sidewalk",walk/10000.),("Parking",parking/10000.),("Planting",green/10000.)],"ha");ui.label(format!("Elevated {:.0} m · tunnel {:.0} m · {} connected endpoints",plan.metrics.elevated,plan.metrics.tunnel,plan.metrics.network.structures_connected));ui.label(format!("Full-scene topology: {} nodes · {} edges · {} components",plan.metrics.network.nodes,plan.metrics.network.edges,plan.metrics.network.components));ui.label(format!("{} open ends · {} branching nodes",plan.network.stats.ends,plan.network.stats.branches));ui.small("Includes structures. Lane totals use lane-km; rail uses corridor-km. Areas are gross estimates; junction overlaps are not deducted.");
+            ui.label(egui::RichText::new(format!("{:.2} км",len/1000.)).font(crate::appearance::medium(27.)));ui.label(format!("Перекрёстков {junctions} · остановок {} · фонарей ≈{lights:.0}",plan.metrics.stops));ui.label(format!("Полоса отвода {:.2} га",area/10000.));
+            if let Some(b)=&boundary{ui.label(format!("Плотность осей {:.2} км/км²",len*1000./b.unsigned_area().max(1.)));}
+            ui.separator();ui.strong("Длина сети");chart(ui,&[("Полосы движения",lane/1000.),("Полосы автобуса",bus/1000.),("Полосы BRT",brt/1000.),("Велополосы",bike/1000.),("Лёгкий рельсовый транспорт",lrt/1000.),("Железная дорога",rail/1000.)],"км");
+            ui.separator();ui.strong("Края улиц и сооружений");chart(ui,&[("Тротуар",walk/10000.),("Парковка",parking/10000.),("Озеленение",green/10000.)],"га");ui.label(format!("Над землёй {:.0} м · тоннели {:.0} м · соединено концов {}",plan.metrics.elevated,plan.metrics.tunnel,plan.metrics.network.structures_connected));ui.label(format!("Вся сцена · узлов {} · рёбер {} · компонент {}",plan.metrics.network.nodes,plan.metrics.network.edges,plan.metrics.network.components));ui.label(format!("Открытых концов {} · разветвлений {}",plan.network.stats.ends,plan.network.stats.branches));ui.small("С учётом сооружений. Полосы в полосо-км, рельсы в км коридора. Площади без вычета пересечений.");
         }else{
-            ui.collapsing("Generator checks",|ui|{
+            ui.collapsing("Проверки генератора",|ui|{
                 for (i,(z,m)) in plan.zones.iter().zip(&plan.metrics.zones).enumerate(){
                     let notes=generator::issues(m,&z.spec);
                     if notes.is_empty(){continue}
-                    if ui.selectable_label(plan.stats_filter==i+1,format!("Zone {} · {} · {} warnings",i+1,z.spec.caption,notes.len())).clicked(){
+                    if ui.selectable_label(plan.stats_filter==i+1,format!("Зона {} · {} · замечаний {}",i+1,z.spec.caption,notes.len())).clicked(){
                         plan.multi.clear();plan.selected=Some(Pick::Zone(i));plan.stats_filter=i+1;
                     }
                     for msg in notes{ui.small(msg);}
                 }
             });
             let choices=plan.metrics.zones.len();plan.stats_filter=plan.stats_filter.min(choices);
-            egui::ComboBox::from_id_salt("zone_filter").selected_text(if plan.stats_filter==0{"All zones".into()}else{format!("Zone {}",plan.stats_filter)}).show_ui(ui,|ui|{ui.selectable_value(&mut plan.stats_filter,0,"All zones");for i in 1..=choices{ui.selectable_value(&mut plan.stats_filter,i,format!("Zone {i}"));}});
+            egui::ComboBox::from_id_salt("zone_filter").selected_text(if plan.stats_filter==0{"Все зоны".into()}else{format!("Зона {}",plan.stats_filter)}).show_ui(ui,|ui|{ui.selectable_value(&mut plan.stats_filter,0,"Все зоны");for i in 1..=choices{ui.selectable_value(&mut plan.stats_filter,i,format!("Зона {i}"));}});
             let(mut gross,mut net,mut floor,mut green,mut footprint,mut fire)=(0_f64,0_f64,0_f64,0_f64,0_f64,0_f64);let mut buildings=0;
             for (i,z) in plan.metrics.zones.iter().enumerate(){if plan.stats_filter!=0&&plan.stats_filter!=i+1{continue}gross+=z.gross;net+=z.net;floor+=z.floor;green+=z.green;footprint+=z.footprint;fire+=z.fire_area;buildings+=z.buildings;}
-            ui.label(egui::RichText::new(if gross>0.{format!("{:.2} FAR",floor/gross)}else{"FAR —".into()}).font(crate::appearance::medium(27.)));ui.label(format!("{buildings} buildings · {floor:.0} m² floor area"));chart(ui,&[("Building footprint",footprint/10000.),("Dedicated green",green/10000.),("Fire access",fire/10000.),("Other net area",(net-footprint-green-fire).max(0.)/10000.),("Excluded",(gross-net).max(0.)/10000.)],"ha");
-            ui.separator();ui.label(format!("Existing buildings: {} footprints / {:.0} m²",plan.existing_count,plan.existing_area));ui.label(format!("Parking: {} spaces · {} accessible / {:.0} m²",plan.metrics.stalls,plan.metrics.accessible_stalls,plan.metrics.parking_area));ui.small("Existing buildings and parking totals refer to the full project boundary, not the zone filter.");
-            ui.separator();ui.strong("FAR by zone");for (i,m) in plan.metrics.zones.iter().take(plan.zones.len()).enumerate(){if m.gross<=0.01{continue}let target=plan.zones[i].spec.far as f64;let actual=m.floor/m.gross;if ui.selectable_label(plan.stats_filter==i+1,format!("Zone {} · {}  {actual:.2} / {target:.2}",i+1,plan.zones[i].spec.use_type.name())).clicked(){plan.stats_filter=i+1;}ui.add(egui::ProgressBar::new((actual/target.max(0.01)).clamp(0.,1.) as f32).desired_width(ui.available_width())).on_hover_text("Achieved FAR / target FAR");}
+            ui.label(egui::RichText::new(if gross>0.{format!("{:.2} КИТ",floor/gross)}else{"КИТ —".into()}).font(crate::appearance::medium(27.)));ui.label(format!("Зданий {buildings} · этажи {floor:.0} м²"));chart(ui,&[("Пятно застройки",footprint/10000.),("Озеленение",green/10000.),("Пожарный проезд",fire/10000.),("Прочая площадь нетто",(net-footprint-green-fire).max(0.)/10000.),("Исключено",(gross-net).max(0.)/10000.)],"га");
+            ui.separator();ui.label(format!("Существующие здания · контуров {} / {:.0} м²",plan.existing_count,plan.existing_area));ui.label(format!("Парковка · мест {} · доступных {} / {:.0} м²",plan.metrics.stalls,plan.metrics.accessible_stalls,plan.metrics.parking_area));ui.small("Существующие здания и парковки считаются по границе проекта без фильтра зон.");
+            ui.separator();ui.strong("КИТ по зонам");for (i,m) in plan.metrics.zones.iter().take(plan.zones.len()).enumerate(){if m.gross<=0.01{continue}let target=plan.zones[i].spec.far as f64;let actual=m.floor/m.gross;if ui.selectable_label(plan.stats_filter==i+1,format!("Зона {} · {}  {actual:.2} / {target:.2}",i+1,plan.zones[i].spec.use_type.name())).clicked(){plan.stats_filter=i+1;}ui.add(egui::ProgressBar::new((actual/target.max(0.01)).clamp(0.,1.) as f32).desired_width(ui.available_width())).on_hover_text("Фактический КИТ / целевой КИТ");}
         }
 }
 #[cfg(test)]mod tests{use super::*;
@@ -2105,7 +2105,7 @@ pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
     let mut next=Planning::default();next.restore(restored);assert_eq!(next.building_ids[&key],id);assert_eq!(next.pinned[&key].footprint,fp);assert!(next.locked.contains(&id));
 }
 #[test]fn copy_paste_street_preserves_original_id(){
-    let mut plan=Planning::default();let mut streets=StreetEditor::default();let id=new_id();streets.streets.push(Street{id,points:vec![Vec2::ZERO,Vec2::new(50.,0.)],profile:Profile::default(),name:"Original".into(),layer:0});
+    let mut plan=Planning::default();let mut streets=StreetEditor::default();let id=new_id();streets.streets.push(Street{id,points:vec![Vec2::ZERO,Vec2::new(50.,0.)],profile:Profile::default(),name:"Исходный".into(),layer:0});
     plan.selected=Some(Pick::Street(0));plan.copy_selection(&streets);plan.paste_selection(&mut streets);assert_eq!(streets.streets.len(),2);assert_eq!(streets.streets[0].id,id);assert_ne!(streets.streets[1].id,id);assert_eq!(streets.streets[1].points[0],Vec2::new(20.,0.));
 }
 }
@@ -2125,7 +2125,7 @@ mod parking_access_tests {
         let side=Vec2::new(-toward.y,toward.x);
         let street=end+toward*16.;
         let mut streets=StreetEditor::default();
-        streets.streets.push(Street{id:77,name:"Access street".into(),layer:0,profile:Profile::default(),
+        streets.streets.push(Street{id:77,name:"Подъездная улица".into(),layer:0,profile:Profile::default(),
             points:vec![street-side*20.,street+side*20.]});
         let entry=end+toward*6.;
         let (drive,paths)=parking_connections(&layout,&streets,&[],0,Some(entry),None);
@@ -2168,7 +2168,7 @@ pub fn seed_landscape(plan:&mut Planning,streets:&mut StreetEditor){
     plan.zones.push(Zone{id:new_id(),poly:ring_points(block.exterior()),spec:ZoneSpec{
         height:10.,tree_spacing:7.,perimeter_depth:10.,auto_fire:false,..default()
     }});
-    streets.replace(vec![Street{id:new_id(),name:"Garden Walk".into(),points:vec![Vec2::new(-72.,55.),Vec2::new(72.,55.)],
+    streets.replace(vec![Street{id:new_id(),name:"Садовая аллея".into(),points:vec![Vec2::new(-72.,55.),Vec2::new(72.,55.)],
         layer:0,profile:Profile{green:2.5,sidewalk:3.,..default()}}]);
 }
 
@@ -2194,26 +2194,26 @@ impl Planning {
                 ramp_height(t*len,len,ramp,s.height)+0.12-s.deck>=1. &&
                     conflicts_with_road(s.a.lerp(s.b,t),s.pier_width,streets)
             }).count();
-            if omitted>0 {ui.colored_label(ui.visuals().error_fg_color,format!("{omitted} pier locations omitted over roads. Review spans and clearance."));}
+            if omitted>0 {ui.colored_label(ui.visuals().error_fg_color,format!("Пропущено опор над дорогами {omitted}. Проверьте пролёты и габариты."));}
             return
         }
         let len=s.a.distance(s.b);
         let ramp=(150.*s.height/s.grade.max(1.)).min(0.45*len);
         let clearance=if s.profile.rail>0{6.5}else if s.profile.lanes>0{5.}else{3.};
         let z=|p|import.terrain.height(p,import.origin);
-        let (Some(a),Some(b))=(z(s.a),z(s.b))else{ui.label("Portal elevations unavailable");return};
+        let (Some(a),Some(b))=(z(s.a),z(s.b))else{ui.label("Нет высот порталов");return};
         let mut cover=f32::INFINITY;
         for i in 0..=48{
             let t=(ramp+(len-2.*ramp)*i as f32/48.)/len;
-            let Some(ground)=z(s.a.lerp(s.b,t))else{ui.label("Incomplete terrain coverage");return};
+            let Some(ground)=z(s.a.lerp(s.b,t))else{ui.label("Неполные данные рельефа");return};
             cover=cover.min(ground-(a+(b-a)*t-s.height+clearance+0.3));
         }
         let peak=100.*((a-b).abs()/len+1.5*s.height/ramp.max(0.1));
-        ui.label(format!("Bore · {clearance:.1} m clear · min central cover {cover:.1} m · peak {peak:.1}%"));
-        if (a-b).abs()/len<0.003 {ui.small("Low central gradient · check drainage and exceptions under SP 122 §5.3.2.10");}
-        if cover<0.{ui.colored_label(ui.visuals().error_fg_color,"Roof emerges above ground. Review depth or alignment.");}
-        if s.profile.lanes>0 && peak>4.{ui.small("Above 40‰ reference including portal elevation difference.");}
-        ui.small("Concept geometry · check portals, drainage, ventilation and escape routes.");
+        ui.label(format!("Тоннель · габарит {clearance:.1} м · покрытие от {cover:.1} м · уклон до {peak:.1} %"));
+        if (a-b).abs()/len<0.003 {ui.small("Малый уклон · проверьте водоотвод и исключения СП 122 п. 5.3.2.10");}
+        if cover<0.{ui.colored_label(ui.visuals().error_fg_color,"Свод выходит на поверхность. Проверьте глубину и трассу.");}
+        if s.profile.lanes>0 && peak>4.{ui.small("Более 40 ‰ с учётом разницы отметок порталов.");}
+        ui.small("Эскиз · проверьте порталы, водоотвод, вентиляцию и эвакуацию.");
     }
     pub fn road_terrain(&mut self,ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEditor){
         let Some(Pick::Street(i))=self.selected else{return};
@@ -2221,7 +2221,7 @@ impl Planning {
         if self.locked.contains(&s.id) || !import.terrain.has_grid(){return}
         if !grade_assistant(ui,import,s){return}
         if s.points.len()!=2 || s.profile.section.is_some(){
-            self.notice="Use a straight two-point road with a standard symmetric profile.".into();return
+            self.notice="Нужна прямая дорога из двух точек с симметричным профилем.".into();return
         }
         let (a,b)=(s.points[0],s.points[1]);
         let interior=|p:Vec2|p.distance(a)>0.36 && p.distance(b)>0.36;
@@ -2230,7 +2230,7 @@ impl Planning {
             self.structures.iter().flat_map(|d|[d.a,d.b]).any(|p|interior(p)&&closest(p,a,b).distance(p)<0.36) ||
             self.stops.iter().any(|stop|closest(stop.p,a,b).distance(stop.p)<s.profile.total()/2.+4.) ||
             streets.junction_edits.iter().any(|j|j.approaches.iter().any(|k|k.street==s.id)){
-            self.notice="Resolve junction rules, intermediate connections or stops before conversion.".into();return
+            self.notice="Сначала проверьте правила, примыкания и остановки.".into();return
         }
         let road=streets.streets.remove(i);
         import.terrain.remove_grade(road.id);
@@ -2238,19 +2238,19 @@ impl Planning {
             height:6.,span:24.,pier_width:1.6,deck:0.8,grade:4.,railing:false,style:0});
         streets.selected=None;streets.dirty=true;self.multi.clear();
         self.selected=Some(Pick::Structure(self.structures.len()-1));self.show_tunnels=true;
-        self.dirty=true;self.notice="Tunnel created. Check gradient, cover and portal clearances.".into();
+        self.dirty=true;self.notice="Тоннель создан. Проверьте уклон, покрытие и габариты порталов.".into();
     }
 }
 
-const BRIDGE_TYPES:[&str;8]=["Girder","Cable stayed","Steel through truss","Deck arch","Tied arch","Suspension","Cantilever","Bascule"];
+const BRIDGE_TYPES:[&str;8]=["Балочный","Вантовый","Стальная сквозная ферма","Арочный","Арка с затяжкой","Висячий","Консольный","Разводной"];
 impl Planning{
     pub fn section_count(&self)->usize{self.structures.len()}
     pub fn drawing_deck(&self)->bool{matches!(self.tool,PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel)}
     pub fn road_alignment(&mut self,ui:&mut egui::Ui,streets:&mut StreetEditor){
         let mut choice=self.tool;
-        ui.strong("Road alignment");
+        ui.strong("Положение дороги");
         ui.horizontal_wrapped(|ui|{
-            for (kind,label) in [(PlanTool::None,"Ground"),(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{
+            for (kind,label) in [(PlanTool::None,"По земле"),(PlanTool::Bridge,"Мост"),(PlanTool::Viaduct,"Виадук"),(PlanTool::Tunnel,"Тоннель")]{
                 crate::design::alignment(ui,&mut choice,kind,label);
             }
         });
@@ -2342,7 +2342,7 @@ impl Planning {
             let parts=|q:&[Vec2],area:bool|if area{areas(q)}else if q.len()==1{if inside(q[0]){vec![q.to_vec()]}else{vec![]}}else{lines(q)};
             scene.districts=scene.districts.into_iter().flat_map(|x|parts(&x.points,x.kind.area()).into_iter().map(move |points|districts::Feature{points,..x.clone()})).collect();
             scene.overlay=scene.overlay.into_iter().flat_map(|(q,c)|parts(&q,q.len()>2).into_iter().map(move |a|(a,c))).collect();
-            if !scene.overlay.is_empty(){scene.report.push(("Map clipped · calculation totals for full network".into(),[80,80,80]));}
+            if !scene.overlay.is_empty(){scene.report.push(("Карта обрезана · итоги по всей сети".into(),[80,80,80]));}
         }
         let mut count=0;
         let mut floor=0.;
@@ -2353,21 +2353,21 @@ impl Planning {
         }
         let road_m=scene.roads.iter().map(|(q,_,_)|q.windows(2).map(|w|w[0].distance(w[1])).sum::<f32>()).sum::<f32>();
         scene.summary=vec![
-            format!("{count} buildings"),
-            format!("{floor:.0} m² floor area"),
-            format!("{footprint:.0} m² footprint"),
-            format!("{} transit stops",scene.stops.len()),
-            format!("{:.2} km streets",road_m/1000.),
+            format!("{count} зданий"),
+            format!("{floor:.0} м² этажей"),
+            format!("{footprint:.0} м² пятно"),
+            format!("{} остановок",scene.stops.len()),
+            format!("{:.2} км улиц",road_m/1000.),
         ];
         if let Some(b)=boundary{
             let area=b.unsigned_area();
-            scene.summary.insert(0,format!("{:.2} ha project area",area/10000.));
-            scene.summary.push(format!("{:.2} FAR",floor/area));
-            scene.summary.push(format!("{:.1}% coverage",100.*footprint/area));
+            scene.summary.insert(0,format!("{:.2} га территория",area/10000.));
+            scene.summary.push(format!("{:.2} КИТ",floor/area));
+            scene.summary.push(format!("{:.1} % застройки",100.*footprint/area));
         }else{
-            scene.summary.push(format!("{} parking spaces",self.metrics.stalls));
-            scene.summary.push(format!("{} components",self.network.stats.components));
-            scene.summary.push(format!("{} dead ends",self.network.stats.ends));
+            scene.summary.push(format!("{} машино-мест",self.metrics.stalls));
+            scene.summary.push(format!("{} компонент",self.network.stats.components));
+            scene.summary.push(format!("{} тупиков",self.network.stats.ends));
         }
         scene
     }

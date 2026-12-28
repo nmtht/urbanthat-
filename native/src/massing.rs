@@ -181,15 +181,15 @@ pub(super) fn areas(tiers: &[Tier], clip: impl Fn(&Polygon<f64>) -> f64) -> Vec<
 fn compare(ui: &mut egui::Ui, b: &BuildingRecord, s: &mut Composition) -> bool {
     let mut changed = false;
     let full = b.footprint.unsigned_area() * b.count as f64;
-    ui.label("Compare gross floor area");
+    ui.label("Сравнить суммарную площадь этажей");
     for (form, name) in [
-        (Form::Block, "Original"),
-        (Form::Terrace, "Stepped terraces"),
-        (Form::Podium, "Podium + tower"),
-        (Form::Twin, "Twin volumes"),
-        (Form::Triple, "Shared podium + 3 towers"),
-        (Form::Court, "Recessed court"),
-        (Form::Crown, "Chamfered crown"),
+        (Form::Block, "Исходный"),
+        (Form::Terrace, "Ступенчатые террасы"),
+        (Form::Podium, "Стилобат и башня"),
+        (Form::Twin, "Парные объёмы"),
+        (Form::Triple, "Стилобат и три башни"),
+        (Form::Court, "Углублённый двор"),
+        (Form::Crown, "Скошенное завершение"),
     ] {
         let stack = tiers(b, Composition { form, ..*s });
         let area: f64 = stack
@@ -225,7 +225,7 @@ fn compare(ui: &mut egui::Ui, b: &BuildingRecord, s: &mut Composition) -> bool {
             let label = if available {
                 format!("{name}\n{area:.0} m²   {:+.1}%", 100. * (area / full - 1.))
             } else {
-                format!("{name} · no fit")
+                format!("{name} · не помещается")
             };
             if ui
                 .add_enabled(available, egui::SelectableLabel::new(s.form == form, label))
@@ -242,22 +242,22 @@ fn parameters(ui: &mut egui::Ui, b: &BuildingRecord, s: &mut Composition) -> boo
     let mut changed = false;
     changed |= ui
         .add(
-            egui::Slider::new(&mut s.base, 1..=(b.count - 1).min(65535) as u16).text("Base floors"),
+            egui::Slider::new(&mut s.base, 1..=(b.count - 1).min(65535) as u16).text("Этажи основания"),
         )
         .changed();
     changed |= ui
         .add(
             egui::Slider::new(&mut s.cut, 15..=65)
                 .suffix("%")
-                .text("Cut"),
+                .text("Вырез"),
         )
         .changed();
     if s.form == Form::Terrace {
         changed |= ui
-            .add(egui::Slider::new(&mut s.interval, 1..=8).text("Floors per step"))
+            .add(egui::Slider::new(&mut s.interval, 1..=8).text("Этажей в уступе"))
             .changed();
     }
-    if ui.button("Rotate cut 90°").clicked() {
+    if ui.button("Повернуть вырез на 90°").clicked() {
         s.turn = (s.turn + 1) % 4;
         changed = true;
     }
@@ -265,12 +265,12 @@ fn parameters(ui: &mut egui::Ui, b: &BuildingRecord, s: &mut Composition) -> boo
 }
 pub(super) const LIMIT: usize = 6;
 const CHOICES: [(Form, &str); 6] = [
-    (Form::Terrace, "Stepped terraces"),
-    (Form::Podium, "Podium + tower"),
-    (Form::Twin, "Twin volumes"),
-        (Form::Triple, "Shared podium + 3 towers"),
-    (Form::Court, "Recessed court"),
-    (Form::Crown, "Chamfered crown"),
+    (Form::Terrace, "Ступенчатые террасы"),
+    (Form::Podium, "Стилобат и башня"),
+    (Form::Twin, "Парные объёмы"),
+        (Form::Triple, "Стилобат и три башни"),
+    (Form::Court, "Углублённый двор"),
+    (Form::Crown, "Скошенное завершение"),
 ];
 
 fn usable(p: &Polygon<f64>) -> bool {
@@ -387,9 +387,9 @@ pub(super) fn example(spec: &mut BuildingSpec, i: usize) {
 
 pub(super) fn controls(ui: &mut egui::Ui, b: &BuildingRecord, spec: &mut BuildingSpec) -> bool {
     let mut changed = false;
-    ui.collapsing("Massing · compare volumes", |ui| {
+    ui.collapsing("Сравнение объёмов", |ui| {
         if b.count < 2 {
-            ui.label("At least two floors required");
+            ui.label("Нужно минимум два этажа");
             return;
         }
         if spec.operations.is_empty() {
@@ -414,23 +414,23 @@ pub(super) fn controls(ui: &mut egui::Ui, b: &BuildingRecord, spec: &mut Buildin
                         s.disabled = !enabled;
                         changed = true;
                     }
-                    if ui.add_enabled(i > 0, egui::Button::new("Up")).clicked() {
+                    if ui.add_enabled(i > 0, egui::Button::new("Вверх")).clicked() {
                         swap = Some((i, i - 1));
                     }
                     if ui
-                        .add_enabled(i + 1 < len, egui::Button::new("Down"))
+                        .add_enabled(i + 1 < len, egui::Button::new("Вниз"))
                         .clicked()
                     {
                         swap = Some((i, i + 1));
                     }
-                    if ui.button("Remove").clicked() {
+                    if ui.button("Удалить").clicked() {
                         remove = Some(i);
                     }
                 });
                 let name = CHOICES
                     .iter()
                     .find(|c| c.0 == s.form)
-                    .map_or("Original", |c| c.1);
+                    .map_or("Исходный", |c| c.1);
                 egui::ComboBox::from_id_salt("form")
                     .selected_text(name)
                     .show_ui(ui, |ui| {
@@ -443,11 +443,11 @@ pub(super) fn controls(ui: &mut egui::Ui, b: &BuildingRecord, spec: &mut Buildin
                     "{}° · {}",
                     90 * (s.turn % 4) as u16,
                     if s.disabled {
-                        "Off".into()
+                        "Выкл.".into()
                     } else if let Some(d) = status[i] {
-                        format!("{d:.0} m²")
+                        format!("{d:.0} м²")
                     } else {
-                        "No fit · skipped".into()
+                        "Не помещается · пропуск".into()
                     }
                 ));
             });
@@ -461,7 +461,7 @@ pub(super) fn controls(ui: &mut egui::Ui, b: &BuildingRecord, spec: &mut Buildin
             changed = true;
         }
         if ops.len() < LIMIT {
-            ui.menu_button("+ Add operation", |ui| {
+            ui.menu_button("+ Добавить операцию", |ui| {
                 for (form, name) in CHOICES {
                     if ui.button(name).clicked() {
                         if ops.len() == 1 && ops[0].form == Form::Block {
@@ -483,7 +483,7 @@ pub(super) fn controls(ui: &mut egui::Ui, b: &BuildingRecord, spec: &mut Buildin
                 }
             });
         }
-        if ops.len() > 1 && ui.button("Reset to original").clicked() {
+        if ops.len() > 1 && ui.button("Вернуть исходное").clicked() {
             ops.clear();
             changed = true;
         }
@@ -497,7 +497,7 @@ pub(super) fn controls(ui: &mut egui::Ui, b: &BuildingRecord, spec: &mut Buildin
             .map(|t| t.area() * (t.end - t.first) as f64)
             .sum();
         ui.label(format!(
-            "{} tiers · {:.0} m² GFA\n{:.0} m² exposed terraces",
+            "Ярусов {} · {:.0} м² этажей\nОткрытых террас {:.0} м²",
             stack.len(),
             gfa,
             b.footprint.unsigned_area() - stack.last().unwrap().area()

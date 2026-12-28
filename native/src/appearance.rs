@@ -100,12 +100,12 @@ impl Appearance {
     pub fn load() -> Self {
         let preferences = match std::fs::read(preferences_path()) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-                eprintln!("Invalid interface settings: {error}");
+                eprintln!("Ошибка настроек интерфейса — {error}");
                 Preferences::default()
             }),
             Err(error) if error.kind() == ErrorKind::NotFound => Preferences::default(),
             Err(error) => {
-                eprintln!("Could not read interface settings: {error}");
+                eprintln!("Не удалось прочитать настройки интерфейса — {error}");
                 Preferences::default()
             }
         };
@@ -189,35 +189,35 @@ impl Appearance {
     pub fn show(&mut self, ctx: &egui::Context) {
         let previous = self.preferences;
         if self.open {
-            egui::Window::new("Interface")
+            egui::Window::new("Интерфейс")
                 .open(&mut self.open)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(260.0)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Theme");
-                        ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Graphite");
-                        ui.selectable_value(&mut self.preferences.theme, Theme::Light, "White");
+                        ui.label("Тема");
+                        ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Графит");
+                        ui.selectable_value(&mut self.preferences.theme, Theme::Light, "Белая");
                     });
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.label("Density");
-                        ui.selectable_value(&mut self.preferences.compact, false, "Regular");
-                        ui.selectable_value(&mut self.preferences.compact, true, "Compact");
+                        ui.label("Плотность");
+                        ui.selectable_value(&mut self.preferences.compact, false, "Обычная");
+                        ui.selectable_value(&mut self.preferences.compact, true, "Компактная");
                     });
-                    ui.strong("Panel layout");
-                    ui.checkbox(&mut self.preferences.mirror, "Swap dock sides");
-                    ui.checkbox(&mut self.preferences.float_tools, "Floating tools");
-                    ui.checkbox(&mut self.preferences.float_properties, "Floating inspector");
-                    if ui.button("Restore docks").clicked() {
+                    ui.strong("Панели");
+                    ui.checkbox(&mut self.preferences.mirror, "Поменять стороны");
+                    ui.checkbox(&mut self.preferences.float_tools, "Плавающие инструменты");
+                    ui.checkbox(&mut self.preferences.float_properties, "Плавающий инспектор");
+                    if ui.button("Вернуть панели").clicked() {
                         self.preferences.positions = [None; 4];
                         self.preferences.mirror = false;
                         self.preferences.float_tools = false;
                         self.preferences.float_properties = false;
                     }
                     ui.separator();
-                    ui.label("Accent color");
+                    ui.label("Акцентный цвет");
                     ui.spacing_mut().slider_width = 180.0;
                     let [r, g, b] = self.preferences.accent;
                     let mut color = Color32::from_rgb(r, g, b);
@@ -228,7 +228,7 @@ impl Appearance {
                     ) {
                         self.preferences.accent = [color.r(), color.g(), color.b()];
                     }
-                    if ui.button("Reset accent").clicked() {
+                    if ui.button("Сбросить цвет").clicked() {
                         self.preferences.accent = DEFAULT_ACCENT;
                     }
                     if let Some(error) = &self.save_error {
@@ -247,7 +247,7 @@ impl Appearance {
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| crate::asset_pack::atomic(&preferences_path(), &bytes))
                 .err()
-                .map(|error| format!("Could not save interface settings: {error}"));
+                .map(|error| format!("Не удалось сохранить настройки интерфейса — {error}"));
             ctx.request_repaint();
         }
     }

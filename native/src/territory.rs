@@ -119,7 +119,7 @@ impl Catalog {
             || c.origin[1].abs() > 180.
             || c.places.iter().any(|p| p.layer >= c.layers.len())
         {
-            return Err("Invalid or incompatible territory package".into());
+            return Err("Некорректный или несовместимый пакет территории".into());
         }
         Ok(c)
     }
@@ -191,20 +191,20 @@ impl Browser {
     }
 
     pub fn site_navigation(&mut self, ui: &mut egui::Ui, o: &mut Orbit) -> bool {
-        if ui.button("Open current view in 3D").clicked() {
+        if ui.button("Открыть в 3D").clicked() {
             return true;
         }
-        ui.toggle_value(&mut self.picking_site, "Pick a point for 3D");
+        ui.toggle_value(&mut self.picking_site, "Указать точку для 3D");
         if self.picking_site {
-            ui.small("Click anywhere on the map · Esc to cancel");
+            ui.small("Щёлкните на карте · Esc отменяет");
         }
         if let Some(point) = self.vectors.target() {
-            if ui.button("Focus selection in 3D").clicked() {
+            if ui.button("Показать выбор в 3D").clicked() {
                 self.jump = Some((point, o.distance.clamp(80., 600.)));
                 return true;
             }
         }
-        if self.back.is_some() && ui.button("Previous map view").clicked() {
+        if self.back.is_some() && ui.button("Предыдущий вид карты").clicked() {
             if let Some((_, target, distance, top)) = self.back.take() {
                 o.target = target;
                 o.distance = distance;
@@ -246,14 +246,14 @@ impl Browser {
         match Catalog::read(&path) {
             Ok(c) => {
                 if state.origin.is_some_and(|p| p != c.origin) {
-                    self.error = "Different project origin. Open a new project first.".into();
+                    self.error = "Другое начало координат. Создайте новый проект.".into();
                     return;
                 }
                 let dem = Path::new(&path).join("terrain.tif");
                 let mut note = String::new();
                 if dem.is_file() {
                     if state.terrain.has_grid() {
-                        note = "Existing terrain retained. Use Site to replace it.".into();
+                        note = "Рельеф сохранён. Замените в разделе «Участок».".into();
                     } else if let Err(e) = state.terrain.package_dem(&dem.to_string_lossy()) {
                         self.error = e;
                         return;
@@ -325,12 +325,12 @@ impl Browser {
         clipboard: &mut bevy_egui::EguiClipboard,
         keys: &ButtonInput<KeyCode>,
     ) {
-        ui.toggle_value(&mut self.wizard.show, "Create territory from map");
+        ui.toggle_value(&mut self.wizard.show, "Создать территорию по карте");
         ui.separator();
-        ui.strong("Offline atlas");
+        ui.strong("Автономный атлас");
         let old_path = self.path.clone();
         let field =
-            ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Path to .utproject"));
+            ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Путь к .utproject"));
         let pasted = if field.has_focus() {
             ui.input(|i| {
                 i.events.iter().find_map(|e| match e {
@@ -344,8 +344,8 @@ impl Browser {
         let (paste, open) = ui
             .horizontal_wrapped(|ui| {
                 (
-                    ui.button("Paste").clicked(),
-                    ui.button("Open package").clicked(),
+                    ui.button("Вставить").clicked(),
+                    ui.button("Открыть пакет").clicked(),
                 )
             })
             .inner;
@@ -357,7 +357,7 @@ impl Browser {
                 self.error.clear();
             } else {
                 self.path = old_path;
-                self.error = "Copy a single .utproject folder path and try again.".into();
+                self.error = "Скопируйте путь к одной папке .utproject и повторите.".into();
             }
         }
         if open {
@@ -370,13 +370,13 @@ impl Browser {
             ui.colored_label(Ink::from_rgb(205, 81, 75), &self.error);
         }
         let Some(c) = &self.catalog else { return };
-        if ui.button("District overview").clicked() {
+        if ui.button("Обзор района").clicked() {
             c.overview(o)
         }
         if !c.scales_km.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for &km in &c.scales_km {
-                    if ui.button(format!("{km} km")).clicked() {
+                    if ui.button(format!("{km} км")).clicked() {
                         go(o, Vec2::ZERO, f32::from(km) * 1000. / 0.83);
                     }
                 }
@@ -393,49 +393,49 @@ impl Browser {
         if let Some((low, high)) = self.range {
             use crate::terrain::relief::Mode::*;
             let map = &mut state.link.map;
-            ui.strong("Relief");
-            ui.small(format!("{low:.0} – {high:.0} m"));
+            ui.strong("Рельеф");
+            ui.small(format!("{low:.0} – {high:.0} м"));
             ui.horizontal_wrapped(|ui| {
                 for mode in [Off, Height, Slope, Aspect, Shade] {
-                    ui.selectable_value(&mut map.relief, mode, format!("{mode:?}"));
+                    ui.selectable_value(&mut map.relief, mode, match mode{Off=>"Выкл.",Height=>"Высота",Slope=>"Уклон",Aspect=>"Экспозиция",Shade=>"Отмывка"});
                 }
             });
             if map.relief != Off {
                 ui.small(match map.relief {
-                    Height => "Low · teal → high · brown",
-                    Slope => "0° · green → 30°+ · red",
-                    Aspect => "N blue · E gold · S red · W green",
-                    _ => "Light from NW",
+                    Height => "Низины бирюзовые, вершины коричневые",
+                    Slope => "0° — зелёный, от 30° — красный",
+                    Aspect => "С — синий, В — золотой, Ю — красный, З — зелёный",
+                    _ => "Свет с СЗ",
                 });
                 ui.add(
                     egui::Slider::new(&mut map.intensity, 0..=255)
                         .show_value(false)
-                        .text("Tint"),
+                        .text("Тон"),
                 );
             }
-            ui.small("Contour interval · m");
+            ui.small("Сечение горизонталей, м");
             ui.horizontal_wrapped(|ui| {
                 for (v, title) in [
-                    (0, "Auto"),
+                    (0, "Авто"),
                     (2, "2"),
                     (5, "5"),
                     (10, "10"),
                     (20, "20"),
                     (50, "50"),
-                    (u16::MAX, "Off"),
+                    (u16::MAX, "Выкл."),
                 ] {
                     ui.selectable_value(&mut map.interval, v, title);
                 }
             });
             ui.separator();
         }
-        ui.strong("Atlas bookmarks");
-        ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("View name"));
+        ui.strong("Закладки атласа");
+        ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("Название вида"));
         let link = &mut state.link;
         if ui
             .add_enabled(
                 !self.title.trim().is_empty(),
-                egui::Button::new("+ Save view"),
+                egui::Button::new("+ Сохранить вид"),
             )
             .clicked()
         {
@@ -472,11 +472,11 @@ impl Browser {
             return;
         }
         let Some(c) = &self.catalog else {
-            ui.label("Prepare GeoPackage, GeoJSON, CSV or GeoTIFF with tools/territory.py, then open the package folder.");
+            ui.label("Подготовьте GeoPackage, GeoJSON, CSV или GeoTIFF через tools/territory.py и откройте папку пакета.");
             return;
         };
         ui.label(format!(
-            "{:.1} km  ·  {} layers  ·  {} places",
+            "{:.1} км · слоёв {} · мест {}",
             c.size / 1000.,
             c.layers.len(),
             c.places.len()
@@ -484,7 +484,7 @@ impl Browser {
         self.stream.status(ui);
         self.vectors.controls(ui, link, c, o);
         ui.separator();
-        ui.small("Layers · top first");
+        ui.small("Слои · верхние сначала");
         let mut custom = None;
         let mut swap = None;
         let len = link.styles.len();
@@ -515,10 +515,10 @@ impl Browser {
                         ui.color_edit_button_srgb(&mut s.color);
                     }
                     ui.label(&l.name)
-                        .on_hover_text(format!("{} records", l.count));
+                        .on_hover_text(format!("Записей {}", l.count));
                 });
                 ui.horizontal(|ui| {
-                    if ui.small_button("Fit").clicked() {
+                    if ui.small_button("Вписать").clicked() {
                         let [w, e, b, t] = l.bounds;
                         let a = local(c.origin, [w, t]);
                         let b = local(c.origin, [e, b]);
@@ -537,18 +537,18 @@ impl Browser {
                     ui.add(
                         egui::Slider::new(&mut s.opacity, 0..=255)
                             .show_value(false)
-                            .text("Opacity"),
+                            .text("Непрозрачность"),
                     );
                 });
                 if self.vectors.has(s.id) {
                     link.map.layer(ui, s.id, cartography::kind(&l.name));
                 } else {
                     ui.small(if !l.tiles.is_empty() {
-                        "Tiles"
+                        "Тайлы"
                     } else if self.stream.loading() {
-                        "Indexing…"
+                        "Индексация…"
                     } else {
-                        "Unavailable"
+                        "Недоступно"
                     });
                 }
                 ui.separator();
@@ -575,7 +575,7 @@ impl Browser {
             link.styles.swap(a, b)
         }
         ui.strong("Places");
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search by name"));
+        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Поиск по названию"));
         let q = self.query.to_lowercase();
         for (id, p) in c
             .places
@@ -588,7 +588,7 @@ impl Browser {
                 if ui.button(&p.name).clicked() {
                     go(o, local(c.origin, p.xy), 2400.)
                 }
-                ui.collapsing("Attributes", |ui| {
+                ui.collapsing("Атрибуты", |ui| {
                     for (k, v) in &p.attrs {
                         ui.label(format!("{k} · {v}"));
                     }
@@ -609,7 +609,7 @@ impl Browser {
         self.sync(link);
         let Some(c) = &self.catalog else { return };
         if origin != Some(c.origin) {
-            self.error = "Project origin changed".into();
+            self.error = "Начало координат изменилось".into();
             return;
         }
         let mut n: usize = if c.size * px > 2800. {
@@ -690,7 +690,7 @@ impl Browser {
                         continue;
                     }
                     if visible.len() >= 96 {
-                        self.error = "Tile limit reached. Hide some layers.".into();
+                        self.error = "Достигнут лимит тайлов. Скройте часть слоёв.".into();
                         continue;
                     }
                     visible.insert(key.clone());
@@ -880,7 +880,7 @@ fn nikolaevka_benchmark() {
         styles: (0..c.layers.len())
             .filter(|&id| !c.layers[id].raster)
             .map(|id| {
-                assert!(map.has(id), "Missing vector layer {id}");
+                assert!(map.has(id), "Нет векторного слоя {id}");
                 Style {
                     id,
                     visible: true,
@@ -891,7 +891,7 @@ fn nikolaevka_benchmark() {
             .collect(),
         ..default()
     };
-    println!("Load {:?}", start.elapsed());
+    println!("Загрузить {:?}", start.elapsed());
     let ctx = egui::Context::default();
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.));
     for (km, pan) in [(60, false), (10, false), (2, false), (2, true)] {

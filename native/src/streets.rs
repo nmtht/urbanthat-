@@ -111,7 +111,7 @@ impl StreetEditor{
     pub fn set_tool(&mut self,tool:Tool){if self.tool!=tool{self.tool=tool;self.draft.clear();self.drag_vertex=None;}}
     pub fn delete(&mut self){if let Some(i)=self.selected.take(){self.checkpoint();self.streets.remove(i);self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     pub(crate) fn add(&mut self,points:Vec<Vec2>){self.add_with_profile(points,self.default_profile.clone());}
-    fn add_with_profile(&mut self,mut points:Vec<Vec2>,profile:Profile){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{id:new_id(),points,profile,name:format!("Street {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
+    fn add_with_profile(&mut self,mut points:Vec<Vec2>,profile:Profile){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{id:new_id(),points,profile,name:format!("Улица {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
 }
 #[derive(Component)]pub struct StreetMesh;
 #[derive(Component)]pub struct StreetLight;
@@ -242,21 +242,21 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
                                 let points=quadratic(start,via,end);
                                 if source.is_none() {
                                     state.draft.clear();
-                                    plan.notice="Source moved. Pick the first street again.".into();
+                                    plan.notice="Начало сместилось. Выберите первую улицу снова.".into();
                                 } else if source==Some(id) {
-                                    plan.notice="Choose a different destination street.".into();
+                                    plan.notice="Выберите другую улицу назначения.".into();
                                 } else if start.distance(end)<8. {
-                                    plan.notice="Endpoints must be at least 8 m apart.".into();
+                                    plan.notice="Между концами должно быть не менее 8 м.".into();
                                 } else if ramp_has_extra_crossing(&points,&state.streets) {
-                                    plan.notice="Extra crossing. Backspace to change the bend.".into();
+                                    plan.notice="Лишнее пересечение. Backspace изменяет изгиб.".into();
                                 } else {
                                     state.draft.clear();
                                     state.add_with_profile(points,ramp_profile());
                                     plan.adopt_street(&mut state);
-                                    plan.notice="One-way ramp connected from start to end.".into();
+                                    plan.notice="Односторонний съезд соединён от начала к концу.".into();
                                 }
                             }
-                        } else {plan.notice="Click near an existing motor street to connect the ramp.".into();}
+                        } else {plan.notice="Щёлкните рядом с автодорогой для привязки съезда.".into();}
                     },
                     Tool::Freehand=>{state.draft=vec![plan.snap_transport(p,&state)];},
                     Tool::Vertex=>{if let Some(i)=state.selected{let idx=state.streets[i].points.iter().enumerate().min_by(|a,b|a.1.distance(p).total_cmp(&b.1.distance(p))).map(|(i,_)|i);if let Some(j)=idx{if state.streets[i].points[j].distance(p)<8.{state.checkpoint();state.drag_vertex=Some(j);}}}else{state.selected=select(p,&state.streets);state.dirty=true;}}
@@ -445,38 +445,38 @@ impl StreetEditor {
 
     pub fn junction_ui(&mut self, ui: &mut bevy_egui::egui::Ui, locked: &std::collections::BTreeSet<u64>) {
         use bevy_egui::egui;
-        ui.heading("Junction inspector");
+        ui.heading("Параметры перекрёстка");
         if self.unresolved_junction_edits > 0 {
-            ui.small(format!("{} saved junction edits could not be matched to the current streets.", self.unresolved_junction_edits));
+            ui.small(format!("Не удалось привязать правки перекрёстков к улицам — {}.", self.unresolved_junction_edits));
         }
         if let Some(i)=self.rings.iter().position(|r|Some(r.center)==self.selected_junction){
             let rec=&self.rings[i];
-            ui.strong(format!("Roundabout · {:.1} m",rec.radius));
+            ui.strong(format!("Кольцо · {:.1} м",rec.radius));
             if rec.after.iter().any(|a|locked.contains(&a.id)||!self.streets.contains(a)){
-                ui.label("Unlock or undo edits to the converted roads before restoring.");
-            }else if ui.button("Restore ordinary junction").clicked(){
+                ui.label("Для восстановления открепите дороги или отмените правки.");
+            }else if ui.button("Вернуть обычный перекрёсток").clicked(){
                 self.restore_ring(i);
             }
             return;
         }
         let Some(node) = self.selected_junction.and_then(|point| self.junction_near(point)).cloned() else {
-            ui.label("Click a junction marker to edit its approaches.");
+            ui.label("Выберите маркер перекрёстка для правки подходов.");
             return;
         };
         let Some(approaches) = node.approaches() else { return };
         if approaches.iter().any(|key| locked.contains(&key.street)) {
-            ui.label("Unlock the connected streets to edit this junction.");
+            ui.label("Открепите связанные улицы.");
             return;
         }
         let id=ui.make_persistent_id(("ring",node.p.x.to_bits(),node.p.y.to_bits()));
         let mut radius=ui.data(|d|d.get_temp::<f32>(id)).unwrap_or(20.);
         let mut converted=None;
-        ui.collapsing("Convert junction",|ui|{
-            if ui.add(egui::Slider::new(&mut radius,12.0..=48.).text("Axis radius").suffix(" m")).changed(){
+        ui.collapsing("Преобразовать перекрёсток",|ui|{
+            if ui.add(egui::Slider::new(&mut radius,12.0..=48.).text("Радиус по оси").suffix(" м")).changed(){
                 ui.data_mut(|d|{d.insert_temp(id,radius);d.remove::<String>(id.with("error"));});
             }
-            ui.small("Splits roads into editable approaches. One-way circulation. Turbo adds two inner spiral paths. Undo restores the junction.");
-            for (turbo,label) in [(false,"Roundabout"),(true,"Turbo roundabout")]{
+            ui.small("Дороги делятся на редактируемые подходы. Движение одностороннее. Турбокольцо добавляет две спирали. Отмена вернёт перекрёсток.");
+            for (turbo,label) in [(false,"Кольцевой перекрёсток"),(true,"Турбокольцо")]{
                 if ui.add_enabled(!turbo || approaches.len()==4,egui::Button::new(label)).clicked(){
                     match roundabout::convert(self,&node,radius,turbo){
                         Ok(roads)=>converted=Some(roads),
@@ -499,12 +499,12 @@ impl StreetEditor {
             id: 0, anchor: node.p, approaches, no_crosswalk: Default::default(), corners:Vec::new(),prohibited:Default::default(),refuges:Default::default(),turn_lanes:Default::default(),
         });
         let name = |key: ApproachKey| self.streets.iter().find(|street| street.id == key.street)
-            .map_or_else(|| "Street".to_owned(), |street| {
-                format!("{} · toward {}", street.name, if key.reversed { "start" } else { "end" })
+            .map_or_else(|| "Улица".to_owned(), |street| {
+                format!("{} · в сторону {}", street.name, if key.reversed { "start" } else { "end" })
             });
         let mut changed = false;
         let arms = node.sorted_arms();
-        ui.label("Pedestrian crossings");
+        ui.label("Пешеходные переходы");
         for arm in &arms {
             let Some(key) = arm.key else { continue };
             let mut shown = !edit.no_crosswalk.contains(&key);
@@ -516,12 +516,12 @@ impl StreetEditor {
             });
         }
         ui.separator();
-        ui.label("Vehicle manoeuvres");
-        ui.small("Select the incoming arm, then tick allowed exits. A turn lane reserves one inbound lane.");
+        ui.label("Манёвры транспорта");
+        ui.small("Выберите вход и отметьте разрешённые выезды. Поворот занимает одну входящую полосу.");
         let mut source=self.junction_from.filter(|key|arms.iter().any(|arm|arm.inbound&&arm.key==Some(*key)))
             .or_else(||arms.iter().find(|arm|arm.inbound).and_then(|arm|arm.key));
         egui::ComboBox::from_id_salt("junction_incoming")
-            .selected_text(source.map_or_else(||"No motor approach".into(),name))
+            .selected_text(source.map_or_else(||"Нет автоподхода".into(),name))
             .show_ui(ui,|ui|{
                 for key in arms.iter().filter(|arm|arm.inbound).filter_map(|arm|arm.key) {
                     ui.selectable_value(&mut source,Some(key),name(key));
@@ -541,14 +541,14 @@ impl StreetEditor {
                 let saved=edit.turn_lanes.iter().find(|(source,_)|*source==from).map(|(_,to)|*to);
                 let mut lane=saved;
                 egui::ComboBox::from_id_salt("junction_turn_lane")
-                    .selected_text(lane.map_or_else(||"No dedicated turn lane".into(),name))
+                    .selected_text(lane.map_or_else(||"Без полосы поворота".into(),name))
                     .show_ui(ui,|ui|{
-                        ui.selectable_value(&mut lane,None,"No dedicated turn lane");
+                        ui.selectable_value(&mut lane,None,"Без полосы поворота");
                         for target in arms.iter().filter(|arm|arm.outbound&&arm.key!=Some(from)
                             && incoming.d.perp_dot(arm.d).abs()>0.35) {
                             let Some(to)=target.key else {continue;};
                             if !edit.prohibited.contains(&(from,to)) {
-                                ui.selectable_value(&mut lane,Some(to),format!("Turn lane → {}",name(to)));
+                                ui.selectable_value(&mut lane,Some(to),format!("Полоса поворота → {}",name(to)));
                             }
                         }
                     });
@@ -557,21 +557,21 @@ impl StreetEditor {
                     if let Some(to)=lane {edit.turn_lanes.insert((from,to));}
                     changed=true;
                 }
-            } else {ui.small("A dedicated turn lane needs two inbound travel lanes.");}
+            } else {ui.small("Для поворота нужны две входящие полосы.");}
         }
         for arm in &arms {
             let Some(key)=arm.key else { continue; };
             if arm.refuge[1]<=arm.refuge[0] {continue;}
             let mut placed=edit.refuges.contains(&key);
-            if ui.checkbox(&mut placed,format!("Refuge island · {}",name(key))).changed() {
+            if ui.checkbox(&mut placed,format!("Островок безопасности · {}",name(key))).changed() {
                 if placed {edit.refuges.insert(key);} else {edit.refuges.remove(&key);}
                 changed=true;
             }
         }
         ui.separator();
-        ui.label("Corner radii");
-        ui.small("Automatic uses the smaller street radius. Override one corner below.");
-        if ui.add_enabled(!edit.corners.is_empty(),egui::Button::new("Reset all radii")).clicked(){
+        ui.label("Радиусы углов");
+        ui.small("Автоматически берётся меньший радиус. Ниже можно изменить один угол.");
+        if ui.add_enabled(!edit.corners.is_empty(),egui::Button::new("Сбросить радиусы")).clicked(){
             edit.corners.clear();changed=true;
         }
         for (arm, next) in arms.iter().zip(arms.iter().cycle().skip(1)) {
@@ -583,15 +583,15 @@ impl StreetEditor {
                 let current = edit.radius(from,to);
                 let mut value = current.unwrap_or(automatic);
                 let mut override_radius = current.is_some();
-                let toggle = ui.checkbox(&mut override_radius,"Override radius").changed();
+                let toggle = ui.checkbox(&mut override_radius,"Задать радиус").changed();
                 let adjusted = ui.add_enabled(override_radius,egui::DragValue::new(&mut value)
-                    .range(1.0..=30.0).speed(0.1).suffix(" m")).changed();
+                    .range(1.0..=30.0).speed(0.1).suffix(" м")).changed();
                 if toggle || adjusted {
                     edit.set_radius(from,to,override_radius.then_some(value));
                     changed = true;
                 }
                 if turn.required_reach(if override_radius {value} else {automatic}) > 65.0 {
-                    ui.small("Radius is limited by the angle and available junction depth.");
+                    ui.small("Радиус ограничен углом и глубиной перекрёстка.");
                 }
             });
         }
@@ -1161,7 +1161,7 @@ fn asymmetric_section_matches_geometry_and_picking() {
     };
     let street = Street {
         id: new_id(), points: vec![Vec2::ZERO, Vec2::new(30.0, 0.0)],
-        profile, name: "Asymmetric".into(), layer: 0,
+        profile, name: "Асимметричный".into(), layer: 0,
     };
     let spokes: Vec<_> = street.profile.section.as_ref().unwrap().spans().collect();
     let mut batches = std::array::from_fn(|_| Batch::default());
@@ -1177,7 +1177,7 @@ fn asymmetric_section_matches_geometry_and_picking() {
 fn junction_edits_follow_the_same_approaches_and_shape_the_corner() {
     let a = Street {
         id: new_id(), points: vec![Vec2::new(-30.0,0.0),Vec2::new(30.0,0.0)],
-        profile: Profile::default(), name: "Main".into(), layer: 0,
+        profile: Profile::default(), name: "Основной".into(), layer: 0,
     };
     let mut b = a.clone();
     b.id = new_id();
@@ -1233,7 +1233,7 @@ fn one_way_approaches_and_ramp_connections_respect_direction_and_level() {
 
 #[test]
 fn traffic_signs_follow_street_rules() {
-    let road=Street{id:7,name:"Example".into(),points:vec![Vec2::ZERO,Vec2::X*40.],layer:0,
+    let road=Street{id:7,name:"Пример".into(),points:vec![Vec2::ZERO,Vec2::X*40.],layer:0,
         profile:Profile{direction:Direction::Forward,speed_limit_kph:Some(30),..default()}};
     let mut plates=std::array::from_fn(|_|Batch::default());
     let posts=draw_traffic_signs(&[road],&[],&mut plates);
@@ -1266,7 +1266,7 @@ pub struct RingRecord{center:Vec2,radius:f32,before:Vec<Street>,after:Vec<Street
 
 pub(crate) fn is_ring_arc(s:&Street)->bool{
     s.profile.direction==Direction::Forward && s.points.len()>=8 &&
-        ["Roundabout ","Turbo · outer ","Turbo · spiral "].iter()
+        ["Кольцо ","Турбо · внешняя ","Турбо · спираль "].iter()
             .any(|prefix|s.name.strip_prefix(*prefix).is_some_and(|v|v.parse::<usize>().is_ok()))
 }
 impl StreetEditor{

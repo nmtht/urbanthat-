@@ -15,6 +15,12 @@ pub(super) enum Kind {
     Scale,
 }
 use Kind::*;
+impl Kind{
+    fn title(self)->&'static str{match self{
+        View=>"Вид",Image=>"Изображение",Text=>"Текст",Table=>"Таблица",
+        Chart=>"Диаграмма",Legend=>"Легенда",North=>"Север",Scale=>"Масштаб",
+    }}
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Block {
     id: u64,
@@ -34,10 +40,10 @@ pub(super) struct Block {
 impl Block {
     fn new(kind: Kind, p: &Page) -> Self {
         let text = match kind {
-            Text => "Project title",
-            Table => "Zone;Area\nA;120 m²\nB;80 m²",
-            Chart => "A;60\nB;40",
-            Legend => "Project;6969FF\nLandscape;65A78C\nContext;AAAAAA",
+            Text => "Название проекта",
+            Table => "Зона;Площадь\nА;120 м²\nБ;80 м²",
+            Chart => "А;60\nБ;40",
+            Legend => "Проект;6969FF\nОзеленение;65A78C\nОкружение;AAAAAA",
             _ => "",
         };
         let [l, t, r, b] = p.margin;
@@ -129,7 +135,7 @@ impl Block {
         match self.kind {
             View | Image => {
                 let Some(tex) = image else {
-                    return self.paint_missing(&ink, r, "Missing image");
+                    return self.paint_missing(&ink, r, "Нет изображения");
                 };
                 let size = self.image_size(tex.1) * z;
                 let origin = r.min
@@ -179,7 +185,7 @@ impl Block {
             }
             Scale => {
                 let Some(m) = self.source.and_then(|id| map_span(p, views, id)) else {
-                    return self.paint_missing(&ink, r, "Link a map");
+                    return self.paint_missing(&ink, r, "Связать с картой");
                 };
                 let length = nice(m * r.width() / z * 0.9);
                 let w = length / m * z;
@@ -195,9 +201,9 @@ impl Block {
                     a - vec2(0., z),
                     Align2::LEFT_BOTTOM,
                     if length >= 1000. {
-                        format!("{} km", length / 1000.)
+                        format!("{} км", length / 1000.)
                     } else {
-                        format!("{length} m")
+                        format!("{length} м")
                     },
                     font,
                     c,
@@ -403,11 +409,11 @@ impl Editor {
     }
     pub fn controls(&mut self, ui: &mut egui::Ui, p: &mut Page, views: &Book) {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut p.plain, "Hide header");
-            ui.checkbox(&mut self.free, "Free move");
+            ui.checkbox(&mut p.plain, "Скрыть заголовок");
+            ui.checkbox(&mut self.free, "Свободный сдвиг");
         });
         if let Some(id) = p.frame {
-            if ui.button("Convert main view to block").clicked() {
+            if ui.button("Преобразовать вид в блок").clicked() {
                 let [l, t, r, b] = p.margin;
                 let mut block = Block::new(View, p);
                 block.source = Some(id);
@@ -421,10 +427,10 @@ impl Editor {
                 p.blocks.insert(0, block);
             }
         }
-        ui.strong("Add block");
+        ui.strong("Добавить блок");
         ui.horizontal_wrapped(|ui| {
             for k in [View, Image, Text, Table, Chart, Legend, North, Scale] {
-                if ui.button(format!("{k:?}")).clicked() {
+                if ui.button(k.title()).clicked() {
                     let mut b = Block::new(k, p);
                     if k == View {
                         b.source = views.frames().next().map(|x| x.0)
@@ -471,38 +477,38 @@ impl Editor {
         if missing > 0 {
             ui.colored_label(
                 Ink::from_rgb(201, 86, 42),
-                format!("{missing} missing links"),
+                format!("Нет связей {missing}"),
             );
         }
         egui::ComboBox::from_id_salt("blocks")
             .selected_text(self.selected(p).map_or_else(
-                || "Select block".to_owned(),
-                |i| format!("{} · {:?}", i + 1, p.blocks[i].kind),
+                || "Выбрать блок".to_owned(),
+                |i| format!("{} · {}", i + 1, p.blocks[i].kind.title()),
             ))
             .show_ui(ui, |ui| {
                 for (j, b) in p.blocks.iter().enumerate().rev() {
                     ui.selectable_value(
                         &mut self.selection,
                         Some((p.id, b.id)),
-                        format!("{} · {:?}", j + 1, b.kind),
+                        format!("{} · {}", j + 1, b.kind.title()),
                     );
                 }
             });
         let Some(i) = self.selected(p) else {
-            ui.small("Select a block on the sheet. Drag its lower right handle to resize.");
+            ui.small("Выберите блок. Меняйте размер за правый нижний угол.");
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(i > 0, egui::Button::new("Lower")).clicked() {
+            if ui.add_enabled(i > 0, egui::Button::new("Опустить")).clicked() {
                 p.blocks.swap(i, i - 1)
             }
             if ui
-                .add_enabled(i + 1 < p.blocks.len(), egui::Button::new("Raise"))
+                .add_enabled(i + 1 < p.blocks.len(), egui::Button::new("Поднять"))
                 .clicked()
             {
                 p.blocks.swap(i, i + 1)
             }
-            if ui.button("Copy").clicked() {
+            if ui.button("Копировать").clicked() {
                 let mut b = p.blocks[i].clone();
                 b.id = new_id();
                 b.xy = b.xy.map(|x| x + 5.);
@@ -510,7 +516,7 @@ impl Editor {
                 self.selection = Some((p.id, b.id));
                 p.blocks.push(b);
             }
-            if ui.button("Delete").clicked() {
+            if ui.button("Удалить").clicked() {
                 p.blocks.remove(i);
                 self.selection = p.blocks.last().map(|b| (p.id, b.id));
             }
@@ -518,7 +524,7 @@ impl Editor {
         let Some(i) = self.selected(p) else { return };
         let b = &mut p.blocks[i];
         ui.separator();
-        ui.small("Position and size · mm");
+        ui.small("Положение и размер, мм");
         egui::Grid::new("block_rect").num_columns(2).show(ui, |ui| {
             for (pair, labels) in [(&mut b.xy, ["X ", "Y "]), (&mut b.wh, ["W ", "H "])] {
                 for j in 0..2 {
@@ -532,7 +538,7 @@ impl Editor {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            for (axis, labels) in [["Left", "Center", "Right"], ["Top", "Middle", "Bottom"]]
+            for (axis, labels) in [["Слева", "По центру", "Справа"], ["Сверху", "По середине", "Снизу"]]
                 .iter()
                 .enumerate()
             {
@@ -546,12 +552,12 @@ impl Editor {
             }
         });
         b.fit(p.w, p.h);
-        ui.checkbox(&mut b.white, "White background");
+        ui.checkbox(&mut b.white, "Белый фон");
         ui.separator();
         match b.kind {
             View | Image => {
                 if b.kind == Image {
-                    ui.small("PNG / JPEG · paste a local path or drop a file");
+                    ui.small("PNG / JPEG · вставьте путь или перетащите файл");
                     ui.text_edit_singleline(&mut b.text);
                     if let Some(path) =
                         ui.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
@@ -562,7 +568,7 @@ impl Editor {
                     let label = views
                         .frames()
                         .find(|x| Some(x.0) == b.source)
-                        .map_or("Select saved frame", |x| x.1);
+                        .map_or("Выбрать кадр", |x| x.1);
                     egui::ComboBox::from_id_salt("block_source")
                         .selected_text(label)
                         .show_ui(ui, |ui| {
@@ -573,29 +579,29 @@ impl Editor {
                             }
                         });
                 }
-                ui.checkbox(&mut b.fill, "Crop to fill");
+                ui.checkbox(&mut b.fill, "Заполнить с обрезкой");
                 if b.fill {
-                    ui.add(egui::Slider::new(&mut b.zoom, 1.0..=8.).text("Zoom"));
-                    ui.add(egui::Slider::new(&mut b.pan[0], 0.0..=1.).text("Pan X"));
-                    ui.add(egui::Slider::new(&mut b.pan[1], 0.0..=1.).text("Pan Y"));
+                    ui.add(egui::Slider::new(&mut b.zoom, 1.0..=8.).text("Масштаб"));
+                    ui.add(egui::Slider::new(&mut b.pan[0], 0.0..=1.).text("Сдвиг X"));
+                    ui.add(egui::Slider::new(&mut b.pan[1], 0.0..=1.).text("Сдвиг Y"));
                 }
                 return;
             }
             Scale => {
-                ui.small("Map block");
+                ui.small("Блок карты");
                 for (n, id) in maps {
-                    ui.selectable_value(&mut b.source, Some(id), format!("View {n}"));
+                    ui.selectable_value(&mut b.source, Some(id), format!("Вид {n}"));
                 }
             }
             North => {
-                ui.small("North up");
+                ui.small("Север вверху");
             }
             k => {
                 ui.small(match k {
-                    Table => "One row per line · separate cells with ;",
-                    Chart => "Label;value · one bar per line",
-                    Legend => "Label;hex color · one item per line",
-                    _ => "Text",
+                    Table => "Каждая строка отдельно · разделитель ячеек — точка с запятой",
+                    Chart => "Подпись;значение · один столбец на строку",
+                    Legend => "Подпись;цвет HEX · один элемент на строку",
+                    _ => "Текст",
                 });
                 ui.add(
                     egui::TextEdit::multiline(&mut b.text)
@@ -604,7 +610,7 @@ impl Editor {
                 );
                 if k == Text {
                     ui.horizontal(|ui| {
-                        for (j, label) in ["Left", "Center", "Right"].iter().enumerate() {
+                        for (j, label) in ["Слева", "По центру", "Справа"].iter().enumerate() {
                             ui.selectable_value(&mut b.align, j as u8, *label);
                         }
                     });
@@ -617,7 +623,7 @@ impl Editor {
                 ui.add(
                     egui::DragValue::new(&mut b.pt)
                         .range(4.0..=240.)
-                        .suffix(" pt"),
+                        .suffix(" пт"),
                 );
             }
         });

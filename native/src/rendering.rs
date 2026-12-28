@@ -254,29 +254,29 @@ impl Studio {
             }
         }
         if ui
-            .selectable_label(orbit.top || atlas.map(), "Top")
+            .selectable_label(orbit.top || atlas.map(), "Сверху")
             .clicked()
         {
             orbit.top = true;
         }
         ui.menu_button(
             if self.parallel && !orbit.top && !atlas.map() {
-                "Axon •"
+                "Аксо •"
             } else {
-                "Axon"
+                "Аксо"
             },
             |ui| {
                 for (name, angle) in [
                     ("30°", 30_f32),
                     ("45°", 45.),
                     ("60°", 60.),
-                    ("Isometric", 35.26439),
+                    ("Изометрия", 35.26439),
                 ] {
                     if ui.button(name).clicked() {
                         self.parallel = true;
                         orbit.top = false;
                         orbit.pitch = angle.to_radians();
-                        if name == "Isometric" {
+                        if name == "Изометрия" {
                             orbit.yaw = std::f32::consts::FRAC_PI_4;
                         }
                         if atlas.map() {
@@ -287,15 +287,15 @@ impl Studio {
                 }
             },
         );
-        ui.menu_button("Render", |ui| {
+        ui.menu_button("Рендер", |ui| {
             ui.set_min_width(245.);
-            ui.add(egui::Slider::new(&mut self.ink, 0.0..=0.85).text("Outlines"));
-            ui.add(egui::Slider::new(&mut self.occlusion, 0.0..=1.5).text("Ambient occlusion"));
-            ui.add(egui::Slider::new(&mut self.contact, 0.0..=0.8).text("Contact shadows"));
-            ui.add(egui::Slider::new(&mut self.haze, 0.0..=1.).text("Aerial perspective"));
-            ui.add(egui::Slider::new(&mut self.exposure, -2.0..=2.).text("Exposure · EV"));
-            ui.checkbox(&mut self.shadows, "Sun shadows");
-            if ui.button("Reset lighting and ink").clicked() {
+            ui.add(egui::Slider::new(&mut self.ink, 0.0..=0.85).text("Контуры"));
+            ui.add(egui::Slider::new(&mut self.occlusion, 0.0..=1.5).text("Фоновое затенение"));
+            ui.add(egui::Slider::new(&mut self.contact, 0.0..=0.8).text("Контактные тени"));
+            ui.add(egui::Slider::new(&mut self.haze, 0.0..=1.).text("Воздушная перспектива"));
+            ui.add(egui::Slider::new(&mut self.exposure, -2.0..=2.).text("Экспозиция · EV"));
+            ui.checkbox(&mut self.shadows, "Тени солнца");
+            if ui.button("Сбросить свет и контуры").clicked() {
                 *self = Self {
                     parallel: self.parallel,
                     ..default()

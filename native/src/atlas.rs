@@ -20,9 +20,9 @@ pub enum Scale {
 impl Scale {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Street => "Street",
-            Self::District => "District",
-            Self::Plan => "Master plan",
+            Self::Street => "Улица",
+            Self::District => "Район",
+            Self::Plan => "Мастер-план",
         }
     }
     fn next(self, mpp: f32) -> Self {
@@ -89,7 +89,7 @@ impl MapTransition {
         p.text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
-            "Preparing 3D…",
+            "Подготовка 3D…",
             egui::FontId::proportional(13.),
             Ink::WHITE,
         );
@@ -172,19 +172,19 @@ impl Atlas {
     }
     pub fn controls(&mut self, ui: &mut egui::Ui) {
         let label = self.locked.map_or_else(
-            || format!("Auto · {}", self.scale.label()),
+            || format!("Авто · {}", self.scale.label()),
             |s| s.label().into(),
         );
         egui::ComboBox::from_id_salt("drawing_scale")
             .selected_text(label)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.locked, None, "Auto by zoom");
+                ui.selectable_value(&mut self.locked, None, "По масштабу");
                 for s in [Scale::Street, Scale::District, Scale::Plan] {
                     ui.selectable_value(&mut self.locked, Some(s), s.label());
                 }
             })
             .response
-            .on_hover_text("Lock a drawing style or switch automatically with zoom");
+            .on_hover_text("Закрепить стиль или менять его по масштабу");
     }
     pub fn update(&mut self, distance: f32, height: f32, editing_terrain: bool) {
         self.scale = if editing_terrain {
@@ -465,7 +465,7 @@ impl Atlas {
             }
         }
         if theme == Theme::Figure && visible(4) {
-            rows.push(("Buildings", INK));
+            rows.push(("Здания", INK));
         }
         if visible(1) {
             if !plan.stops.is_empty()
@@ -473,12 +473,12 @@ impl Atlas {
                 && theme != Theme::Figure
                 && !self.access.open
             {
-                rows.push(("Transit stop", ACCENT));
+                rows.push(("Остановка ОТ", ACCENT));
             }
         }
         if visible(1) {
             rows.push((
-                "Road network",
+                "Дорожная сеть",
                 if theme == Theme::Figure {
                     Ink::from_gray(211)
                 } else if analysis {
@@ -627,7 +627,7 @@ impl Atlas {
         paint.text(
             start + egui::vec2(12., 10.),
             egui::Align2::LEFT_TOP,
-            if self.desk==Desk::Territory {"TERRITORY".into()}else if transport{"TRANSPORT".into()}else{theme.title().to_uppercase()},
+            if self.desk==Desk::Territory {"ТЕРРИТОРИЯ".into()}else if transport{"ТРАНСПОРТ".into()}else{theme.title().to_uppercase()},
             font.clone(),
             INK,
         );
@@ -651,7 +651,7 @@ impl Atlas {
         paint.text(
             origin - egui::vec2(0., 3.),
             egui::Align2::LEFT_BOTTOM,
-            if m>=1000. {format!("{} km",m/1000.)}else{format!("{m} m")},
+            if m>=1000. {format!("{} км",m/1000.)}else{format!("{m} м")},
             font,
             INK,
         );
@@ -731,7 +731,7 @@ pub fn seed_atlas(plan: &mut Planning, streets: &mut StreetEditor) {
     let mut add = |points: Vec<Vec2>, class: RoadClass| {
         roads.push(Street {
             id: new_id(),
-            name: format!("Avenue {}", roads.len() + 1),
+            name: format!("Проспект {}", roads.len() + 1),
             points,
             layer: 0,
             profile: Profile {
@@ -788,12 +788,12 @@ pub fn seed_atlas(plan: &mut Planning, streets: &mut StreetEditor) {
             };
             spec.tree_spacing = 17.;
             spec.caption = match (i, j) {
-                (1, -1) => "Central Park",
-                (-1, 0) => "Civic Hall",
-                (-3, -1) => "West Court",
-                (2, 1) => "East Market",
-                (-3, 1) => "Foundry",
-                (0, -1) => "Gallery",
+                (1, -1) => "Центральный парк",
+                (-1, 0) => "Ратуша",
+                (-3, -1) => "Западный двор",
+                (2, 1) => "Восточный рынок",
+                (-3, 1) => "Литейная",
+                (0, -1) => "Галерея",
                 _ => "",
             }
             .into();

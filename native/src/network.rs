@@ -457,7 +457,7 @@ impl NetworkGraph {
         use bevy_egui::egui;
         let old_mode=self.mode;
         ui.horizontal_wrapped(|ui|{
-            for (i,label) in ["Drive","Cycle","Rail"].iter().enumerate(){
+            for (i,label) in ["Авто","Вело","Ж/д"].iter().enumerate(){
                 ui.selectable_value(&mut self.mode,i,*label);
             }
         });
@@ -465,14 +465,14 @@ impl NetworkGraph {
             self.pending=None;self.picking=None;self.miss=false;
             self.anchors=[None;2]; self.route=None; self.matches=None; self.reach.clear();
         }
-        ui.small(["Free flow · posted speeds or 40 km/h on roads, 15 on access links and decks",
-            "Dedicated cycle tracks · 16 km/h · follows corridor direction",
-            "Rail and tram corridors · 50 km/h · no waiting time"][self.mode]);
-        ui.small("Full network · choose A (blue) for reach, B (red) for a route. Green = reachable links. Orange = route.");
+        ui.small(["Свободное движение · заданная скорость или 40 км/ч на дорогах и 15 на проездах и сооружениях",
+            "Велодорожки · 16 км/ч по направлению движения",
+            "Ж/д и трамвай · 50 км/ч без ожидания"][self.mode]);
+        ui.small("Вся сеть · А (синяя) для охвата, Б (красная) для маршрута. Зелёный — доступные связи, оранжевый — путь.");
         let old=self.anchors;
         if let Some((slot,v))=self.pending.take(){self.anchors[slot]=Some(v);}
         ui.horizontal_wrapped(|ui|{
-            for (i,label) in ["Pick A","Pick B"].iter().enumerate(){
+            for (i,label) in ["Выбрать А","Выбрать Б"].iter().enumerate(){
                 if ui.selectable_label(self.picking==Some(i),*label).clicked(){
                     self.picking=if self.picking==Some(i){None}else{Some(i)};
                     self.miss=false;
@@ -480,18 +480,18 @@ impl NetworkGraph {
             }
         });
         if self.picking.is_some(){
-            ui.small(if self.miss{"No compatible node within 30 m. Try a junction or endpoint."}
-                else{"Click near a junction or endpoint · Esc cancels"});
+            ui.small(if self.miss{"В радиусе 30 м нет узлов. Выберите перекрёсток или конец дороги."}
+                else{"Щёлкните у узла или конца · Esc отменяет"});
         }
-        let time_changed=ui.add(egui::Slider::new(&mut self.minutes,0..=60).text("Reach · min")).changed();
+        let time_changed=ui.add(egui::Slider::new(&mut self.minutes,0..=60).text("Охват, мин")).changed();
         ui.horizontal_wrapped(|ui|{
             for (i,key) in ["A","B"].iter().enumerate(){
                 ui.label(format!("{key} · {}",self.anchors[i].map_or("—".into(),|x|x.to_string())));
             }
-            if ui.button("Swap").clicked(){self.anchors.swap(0,1);}
-            if ui.button("Clear").clicked(){self.anchors=[None;2];self.picking=None;}
+            if ui.button("Поменять").clicked(){self.anchors.swap(0,1);}
+            if ui.button("Очистить").clicked(){self.anchors=[None;2];self.picking=None;}
         });
-        let changed=ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Street name or node number")).changed();
+        let changed=ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Улица или номер узла")).changed();
         if changed || self.matches.is_none(){
             let filter=self.query.trim().to_lowercase();
             let number=filter.parse::<usize>().ok();
@@ -503,7 +503,7 @@ impl NetworkGraph {
                 if !self.eligible(i){continue}
                 let name=match edge.street {
                     Some(r)=>if let Some(&name)=names.get(&r.id){name}else{continue},
-                    None=>self.deck_names.get(&i).copied().unwrap_or("Access"),
+                    None=>self.deck_names.get(&i).copied().unwrap_or("Доступ"),
                 };
                 let hit=filter.is_empty() || name.to_lowercase().contains(&filter);
                 for v in [edge.start,edge.end] {
@@ -524,8 +524,8 @@ impl NetworkGraph {
                     ui.label(label.as_str());
                 });
             }
-            if rows.len()>80 {ui.small("First 80 matches · refine search");}
-            if rows.is_empty(){ui.small("No compatible nodes found");}
+            if rows.len()>80 {ui.small("Первые 80 результатов · уточните запрос");}
+            if rows.is_empty(){ui.small("Нет подходящих узлов");}
         });
         if time_changed || old[0]!=self.anchors[0] {
             self.reach.clear();
@@ -537,21 +537,21 @@ impl NetworkGraph {
                 self.reach=lines;
             }
         }
-        if self.minutes>0 && self.anchors[0].is_some() && self.reach.is_empty(){ui.label("No outgoing links in this mode.");}
+        if self.minutes>0 && self.anchors[0].is_some() && self.reach.is_empty(){ui.label("Для этого вида нет выезда.");}
         if old!=self.anchors {
             self.route=match self.anchors {[Some(a),Some(b)]=>self.drive(streets,a,b),_=>None};
             self.itinerary.clear();
             if let Some((_,_,path))=&self.route {
                 let names:HashMap<_,_>=streets.streets.iter().map(|s|(s.id,s.name.as_str())).collect();
-                let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or_else(||self.deck_names.get(&i).copied().unwrap_or("Access"))).collect::<Vec<_>>();
+                let mut steps=path.iter().map(|&i|self.edges[i].street.and_then(|r|names.get(&r.id).copied()).unwrap_or_else(||self.deck_names.get(&i).copied().unwrap_or("Доступ"))).collect::<Vec<_>>();
                 steps.dedup();
                 self.itinerary=steps.join(" → ");
             }
         }
         if let Some((distance,time,_))=&self.route {
-            ui.strong(format!("{distance:.0} m · {:.1} min",time/60.));
+            ui.strong(format!("{distance:.0} м · {:.1} мин",time/60.));
             ui.label(self.itinerary.as_str());
-        }else if self.anchors.iter().all(Option::is_some){ui.label("No route found under current rules");}
+        }else if self.anchors.iter().all(Option::is_some){ui.label("Маршрут по текущим правилам не найден");}
     }
 }
 

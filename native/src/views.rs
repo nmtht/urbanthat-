@@ -57,7 +57,7 @@ impl Book {
                 || v.name.trim().is_empty()
                 || (v.mode != Mode::Live && v.image.is_empty())
             {
-                return Err("Invalid project view".into());
+                return Err("Некорректный вид проекта".into());
             }
         }
         Ok(())
@@ -118,6 +118,9 @@ pub struct Panel {
     revision: u32,
     check: Option<std::time::Instant>,
 }
+impl Mode{
+    fn title(self)->&'static str{match self{Self::Live=>"Текущий",Self::Manual=>"Ручной",Self::Frozen=>"Фиксированный"}}
+}
 impl Panel {
     // Capture one clean viewport without the toolbar, inspectors or library.
     pub fn capture(&mut self, c: &mut Commands, state: &mut ImportState) -> bool {
@@ -158,12 +161,12 @@ impl Panel {
                 Ok(data) if v.project == state.views.project => {
                     v.image = data;
                     state.views.put(v);
-                    self.message = "Frame saved".into()
+                    self.message = "Кадр сохранён".into()
                 }
                 Err(mpsc::TryRecvError::Empty) if start.elapsed().as_secs() < 60 => {
                     self.waiting = Some((v, rx, start))
                 }
-                _ => self.message = "Capture cancelled or failed. Try again.".into(),
+                _ => self.message = "Захват отменён или не удался. Повторите.".into(),
             }
         }
         false
@@ -175,14 +178,14 @@ impl Panel {
             .and_then(|b| image::load_from_memory(&b).ok())
             .map(|im| im.to_rgb8())
         else {
-            self.message = "Unreadable frame".into();
+            self.message = "Кадр не читается".into();
             return;
         };
         let im =
             egui::ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], rgb.as_raw());
         self.preview = Some((
             v.name.clone(),
-            ctx.load_texture("View frame", im, default()),
+            ctx.load_texture("Рамка вида", im, default()),
         ));
     }
     fn revision(&mut self, state: &ImportState, r: &StreetEditor, p: &Planning) -> u32 {
@@ -240,28 +243,28 @@ impl Panel {
         let mut recall = None;
         let mut save = None;
         let mut remove = None;
-        egui::Window::new("Views")
+        egui::Window::new("Виды")
             .open(&mut open)
             .default_width(345.)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("View name"));
+                ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("Название вида"));
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.scenario).hint_text("Scenario · optional"),
+                    egui::TextEdit::singleline(&mut self.scenario).hint_text("Сценарий · необязательно"),
                 );
                 ui.horizontal(|ui| {
                     for mode in [Mode::Live, Mode::Manual, Mode::Frozen] {
-                        ui.selectable_value(&mut self.mode, mode, format!("{mode:?}"));
+                        ui.selectable_value(&mut self.mode, mode, mode.title());
                     }
                 });
                 ui.small(match self.mode {
-                    Mode::Live => "Saved framing with current geometry",
-                    Mode::Manual => "Keep a frame until you update it",
-                    Mode::Frozen => "Lock the captured frame and settings",
+                    Mode::Live => "Камера с текущей геометрией",
+                    Mode::Manual => "Кадр сохраняется до обновления",
+                    Mode::Frozen => "Зафиксировать кадр и настройки",
                 });
                 let loading = a.map() && a.browser.loading_view();
                 if loading {
-                    ui.small("Waiting for map geometry…");
+                    ui.small("Ожидание геометрии карты…");
                 }
                 let ready = self.waiting.is_none()
                     && a.desk != Desk::Analytics
@@ -269,7 +272,7 @@ impl Panel {
                 if ui
                     .add_enabled(
                         ready && !self.name.trim().is_empty(),
-                        egui::Button::new("+ Save current view"),
+                        egui::Button::new("+ Сохранить текущий вид"),
                     )
                     .clicked()
                 {
@@ -284,12 +287,12 @@ impl Panel {
                     ui.spinner();
                 }
                 if a.desk == Desk::Analytics {
-                    ui.small("Switch to a map or scene to capture.");
+                    ui.small("Откройте карту или сцену для захвата.");
                 }
                 ui.small(&self.message);
                 ui.separator();
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.search).hint_text("Find view or scenario"),
+                    egui::TextEdit::singleline(&mut self.search).hint_text("Найти вид или сценарий"),
                 );
                 let query = self.search.trim().to_lowercase();
                 for v in &mut state.views.entries {
@@ -304,52 +307,52 @@ impl Panel {
                         ui.separator();
                         ui.strong(&v.name);
                         ui.small(format!(
-                            "{:?} · {:?} · {} × {}  {}",
-                            v.desk, v.mode, v.frame[0], v.frame[1], v.scenario
+                            "{} · {} · {} × {}  {}",
+                            v.desk.title(), v.mode.title(), v.frame[0], v.frame[1], v.scenario
                         ));
                         if v.scale == Scale::Plan {
-                            ui.small(format!("{:.2} m/px", v.camera.distance * 0.83 / v.frame[1]));
+                            ui.small(format!("{:.2} м/пикс.", v.camera.distance * 0.83 / v.frame[1]));
                         }
                         if !linked {
                             ui.colored_label(
                                 egui::Color32::DARK_RED,
-                                "Missing or different atlas / origin",
+                                "Другой атлас или начало координат",
                             );
                         } else if v.mode == Mode::Manual && v.revision != self.revision {
-                            ui.colored_label(egui::Color32::DARK_RED, "Outdated · model changed");
+                            ui.colored_label(egui::Color32::DARK_RED, "Модель изменилась");
                         }
                         ui.horizontal_wrapped(|ui| {
                             if ui
-                                .add_enabled(linked, egui::Button::new("Recall"))
-                                .on_hover_text("Apply to current model")
+                                .add_enabled(linked, egui::Button::new("Вызвать"))
+                                .on_hover_text("Применить к модели")
                                 .clicked()
                             {
                                 recall = Some(v.clone());
                             }
-                            if v.mode != Mode::Live && ui.button("Frame").clicked() {
+                            if v.mode != Mode::Live && ui.button("Кадр").clicked() {
                                 self.preview(ctx, v);
                             }
                             if v.mode != Mode::Frozen
                                 && ui
                                     .add_enabled(
                                         ready && (!loading || v.mode == Mode::Live),
-                                        egui::Button::new("Update"),
+                                        egui::Button::new("Обновить"),
                                     )
-                                    .on_hover_text("Replace with current view")
+                                    .on_hover_text("Заменить текущим видом")
                                     .clicked()
                             {
                                 save = Some((v.id, v.name.clone(), v.scenario.clone(), v.mode));
                             }
-                            ui.menu_button("More", |ui| {
-                                ui.label("Name");
+                            ui.menu_button("Ещё", |ui| {
+                                ui.label("Название");
                                 let old = v.name.clone();
                                 ui.text_edit_singleline(&mut v.name);
                                 if v.name.trim().is_empty() {
                                     v.name = old;
                                 }
-                                ui.label("Scenario");
+                                ui.label("Сценарий");
                                 ui.text_edit_singleline(&mut v.scenario);
-                                if ui.button("Delete view").clicked() {
+                                if ui.button("Удалить вид").clicked() {
                                     remove = Some(v.id);
                                     ui.close_menu();
                                 }
@@ -647,7 +650,7 @@ impl Panel{
         if state.views.project==0{state.views.project=new_id();}
         let id=new_id();
         self.next=Some(View{
-            id,name:format!("{name} · {:04}",id%10000),scenario:"Album renders".into(),mode:Mode::Frozen,
+            id,name:format!("{name} · {:04}",id%10000),scenario:"Виды альбома".into(),mode:Mode::Frozen,
             project:state.views.project,desk:Desk::Architecture,camera:o.clone(),
             frame:[4096.,2482.],scale:a.scale,studio:s.clone(),environment:e.clone(),
             hour:r.hour,gain:r.night_gain,layers:p.layer_mask,style:a.style.clone(),gis:state.link.presentation(),

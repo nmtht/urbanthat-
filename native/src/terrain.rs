@@ -89,7 +89,7 @@ impl HeightGrid {
             let hollow=9.*(-((x+120.).powi(2)+(y-60.).powi(2))/22_000.).exp();
             Some(hill-hollow+x*0.012+3.*(y/110.).sin())
         })).collect();
-        Self{label:"Starter terrain".into(),size,corner:[-512.,512.],step:[8.,8.],coordinates:Coordinates::Local,datum:0.,samples}
+        Self{label:"Исходный рельеф".into(),size,corner:[-512.,512.],step:[8.,8.],coordinates:Coordinates::Local,datum:0.,samples}
     }
 
     fn mesh(&self,origin:Option<[f64;2]>)->Mesh {
@@ -184,10 +184,10 @@ fn read_geotiff(path:&str,local_spacing:Option<f64>)->Result<HeightGrid,String>{
     let (width,height)=decoder.dimensions().map_err(|e|e.to_string())?;
     let (width,height)=(width as usize,height as usize);
     if width<2||height<2||width.checked_mul(height).is_none_or(|n|n>8_000_000){
-        return Err("Use a DEM tile between 2 × 2 and 8 million pixels.".into());
+        return Err("Размер ЦМР от 2 × 2 до 8 млн пикселей.".into());
     }
     if !matches!(decoder.colortype().map_err(|e|e.to_string())?,ColorType::Gray(_)){
-        return Err("Choose a single-band elevation raster, such as a DEM GeoTIFF.".into());
+        return Err("Выберите одноканальный растр высот, например GeoTIFF.".into());
     }
     let nodata=decoder.get_tag_ascii_string(Tag::GdalNodata).ok()
         .and_then(|v|v.trim().trim_end_matches('\0').parse::<f64>().ok());
@@ -195,19 +195,19 @@ fn read_geotiff(path:&str,local_spacing:Option<f64>)->Result<HeightGrid,String>{
         (Coordinates::Local,[-pixel*(width-1) as f64/2.,pixel*(height-1) as f64/2.],[pixel,pixel])
     } else {
         if decoder.find_tag(Tag::ModelTransformationTag).map_err(|e|e.to_string())?.is_some(){
-            return Err("Rotated GeoTIFF grids require a north-up export.".into());
+            return Err("Поверните сетку GeoTIFF севером вверх.".into());
         }
-        let keys=decoder.get_tag_u16_vec(Tag::GeoKeyDirectoryTag).map_err(|_|"GeoTIFF CRS missing. Use local placement or export with a supported CRS.".to_owned())?;
+        let keys=decoder.get_tag_u16_vec(Tag::GeoKeyDirectoryTag).map_err(|_|"В GeoTIFF нет системы координат. Выберите локальную привязку или другой экспорт.".to_owned())?;
         let key=|id|keys.get(4..).unwrap_or_default().chunks_exact(4)
             .find(|row|row[0]==id&&row[1]==0&&row[2]==1).map(|row|row[3]);
         let coordinates=match (key(3072),key(2048),key(1024)){
             (Some(3857),_,_)=>Coordinates::Mercator,
             (None,Some(4326),Some(2)|None)=>Coordinates::Geographic,
-            _=>return Err("Automatic alignment supports EPSG:4326 and EPSG:3857. Use local placement for other rasters.".into()),
+            _=>return Err("Автопривязка для EPSG:4326 и EPSG:3857. Для остальных выберите локальную.".into()),
         };
-        let scale=decoder.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(|_|"Missing GeoTIFF pixel scale".to_owned())?;
-        let tie=decoder.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(|_|"Missing GeoTIFF tie point".to_owned())?;
-        if scale.len()<2||tie.len()!=6{return Err("Unsupported GeoTIFF transform".into());}
+        let scale=decoder.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(|_|"Нет масштаба пикселя GeoTIFF".to_owned())?;
+        let tie=decoder.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(|_|"Нет точки привязки GeoTIFF".to_owned())?;
+        if scale.len()<2||tie.len()!=6{return Err("Преобразование GeoTIFF не поддерживается".into());}
         let shift=if key(1025)==Some(2){0.}else{0.5};
         (coordinates,[tie[3]+(shift-tie[0])*scale[0],tie[4]-(shift-tie[1])*scale[1]],[scale[0],scale[1]])
     };
@@ -218,9 +218,9 @@ fn read_geotiff(path:&str,local_spacing:Option<f64>)->Result<HeightGrid,String>{
         DecodingResult::U32(v)=>values!(v),DecodingResult::I8(v)=>values!(v),
         DecodingResult::I16(v)=>values!(v),DecodingResult::I32(v)=>values!(v),
         DecodingResult::F32(v)=>values!(v),DecodingResult::F64(v)=>v,
-        _=>return Err("Unsupported elevation pixel type".into()),
+        _=>return Err("Тип высот не поддерживается".into()),
     };
-    if values.len()!=width*height{return Err("Expected one elevation per pixel".into());}
+    if values.len()!=width*height{return Err("Нужна одна отметка на пиксель".into());}
     let present=|v:f64|v.is_finite()&&v.abs()<1_000_000.&&nodata!=Some(v);
     let mut samples=Vec::new();
     let size=[width.min(MAX_SIDE),height.min(MAX_SIDE)];
@@ -235,11 +235,11 @@ fn read_geotiff(path:&str,local_spacing:Option<f64>)->Result<HeightGrid,String>{
             (i.saturating_sub(dx)..=(i+dx).min(width-1)).all(|col|present(values[row*width+col])));
         samples.push((complete&&present(value)).then_some(value as f32));
     }}
-    let Some(datum)=samples[size[0]*(size[1]/2)+size[0]/2].or_else(||samples.iter().find_map(|s|*s)) else {return Err("No valid elevations in this raster".into());};
+    let Some(datum)=samples[size[0]*(size[1]/2)+size[0]/2].or_else(||samples.iter().find_map(|s|*s)) else {return Err("В растре нет корректных отметок".into());};
     samples.iter_mut().flatten().for_each(|height|*height-=datum);
     let grid=HeightGrid{label:std::path::Path::new(path).file_name().map_or_else(||"GeoTIFF".into(),|n|n.to_string_lossy().into_owned()),size,corner,step:[pixel[0]*ratio[0],pixel[1]*ratio[1]],coordinates,datum,samples};
     if !grid.valid()||grid.anchor().is_some_and(|[lat,lon]|lat.abs()>85.||lon.abs()>180.){
-        return Err("Invalid raster coordinates or pixel spacing".into());
+        return Err("Проверьте координаты и шаг растра".into());
     }
     Ok(grid)
 }
@@ -345,7 +345,7 @@ pub fn terrain_section_input(
                 let origin=import.origin;
                 let count=brush.apply(import.terrain.grid.as_mut().unwrap(),origin,center);
                 if count>0{import.terrain_revision=import.terrain_revision.wrapping_add(1);}
-                import.terrain_editor.status=if count==0{"No change · check radius and target".into()}else{format!("{count} elevations adjusted")};
+                import.terrain_editor.status=if count==0{"Нет изменений · проверьте радиус и цель".into()}else{format!("Изменено отметок {count}")};
             }
         }
         return;
@@ -355,9 +355,9 @@ pub fn terrain_section_input(
     if let Some(point)=hit{
         if editor.section.first().is_none_or(|p|point.distance(*p)>0.5){editor.section.push(point);}
         editor.picking=editor.section.len()<2;
-        editor.status=if editor.picking{"Click the second section point.".into()}else{"Terrain section ready.".into()};
+        editor.status=if editor.picking{"Укажите вторую точку разреза.".into()}else{"Разрез готов.".into()};
     }else{
-        editor.status="Click a visible point within the terrain coverage.".into();
+        editor.status="Укажите точку в пределах рельефа.".into();
     }
 }
 
@@ -386,7 +386,7 @@ fn profile_plot(ui:&mut egui::Ui,ground:&[Option<f32>],profile:Option<&[GradePoi
     for y in ground.iter().flatten().copied().chain(profile.into_iter().flatten().map(|p|p.height)){
         lo=lo.min(y);hi=hi.max(y);
     }
-    if !lo.is_finite(){ui.label("No terrain coverage along this street.");return;}
+    if !lo.is_finite(){ui.label("Нет рельефа вдоль улицы.");return;}
     let pad=((hi-lo)*0.1).max(0.5);
     lo-=pad;hi+=pad;
     let at=|f:f32,y:f32|egui::pos2(rect.left()+rect.width()*f,rect.bottom()-(y-lo)/(hi-lo)*rect.height());
@@ -407,13 +407,13 @@ fn profile_plot(ui:&mut egui::Ui,ground:&[Option<f32>],profile:Option<&[GradePoi
         for w in grade.windows(2){paint.line_segment([at(w[0].fraction,w[0].height),at(w[1].fraction,w[1].height)],egui::Stroke::new(1.9_f32,design_color));}
         for p in grade{paint.circle_filled(at(p.fraction,p.height),3.,design_color);}
     }
-    ui.small(format!("0–{length:.0} m along the axis · elevations {:.1} to {:.1} m",lo+datum,hi+datum));
-    ui.horizontal_wrapped(|ui|{ui.colored_label(land,"Existing ground");ui.colored_label(design_color,"Design grade");});
+    ui.small(format!("0–{length:.0} м по оси · отметки от {:.1} до {:.1} м",lo+datum,hi+datum));
+    ui.horizontal_wrapped(|ui|{ui.colored_label(land,"Существующий рельеф");ui.colored_label(design_color,"Проектный профиль");});
 }
 
 pub fn poll_terrain(import:&mut ImportState,orbit:&mut Orbit){
     let completed=import.terrain_editor.receiver.as_ref().and_then(|r|match r.lock().ok()?.try_recv(){
-        Ok(result)=>Some(result),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Terrain import stopped".into())),Err(mpsc::TryRecvError::Empty)=>None
+        Ok(result)=>Some(result),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Импорт рельефа остановлен".into())),Err(mpsc::TryRecvError::Empty)=>None
     });
     if let Some(result)=completed{
         import.terrain_editor.receiver=None;
@@ -434,7 +434,7 @@ pub fn poll_terrain(import:&mut ImportState,orbit:&mut Orbit){
                 import.terrain_editor.section.clear();
                 import.terrain_editor.picking=false;
                 import.terrain_revision=import.terrain_revision.wrapping_add(1);
-                import.terrain_editor.status="Elevation model loaded".into();
+                import.terrain_editor.status="Модель высот загружена".into();
             }
             Err(error)=>import.terrain_editor.status=error,
         }
@@ -446,37 +446,37 @@ pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEd
     let terrain=&mut import.terrain;
     let origin=import.origin;
     ui.push_id("terrain_editor",|ui|{
-        ui.heading("Elevation model");
+        ui.heading("Модель высот");
         if let Some(grid)=&terrain.grid {
-            ui.label(format!("{} · {} × {} elevation samples",grid.label,grid.size[0],grid.size[1]));
-            ui.small(format!("Scene zero corresponds to {:.2} m in the raster. The vertical datum is supplied by the source.",grid.datum));
-        }else{ui.label("Flat ground · 0 m");}
+            ui.label(format!("{} · сетка высот {} × {}",grid.label,grid.size[0],grid.size[1]));
+            ui.small(format!("Нулю сцены соответствует {:.2} м растра. Система высот задана источником.",grid.datum));
+        }else{ui.label("Плоский рельеф · 0 м");}
         let idle=editor.receiver.is_none();
         ui.add_enabled_ui(idle,|ui|{
             ui.horizontal_wrapped(|ui|{
-                if ui.button("Load starter terrain").clicked(){
+                if ui.button("Загрузить пример рельефа").clicked(){
                     let mut demo=HeightGrid::demo();
                     demo.datum=terrain.reference.unwrap_or(0.);
                     terrain.grid=Some(demo);editor.section.clear();editor.picking=false;
                     import.terrain_revision=import.terrain_revision.wrapping_add(1);
                     orbit.target=Vec3::ZERO;orbit.distance=740.;
                 }
-                if ui.button("Use flat ground").clicked(){
+                if ui.button("Плоский рельеф").clicked(){
                     terrain.grid=None;editor.section.clear();editor.picking=false;import.terrain_revision=import.terrain_revision.wrapping_add(1);
                 }
             });
-            ui.text_edit_singleline(&mut editor.file).on_hover_text("Path to a local DEM GeoTIFF");
-            ui.checkbox(&mut editor.local,"Place in local coordinates");
+            ui.text_edit_singleline(&mut editor.file).on_hover_text("Путь к ЦМР GeoTIFF");
+            ui.checkbox(&mut editor.local,"Локальная привязка");
             if editor.local{
                 if editor.spacing<=0.{editor.spacing=5.;}
-                ui.add(egui::DragValue::new(&mut editor.spacing).range(0.1..=1000.).suffix(" m/pixel"));
+                ui.add(egui::DragValue::new(&mut editor.spacing).range(0.1..=1000.).suffix(" м/пикс."));
             }
-            if ui.add_enabled(!editor.file.trim().is_empty(),egui::Button::new("Import DEM GeoTIFF…")).clicked(){
+            if ui.add_enabled(!editor.file.trim().is_empty(),egui::Button::new("Импорт ЦМР GeoTIFF…")).clicked(){
                 let path=editor.file.trim().to_owned();
                 let spacing=editor.local.then_some(editor.spacing);
                 let (tx,rx)=mpsc::channel();
                 std::thread::spawn(move||{let _=tx.send(read_geotiff(&path,spacing));});
-                editor.receiver=Some(Mutex::new(rx));editor.status="Reading elevations…".into();
+                editor.receiver=Some(Mutex::new(rx));editor.status="Чтение отметок…".into();
             }
         });
         if let Some(grid)=&terrain.grid{
@@ -486,30 +486,30 @@ pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEd
         }
         if !editor.status.is_empty(){ui.small(&editor.status);}
         ui.separator();
-        if ui.button("Draw terrain section…").clicked(){
-            editor.brush.mode=Mode::Off;editor.section.clear();editor.picking=true;editor.status="Click two points on the terrain. Esc cancels.".into();
+        if ui.button("Построить разрез…").clicked(){
+            editor.brush.mode=Mode::Off;editor.section.clear();editor.picking=true;editor.status="Укажите две точки рельефа. Esc отменяет.".into();
         }
         if editor.section.len()==2{
             let (a,b)=(editor.section[0],editor.section[1]);
             let datum=terrain.reference.unwrap_or(0.);
             let samples:Vec<_>=(0..=96).map(|i|terrain.height(a.lerp(b,i as f32/96.),origin)).collect();
-            egui::CollapsingHeader::new("Terrain section").default_open(true).show(ui,|ui|profile_plot(ui,&samples,None,datum,a.distance(b)));
-            if ui.small_button("Clear section").clicked(){editor.section.clear();}
+            egui::CollapsingHeader::new("Разрез рельефа").default_open(true).show(ui,|ui|profile_plot(ui,&samples,None,datum,a.distance(b)));
+            if ui.small_button("Убрать разрез").clicked(){editor.section.clear();}
         }
         ui.separator();
-        if streets.streets.is_empty()&&ui.button("Add sample street").clicked(){
+        if streets.streets.is_empty()&&ui.button("Добавить улицу-пример").clicked(){
             let grid=terrain.grid.as_ref();
             let axis=grid.map_or([Vec2::new(-220.,0.),Vec2::new(220.,0.)],|grid|{
                 let a=grid.world(0,0,origin);
                 let b=grid.world(grid.size[0]-1,grid.size[1]-1,origin);
                 [a.lerp(b,0.2),a.lerp(b,0.8)]
             });
-            streets.streets.push(Street{id:new_id(),name:"Terrain sample".into(),points:axis.to_vec(),profile:Profile::default(),layer:0});
+            streets.streets.push(Street{id:new_id(),name:"Пример рельефа".into(),points:axis.to_vec(),profile:Profile::default(),layer:0});
             streets.selected=Some(0);
             streets.dirty=true;
         }
         let Some(street)=streets.selected.and_then(|i|streets.streets.get(i)) else {
-            ui.label("Select a street to inspect the elevations along its axis.");return;
+            ui.label("Выберите улицу для просмотра отметок вдоль оси.");return;
         };
         let id=street.id;
         let length=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();
@@ -517,24 +517,24 @@ pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEd
         let datum=terrain.reference.unwrap_or(0.);
         ui.heading(&street.name);
         profile_plot(ui,&samples,terrain.grades.get(&id).map(Vec::as_slice),datum,length);
-        if samples.iter().any(Option::is_none){ui.small("Gaps in the green line indicate missing elevation data.");}
+        if samples.iter().any(Option::is_none){ui.small("Разрывы зелёной линии означают отсутствие данных.");}
         ui.horizontal_wrapped(|ui|{
-            if ui.add_enabled(samples.iter().all(Option::is_some),egui::Button::new("Start grade from terrain")).clicked(){
+            if ui.add_enabled(samples.iter().all(Option::is_some),egui::Button::new("Профиль по рельефу")).clicked(){
                 terrain.grades.insert(id,(0..=4).map(|i|GradePoint{fraction:i as f32/4.,height:samples[i*24].unwrap_or(0.)}).collect());
             }
-            if ui.button("Start level grade").clicked(){
+            if ui.button("Горизонтальный профиль").clicked(){
                 let height=samples.iter().flatten().next().copied().unwrap_or(0.);
                 terrain.grades.insert(id,vec![GradePoint{fraction:0.,height},GradePoint{fraction:1.,height}]);
             }
-            if ui.add_enabled(terrain.grades.contains_key(&id),egui::Button::new("Clear grade")).clicked(){terrain.grades.remove(&id);}
+            if ui.add_enabled(terrain.grades.contains_key(&id),egui::Button::new("Очистить профиль")).clicked(){terrain.grades.remove(&id);}
         });
         if let Some(grade)=terrain.grades.get_mut(&id){
-            ui.small("Orange previews the design. Applying it reshapes the ground under the street and adjacent slopes.");
+            ui.small("Оранжевый — проект. Применение меняет рельеф под улицей и откосы.");
             if let Some(grid)=terrain.grid.as_mut(){
-                if ui.button("Apply grade to terrain").clicked(){
+                if ui.button("Применить к рельефу").clicked(){
                     let count=sculpt::corridor(grid,origin,street,grade);
                     if count>0{import.terrain_revision=import.terrain_revision.wrapping_add(1);}
-                    editor.status=format!("{count} elevations adjusted along the street");
+                    editor.status=format!("Изменено отметок вдоль улицы {count}");
                 }
             }
             let mut remove=None;
@@ -547,19 +547,19 @@ pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEd
                     if interior&&lower<upper{
                         let mut percent=100.*p.fraction;
                         if ui.add(egui::DragValue::new(&mut percent).range(100.*lower..=100.*upper).suffix(" %")).changed(){p.fraction=percent/100.;}
-                    }else{ui.label(format!("{:.0} m",p.fraction*length));}
+                    }else{ui.label(format!("{:.0} м",p.fraction*length));}
                     let mut elevation=p.height+datum;
-                    if ui.add(egui::DragValue::new(&mut elevation).speed(0.1).fixed_decimals(2).suffix(" m")).changed(){p.height=elevation-datum;}
-                    if interior&&ui.small_button("Remove").clicked(){remove=Some(i);}
+                    if ui.add(egui::DragValue::new(&mut elevation).speed(0.1).fixed_decimals(2).suffix(" м")).changed(){p.height=elevation-datum;}
+                    if interior&&ui.small_button("Удалить").clicked(){remove=Some(i);}
 
                 }));
             }
             if let Some(i)=remove{grade.remove(i);}
             if length>0.01{
                 let steepest=grade.windows(2).map(|w|100.*(w[1].height-w[0].height).abs()/((w[1].fraction-w[0].fraction)*length)).fold(0.,f32::max);
-                ui.small(format!("Steepest design segment: {steepest:.1}%"));
+                ui.small(format!("Максимальный уклон {steepest:.1} %"));
             }
-            if grade.len()<24&&ui.button("Add grade point").clicked(){
+            if grade.len()<24&&ui.button("Добавить точку профиля").clicked(){
                 if let Some((i,w))=grade.windows(2).enumerate().max_by(|(_,a),(_,b)|(a[1].fraction-a[0].fraction).total_cmp(&(b[1].fraction-b[0].fraction))){
                     let point=GradePoint{fraction:(w[0].fraction+w[1].fraction)*0.5,height:(w[0].height+w[1].height)*0.5};
                     grade.insert(i+1,point);
@@ -697,15 +697,15 @@ fn blended_grade(samples:&[f32],amount:f32)->Vec<GradePoint>{
 pub fn grade_assistant(ui:&mut egui::Ui,import:&mut ImportState,street:&Street)->bool{
     if !import.terrain.has_grid() || street.layer!=0 || street.points.len()<2{return false}
     let mut tunnel=false;
-    ui.push_id(("grading",street.id),|ui|ui.collapsing("Terrain · straighten grade",|ui|{
+    ui.push_id(("grading",street.id),|ui|ui.collapsing("Выравнивание уклона",|ui|{
         let origin=import.origin;
         let Some(samples)=(0..=96).map(|i|import.terrain.height(station(&street.points,i as f32/96.),origin))
-            .collect::<Option<Vec<f32>>>() else {ui.label("Missing elevations along the street.");return};
+            .collect::<Option<Vec<f32>>>() else {ui.label("Нет отметок вдоль улицы.");return};
         let len:f32=street.points.windows(2).map(|w|w[0].distance(w[1])).sum();
         if len<1.{return}
         let key=ui.id().with(import.terrain_revision);
         let mut amount=ui.data(|d|d.get_temp::<f32>(key)).unwrap_or(0.);
-        if ui.add(egui::Slider::new(&mut amount,0.0..=100.).text("Straighten").suffix("%")).changed(){
+        if ui.add(egui::Slider::new(&mut amount,0.0..=100.).text("Выровнять").suffix("%")).changed(){
             ui.data_mut(|d|d.insert_temp(key,amount));
         }
         let grade=blended_grade(&samples,amount/100.);
@@ -718,9 +718,9 @@ pub fn grade_assistant(ui:&mut egui::Ui,import:&mut ImportState,street:&Street)-
         }
         let peak=grade.windows(2).map(|w|(w[1].height-w[0].height).abs()*1600./len).fold(0.,f32::max);
         let original=samples.windows(2).map(|w|(w[1]-w[0]).abs()*9600./len).fold(0.,f32::max);
-        ui.label(format!("Peak {original:.1}% → {peak:.1}% · max cut {cut:.1} m · fill {fill:.1} m"));
-        ui.small("Ends fixed. 100% gives constant slope. Applying reshapes nearby ground including crossings. Check the result on your DEM.");
-        if ui.add_enabled(amount>0.,egui::Button::new("Apply cut and fill")).clicked(){
+        ui.label(format!("Пик {original:.1} % → {peak:.1} % · срезка до {cut:.1} м · насыпь до {fill:.1} м"));
+        ui.small("Концы фиксированы. 100 % даёт постоянный уклон. Рельеф меняется и у пересечений. Проверьте ЦМР.");
+        if ui.add_enabled(amount>0.,egui::Button::new("Применить выемки и насыпи")).clicked(){
             if let Some(grid)=import.terrain.grid.as_mut(){
                 let count=sculpt::corridor(grid,origin,street,&grade);
                 if count>0{
@@ -728,16 +728,16 @@ pub fn grade_assistant(ui:&mut egui::Ui,import:&mut ImportState,street:&Street)-
                     import.terrain_revision=import.terrain_revision.wrapping_add(1);
                 }
                 ui.data_mut(|d|d.insert_temp(key.with("result"),count));
-                import.terrain_editor.status=format!("{count} terrain samples changed");
+                import.terrain_editor.status=format!("Изменено отметок {count}");
             }
         }
         if ui.data(|d|d.get_temp::<usize>(key.with("result")))==Some(0){
-            ui.label("No cells changed. Check DEM resolution.");
+            ui.label("Нет изменений. Проверьте разрешение ЦМР.");
         }
-        if cut>3. {ui.small("Deep cut. Compare a tunnel before removing terrain.");}
+        if cut>3. {ui.small("Глубокая выемка. Рассмотрите тоннель.");}
         if len>=10. {
-            ui.small("Tunnel replaces the straight street, keeps the surface intact and connects only at the two portals.");
-            tunnel=ui.button("Convert straight street to tunnel").clicked();
+            ui.small("Тоннель заменяет прямую улицу без правки поверхности. Связи только у порталов.");
+            tunnel=ui.button("Преобразовать улицу в тоннель").clicked();
         }
     }));
     tunnel

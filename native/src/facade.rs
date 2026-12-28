@@ -3,24 +3,24 @@ use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use std::collections::HashMap;
 
 pub const STYLES: [&str; 5] = [
-    "European masonry",
-    "Brick urban block",
-    "Modernist",
-    "Glass contemporary",
-    "Industrial / concrete",
+    "Европейская кладка",
+    "Кирпичный квартал",
+    "Модернизм",
+    "Современное стекло",
+    "Промышленный бетон",
 ];
-pub const VARIANTS: [&str; 3] = ["Window bays", "Tall glazing", "Service / solid"];
+pub const VARIANTS: [&str; 3] = ["Оконные проёмы", "Высокое остекление", "Глухой фасад"];
 pub const SYSTEMS: [(&str, [u8; 3], f32); 10] = [
-    ("Curtain wall · full glass", [121, 162, 183], 1.55),
-    ("Opal · matte polycarbonate", [213, 228, 224], 1.05),
-    ("Timber · slatted frame", [182, 145, 111], 2.65),
-    ("Limestone · folded piers", [211, 193, 160], 3.2),
-    ("Metal · vertical fins", [77, 86, 96], 1.85),
-    ("Loggia · ribbon slabs", [238, 231, 219], 4.6),
-    ("Palazzo · Renaissance", [210, 174, 132], 3.65),
-    ("Paris · Haussmann", [232, 215, 186], 2.95),
-    ("Mill · industrial brick", [158, 84, 63], 3.85),
-    ("Art Deco · fluted piers", [214, 205, 182], 3.05),
+    ("Витражное остекление", [121, 162, 183], 1.55),
+    ("Матовый поликарбонат", [213, 228, 224], 1.05),
+    ("Деревянные рейки", [182, 145, 111], 2.65),
+    ("Известняк · складчатые пилоны", [211, 193, 160], 3.2),
+    ("Металл · вертикальные рёбра", [77, 86, 96], 1.85),
+    ("Лоджии · ленточные плиты", [238, 231, 219], 4.6),
+    ("Палаццо · Ренессанс", [210, 174, 132], 3.65),
+    ("Париж · Осман", [232, 215, 186], 2.95),
+    ("Фабричный кирпич", [158, 84, 63], 3.85),
+    ("Ар-деко · каннелюры", [214, 205, 182], 3.05),
 ];
 pub const COUNT: usize = 15 + SYSTEMS.len();
 pub fn swatch(id: u8) -> [u8; 3] {

@@ -113,7 +113,7 @@ impl Wall {
     }
 }
 
-pub const TYPES: [&str; 5] = ["Brick balconies", "Garden loggias", "Bay apartments", "Retail offices", "Townhouse"];
+pub const TYPES: [&str; 5] = ["Кирпичные балконы", "Лоджии с озеленением", "Квартиры с эркерами", "Торговля и офисы", "Таунхаус"];
 pub fn preset(b:&mut BuildingSpec, i:usize) {
     let (style,pitch,projection,depth,frontage,technical,finish,glazing)=match i {
         0 => (1,3.2,1,1.15,2,false,1,0.42),
@@ -147,20 +147,20 @@ impl Architecture {
 
 pub fn controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool {
     let mut changed=false;
-    ui.collapsing("Architecture · Building system",|ui|{
-        ui.label("Apply type · keeps floor-specific facade overrides");
+    ui.collapsing("Архитектура · система здания",|ui|{
+        ui.label("Применить тип с сохранением поэтажных настроек фасада");
         ui.horizontal_wrapped(|ui|{
             for (i,label) in TYPES.iter().enumerate() {
                 if ui.button(*label).clicked(){preset(b,i);changed=true;}
             }
         });
         let cfg=&mut b.architecture;
-        ui.label("Street view · High quality · atlas systems 01–15");
+        ui.label("Улица · высокое качество · системы 01–15");
         let mut custom=cfg.pitch>0.;
-        if ui.checkbox(&mut custom,"Custom window rhythm").changed(){
+        if ui.checkbox(&mut custom,"Свой ритм окон").changed(){
             cfg.pitch=if custom {3.2} else {0.};changed=true;
         }
-        if custom {changed|=ui.add(egui::Slider::new(&mut cfg.pitch,1.8..=6.).text("Bay m")).changed();}
+        if custom {changed|=ui.add(egui::Slider::new(&mut cfg.pitch,1.8..=6.).text("Шаг, м")).changed();}
         let mut choose=|ui:&mut egui::Ui,value:&mut u8,labels:&[&str]|{
             ui.horizontal_wrapped(|ui|{
                 for (i,label) in labels.iter().enumerate(){
@@ -168,16 +168,16 @@ pub fn controls(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool {
                 }
             });
         };
-        choose(ui,&mut cfg.detail,&["Massing","Architecture","Presentation"]);
-        choose(ui,&mut cfg.projection,&["Auto","Balcony","Loggia","Bay window"]);
-        choose(ui,&mut cfg.frontage,&["Original","Entrance","Storefront"]);
-        choose(ui,&mut cfg.finish,&["Stone","Graphite","Aluminium","Bronze"]);
+        choose(ui,&mut cfg.detail,&["Объёмы","Архитектура","Показ"]);
+        choose(ui,&mut cfg.projection,&["Авто","Балкон","Лоджия","Эркер"]);
+        choose(ui,&mut cfg.frontage,&["Исходный","Вход","Витрина"]);
+        choose(ui,&mut cfg.finish,&["Камень","Графит","Алюминий","Бронза"]);
         if cfg.projection!=0 {
-            changed|=ui.checkbox(&mut b.balconies,"Enable residential projections").changed();
-            changed|=ui.add(egui::Slider::new(&mut cfg.depth,0.4..=1.8).text("Depth m")).changed();
+            changed|=ui.checkbox(&mut b.balconies,"Выступы жилых этажей").changed();
+            changed|=ui.add(egui::Slider::new(&mut cfg.depth,0.4..=1.8).text("Глубина, м")).changed();
         }
-        changed|=ui.checkbox(&mut cfg.technical,"Mechanical penthouse").changed();
-        if ui.button("Reset architectural overrides").clicked(){*cfg=Architecture::default();changed=true;}
+        changed|=ui.checkbox(&mut cfg.technical,"Техническая надстройка").changed();
+        if ui.button("Сбросить настройки архитектуры").clicked(){*cfg=Architecture::default();changed=true;}
     });
     changed
 }

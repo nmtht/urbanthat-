@@ -6,10 +6,10 @@ fn trim(street:&Street, center:Vec2, reversed:bool, radius:f32)->Result<Vec<Vec2
     let mut pts=street.points.clone();
     if reversed {pts.reverse();}
     let i=pts.windows(2).position(|w|closest(center,w[0],w[1]).distance(center)<3.01)
-        .ok_or("Approach moved. Select the junction again.")?;
+        .ok_or("Подход изменён. Выберите перекрёсток снова.")?;
     let tail=&pts[i+1..];
     let j=tail.iter().position(|p|p.distance(center)>radius)
-        .ok_or("Approach too short. Reduce the radius.")?;
+        .ok_or("Короткий подход. Уменьшите радиус.")?;
     let mut inside=if j==0 {center}else{tail[j-1]};
     let mut outside=tail[j];
     for _ in 0..20 {
@@ -21,27 +21,27 @@ fn trim(street:&Street, center:Vec2, reversed:bool, radius:f32)->Result<Vec<Vec2
     path.dedup_by(|a,b|a.distance(*b)<0.2);
     if path.len()<2 || path.last().unwrap().distance(center)<radius+4. ||
         path.windows(2).any(|w|closest(center,w[0],w[1]).distance(center)<radius-0.1){
-        return Err("Insufficient space or a looping approach. Reduce radius.");
+        return Err("Недостаточно места или петля. Уменьшите радиус.");
     }
     Ok(path)
 }
 
 pub(super) fn convert(editor:&StreetEditor,node:&Junction,r:f32,turbo:bool)->Result<Vec<Street>, &'static str>{
-    let keys=node.approaches().ok_or("Select a ground-level street junction.")?;
-    if turbo && keys.len()!=4 {return Err("Turbo layout requires four approaches.");}
+    let keys=node.approaches().ok_or("Выберите наземный перекрёсток.")?;
+    if turbo && keys.len()!=4 {return Err("Для турбокольца нужны четыре подхода.");}
     if editor.junction_edits.iter().any(|e|e.approaches.iter().any(|a|keys.iter().any(|k|k.street==a.street))){
-        return Err("Reset saved junction rules on these roads before splitting them.");
+        return Err("Перед разделением сбросьте правила перекрёстков.");
     }
     if editor.approaches.iter().any(|(p,_,_)|p.distance(node.p)<r+3.) {
-        return Err("A structure landing overlaps the proposed ring.");
+        return Err("Примыкание сооружения пересекает кольцо.");
     }
     let mut result=editor.streets.clone();
     let mut used=std::collections::HashSet::new();
     let mut entries=Vec::new();
     for key in keys {
-        let i=editor.streets.iter().position(|s|s.id==key.street).ok_or("Missing approach")?;
+        let i=editor.streets.iter().position(|s|s.id==key.street).ok_or("Нет подхода")?;
         let mut road=editor.streets[i].clone();
-        if road.profile.band_count(BandKind::Travel)==0 {return Err("Motor approaches required.");}
+        if road.profile.band_count(BandKind::Travel)==0 {return Err("Нужны автодороги.");}
         let mut path=trim(&road,node.p,key.reversed,r)?;
         let p=path[0];
         entries.push(((p-node.p).to_angle(),p,road.profile.total()));
@@ -52,7 +52,7 @@ pub(super) fn convert(editor:&StreetEditor,node:&Junction,r:f32,turbo:bool)->Res
     for (i,s) in editor.streets.iter().enumerate(){
         if !used.contains(&i) && s.layer==0 && s.points.windows(2).any(|w|
             closest(node.p,w[0],w[1]).distance(node.p)<r+3.+s.profile.total()/2.) {
-            return Err("Another street overlaps the ring. Reduce radius.");
+            return Err("Другая улица пересекает кольцо. Уменьшите радиус.");
         }
     }
     entries.sort_by(|a,b|b.0.total_cmp(&a.0));
@@ -61,7 +61,7 @@ pub(super) fn convert(editor:&StreetEditor,node:&Junction,r:f32,turbo:bool)->Res
         let (a,p,w)=entries[i];
         let (b,q,z)=entries[(i+skip)%n];
         let sweep=(a-b).rem_euclid(std::f32::consts::TAU);
-        if p.distance(q)<(w+z)*0.5+5. || sweep<0.5 {return Err("Approaches too close. Increase radius.");}
+        if p.distance(q)<(w+z)*0.5+5. || sweep<0.5 {return Err("Подходы близко. Увеличьте радиус.");}
         let count=(sweep*r/2.).ceil().max(8.) as usize;
         let mut points=vec![p];
         for k in 1..count {
@@ -71,7 +71,7 @@ pub(super) fn convert(editor:&StreetEditor,node:&Junction,r:f32,turbo:bool)->Res
             points.push(node.p+Vec2::from_angle(a-sweep*t)*(r-inset));
         }
         points.push(q);
-        let name=if spiral{"Turbo · spiral"}else if turbo{"Turbo · outer"}else{"Roundabout"};
+        let name=if spiral{"Турбо · спираль"}else if turbo{"Турбо · внешняя"}else{"Кольцевой перекрёсток"};
         result.push(Street{id:new_id(),name:format!("{name} {}",i+1),layer:0,points,
             profile:Profile{lanes:1,lane_width:if turbo{3.5}else{4.5},direction:Direction::Forward,
                 radius:2.,sidewalk:0.,speed_limit_kph:Some(25),lamps:false,..default()}});

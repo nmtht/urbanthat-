@@ -37,7 +37,7 @@ pub fn install_starter()->Result<(),String>{
     // The complete model is published only after its geometry and textures exist.
     let folder="starter/tree/render_v1";
     if !asset_root().join(format!("{folder}/model.gltf")).is_file()||!asset_root().join(format!("{folder}/mesh.bin")).is_file()||!asset_root().join(format!("{folder}/leaves.png")).is_file()||!asset_root().join(format!("{folder}/wood0.jpg")).is_file()||!asset_root().join(format!("{folder}/wood1.jpg")).is_file(){
-        let leaves=LEAVES.concat();image::load_from_memory(&leaves).map_err(|e|format!("Tree foliage atlas: {e}"))?;
+        let leaves=LEAVES.concat();image::load_from_memory(&leaves).map_err(|e|format!("Атлас листвы — {e}"))?;
         put(&format!("{folder}/leaves.png"),&leaves)?;put(&format!("{folder}/wood0.jpg"),WOOD0)?;put(&format!("{folder}/wood1.jpg"),WOOD1)?;
         put(&format!("{folder}/mesh.bin"),&buffer)?;put(&format!("{folder}/triangles.txt"),triangles.to_string().as_bytes())?;
         put(&format!("{folder}/model.gltf"),&serde_json::to_vec(&doc).map_err(|e|e.to_string())?)?;
@@ -46,13 +46,13 @@ pub fn install_starter()->Result<(),String>{
 }
 fn npy(zip:&mut zip::ZipArchive<Cursor<&[u8]>>,name:&str,dtype:&str)->Result<Vec<u8>,String>{
     let mut entry=zip.by_name(name).map_err(|e|format!("{name}: {e}"))?;
-    if entry.size()>8*1024*1024{return Err("Tree array too large".into())}
+    if entry.size()>8*1024*1024{return Err("Слишком большой массив деревьев".into())}
     let mut bytes=vec![];entry.read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-    if bytes.len()<10||&bytes[..6]!=b"\x93NUMPY"{return Err("Invalid NPY header".into())}
-    let (start,len)=match bytes[6]{1=>(10,u16::from_le_bytes([bytes[8],bytes[9]]) as usize),2|3 if bytes.len()>=12=>(12,u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize),_=>return Err("Unsupported NPY version".into())};
-    let end=start+len;if end>bytes.len(){return Err("Truncated NPY".into())}
+    if bytes.len()<10||&bytes[..6]!=b"\x93NUMPY"{return Err("Ошибка заголовка NPY".into())}
+    let (start,len)=match bytes[6]{1=>(10,u16::from_le_bytes([bytes[8],bytes[9]]) as usize),2|3 if bytes.len()>=12=>(12,u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize),_=>return Err("Версия NPY не поддерживается".into())};
+    let end=start+len;if end>bytes.len(){return Err("Неполный NPY".into())}
     let header=std::str::from_utf8(&bytes[start..end]).map_err(|e|e.to_string())?;
-    if !header.contains(dtype)||!header.contains("False"){return Err(format!("Unexpected tree array dtype/layout in {name}: {header}"))}
+    if !header.contains(dtype)||!header.contains("False"){return Err(format!("Неверный тип массива деревьев {name} — {header}"))}
     Ok(bytes[end..].to_vec())
 }
 fn tree_data()->Result<(Value,Vec<u8>,usize),String>{
@@ -62,10 +62,10 @@ fn tree_data()->Result<(Value,Vec<u8>,usize),String>{
     let mut min=Vec3::splat(f32::INFINITY);let mut max=Vec3::splat(f32::NEG_INFINITY);
     for (prefix,mat_key) in [("0.0.cards","cards"),("0.0.wood.tree_small_02_branches","tree_small_02_branches"),("0.0.wood.tree_small_02_trunk","tree_small_02_trunk")]{
         let p=npy(&mut zip,&format!("{prefix}.P.npy"),"f4")?;let n=npy(&mut zip,&format!("{prefix}.N.npy"),"f4")?;let uv=npy(&mut zip,&format!("{prefix}.UV.npy"),"f4")?;let idx=npy(&mut zip,&format!("{prefix}.I.npy"),"u4")?;
-        if p.is_empty()||p.len()%12!=0||n.len()!=p.len()||uv.len()!=p.len()/3*2||idx.len()%12!=0{return Err("Invalid optimized tree mesh arrays".into())}
+        if p.is_empty()||p.len()%12!=0||n.len()!=p.len()||uv.len()!=p.len()/3*2||idx.len()%12!=0{return Err("Ошибка массивов дерева".into())}
         let vertices=p.len()/12;let mut lo=Vec3::splat(f32::INFINITY);let mut hi=Vec3::splat(f32::NEG_INFINITY);
-        for v in p.chunks_exact(12){let x=Vec3::new(f32::from_le_bytes(v[..4].try_into().unwrap()),f32::from_le_bytes(v[4..8].try_into().unwrap()),f32::from_le_bytes(v[8..].try_into().unwrap()));if !x.is_finite(){return Err("Nonfinite tree vertex".into())}lo=lo.min(x);hi=hi.max(x);}
-        if idx.chunks_exact(4).any(|x|u32::from_le_bytes(x.try_into().unwrap()) as usize>=vertices){return Err("Tree index out of bounds".into())}
+        for v in p.chunks_exact(12){let x=Vec3::new(f32::from_le_bytes(v[..4].try_into().unwrap()),f32::from_le_bytes(v[4..8].try_into().unwrap()),f32::from_le_bytes(v[8..].try_into().unwrap()));if !x.is_finite(){return Err("Неверная координата дерева".into())}lo=lo.min(x);hi=hi.max(x);}
+        if idx.chunks_exact(4).any(|x|u32::from_le_bytes(x.try_into().unwrap()) as usize>=vertices){return Err("Индекс дерева вне границ".into())}
         min=min.min(lo);max=max.max(hi);count+=idx.len()/12;
         let mut add=|bytes:Vec<u8>,typ:&str,component:u32,n:usize,target:u32,bounds:Option<(Vec3,Vec3)>|{
             let view=views.len();let acc=accessors.len();views.push(json!({"buffer":0,"byteOffset":blob.len(),"byteLength":bytes.len(),"target":target}));blob.extend(bytes);
@@ -76,7 +76,7 @@ fn tree_data()->Result<(Value,Vec<u8>,usize),String>{
         let material=if mat_key=="cards"{0}else if meta["wood"][mat_key]["base"].as_str().is_some_and(|s|s.contains("_1_")){2}else{1};
         primitives.push(json!({"attributes":{"POSITION":p,"NORMAL":n,"TEXCOORD_0":uv},"indices":i,"material":material,"mode":4}));
     }
-    if count==0||count>20_000||max.y-min.y<0.1{return Err(format!("Invalid optimized model: {count} triangles"))}
+    if count==0||count>20_000||max.y-min.y<0.1{return Err(format!("Некорректная модель · треугольников {count}"))}
     let center=Vec3::new((min.x+max.x)/2.,min.y,(min.z+max.z)/2.);let scale=6./(max.y-min.y);
     let doc=json!({"asset":{"version":"2.0","generator":"UrbanThat starter asset converter"},"scene":0,"scenes":[{"nodes":[0]}],
         "nodes":[{"mesh":0,"scale":[scale,scale,scale],"translation":(-center*scale).to_array()}],"meshes":[{"primitives":primitives}],

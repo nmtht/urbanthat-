@@ -59,7 +59,7 @@ impl Page {
     fn new() -> Self {
         Self {
             id: new_id(),
-            title: "Project overview".into(),
+            title: "Обзор проекта".into(),
             cover: false,
             blocks: vec![],
             plain: false,
@@ -95,14 +95,14 @@ impl Page {
     fn format(&self) -> &'static str {
         ISO.iter()
             .find(|(_, w, h)| *w == self.w.min(self.h) && *h == self.w.max(self.h))
-            .map_or("Custom", |x| x.0)
+            .map_or("Свой формат", |x| x.0)
     }
 }
 impl Album {
     fn new() -> Self {
         Self {
             id: new_id(),
-            name: "Project album".into(),
+            name: "Альбом проекта".into(),
             prefix: String::new(),
             start: 1,
             pages: vec![Page::new()],
@@ -115,7 +115,7 @@ impl Album {
         let mut page = self.pages[i].clone();
         page.id = new_id();
         if !copy {
-            page.title = "Untitled sheet".into();
+            page.title = "Лист без названия".into();
             page.cover = false;
             page.blocks.clear();
             page.frame = None;
@@ -135,7 +135,7 @@ impl Library {
         let mut ids = std::collections::HashSet::new();
         for a in &self.0 {
             if a.id == 0 || !ids.insert(a.id) || a.pages.is_empty() || a.start > 9999 {
-                return Err("Invalid album".into());
+                return Err("Ошибка альбома".into());
             }
             for p in &a.pages {
                 let mut q = p.clone();
@@ -146,7 +146,7 @@ impl Library {
                     || (p.w, p.h, p.margin, p.bleed, p.columns, p.rows, p.gap)
                         != (q.w, q.h, q.margin, q.bleed, q.columns, q.rows, q.gap)
                 {
-                    return Err("Invalid sheet layout".into());
+                    return Err("Ошибка макета листа".into());
                 }
             }
         }
@@ -183,9 +183,9 @@ impl Panel {
         plan: &crate::Planning, streets:&crate::StreetEditor,
     ) {
         let metrics=&plan.metrics;
-        if self.render.failed{egui::Window::new("Render incomplete").show(ctx,|ui|{
-            ui.label("Capture failed. The sheet retains its vector preview.");
-            if ui.button("Close").clicked(){self.render.failed=false;}
+        if self.render.failed{egui::Window::new("Визуализация не завершена").show(ctx,|ui|{
+            ui.label("Захват не удался. На листе осталась векторная схема.");
+            if ui.button("Закрыть").clicked(){self.render.failed=false;}
         });}
         let books = &mut state.albums.0;
         if let Some(draft) = &mut self.draft {
@@ -255,32 +255,32 @@ impl Panel {
             ui.horizontal_wrapped(|ui| {
                 ui.set_min_height(36.);
                 if self.mode != Mode::Presentation {
-                    if ui.button("← Editor").clicked() {
+                    if ui.button("← Редактор").clicked() {
                         self.open = false;
                     }
-                    ui.strong("Publishing");
-                    if !books.is_empty() && ui.button("Export…").clicked() {
+                    ui.strong("Альбомы");
+                    if !books.is_empty() && ui.button("Экспорт…").clicked() {
                         self.output.start(&books[self.album], &project.path);
                     }
                     ui.separator();
                     if ui
-                        .button(if project.dirty { "Save •" } else { "Save" })
+                        .button(if project.dirty { "Сохранить •" } else { "Сохранить" })
                         .on_hover_text(&project.message)
                         .clicked()
                     {
                         project.request = Some(ProjectAction::Save);
                     }
-                    if ui.button("Save as…").clicked() {
+                    if ui.button("Сохранить как…").clicked() {
                         project.show_file_dialog(ProjectAction::Save);
                     }
                     if ui
-                        .add_enabled(project.can_undo(), egui::Button::new("Undo"))
+                        .add_enabled(project.can_undo(), egui::Button::new("Отменить"))
                         .clicked()
                     {
                         project.request = Some(ProjectAction::Undo);
                     }
                     if ui
-                        .add_enabled(project.can_redo(), egui::Button::new("Redo"))
+                        .add_enabled(project.can_redo(), egui::Button::new("Повторить"))
                         .clicked()
                     {
                         project.request = Some(ProjectAction::Redo);
@@ -304,15 +304,15 @@ impl Panel {
                                 }
                             });
                     }
-                    if ui.button("+ Album").clicked() {
+                    if ui.button("+ Альбом").clicked() {
                         self.draft = Some(assembly::Draft::default());
                     }
                 }
                 if !books.is_empty() {
                     ui.separator();
-                    ui.selectable_value(&mut self.mode, Mode::Pages, "Pages");
-                    ui.selectable_value(&mut self.mode, Mode::Overview, "Overview");
-                    ui.selectable_value(&mut self.mode, Mode::Presentation, "Presentation");
+                    ui.selectable_value(&mut self.mode, Mode::Pages, "Листы");
+                    ui.selectable_value(&mut self.mode, Mode::Overview, "Обзор");
+                    ui.selectable_value(&mut self.mode, Mode::Presentation, "Показ");
                     let n = books[self.album].pages.len();
                     self.page = self.page.min(n - 1);
                     if ui
@@ -335,10 +335,10 @@ impl Panel {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.32);
-                    ui.heading("Project albums");
-                    ui.label("Choose a preset, select sheets from the library or start blank.");
+                    ui.heading("Альбомы проекта");
+                    ui.label("Выберите шаблон, листы из библиотеки или пустой альбом.");
                     ui.add_space(12.);
-                    if ui.button("+ Create album").clicked() {
+                    if ui.button("+ Создать альбом").clicked() {
                         self.draft = Some(assembly::Draft::default());
                     }
                 });
@@ -354,20 +354,20 @@ impl Panel {
                 .width_range(226.0..=320.)
                 .show(ctx, |ui| {
                     ui.add_space(10.);
-                    ui.strong("Album");
+                    ui.strong("Альбом");
                     ui.text_edit_singleline(&mut book.name);
                     ui.horizontal(|ui| {
-                        ui.label("Prefix");
+                        ui.label("Префикс");
                         ui.add(egui::TextEdit::singleline(&mut book.prefix).desired_width(42.));
-                        ui.label("Start");
+                        ui.label("Начало");
                         ui.add(egui::DragValue::new(&mut book.start).range(0..=9999));
                     });
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("+ Sheet").clicked() {
+                        if ui.button("+ Лист").clicked() {
                             self.page = book.insert(self.page, false);
                         }
-                        if ui.button("Copy").clicked() {
+                        if ui.button("Копировать").clicked() {
                             self.page = book.insert(self.page, true);
                         }
                         if ui
@@ -383,19 +383,19 @@ impl Panel {
                             self.page = book.move_page(self.page, self.page + 1);
                         }
                     });
-                    ui.menu_button("Manage album", |ui| {
-                        if ui.button("Delete album…").clicked() {
+                    ui.menu_button("Управление альбомом", |ui| {
+                        if ui.button("Удалить альбом…").clicked() {
                             self.confirm = Some(book.id);
                             ui.close_menu();
                         }
                     });
                     if self.confirm == Some(book.id) {
                         ui.horizontal(|ui| {
-                            if ui.button("Delete all sheets").clicked() {
+                            if ui.button("Удалить все листы").clicked() {
                                 delete = true;
                                 self.confirm = None;
                             }
-                            if ui.button("Cancel").clicked() {
+                            if ui.button("Отмена").clicked() {
                                 self.confirm = None;
                             }
                         });
@@ -457,21 +457,21 @@ impl Panel {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.add_space(10.);
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut self.layout.active, false, "Sheet");
-                            ui.selectable_value(&mut self.layout.active, true, "Layout");
-                            ui.checkbox(&mut self.hide_grid, "Hide guides");
+                            ui.selectable_value(&mut self.layout.active, false, "Лист");
+                            ui.selectable_value(&mut self.layout.active, true, "Макет");
+                            ui.checkbox(&mut self.hide_grid, "Скрыть направляющие");
                         });
                         ui.separator();
                         if self.layout.active {
                             self.layout.controls(ui, &mut book.pages[self.page], views);
                             return;
                         }
-                        ui.heading(format!("Sheet {}", book.number(self.page)));
+                        ui.heading(format!("Лист {}", book.number(self.page)));
                         let multiple = book.pages.len() > 1;
                         let p = &mut book.pages[self.page];
                         ui.text_edit_singleline(&mut p.title);
                         ui.separator();
-                        ui.strong("Paper · mm");
+                        ui.strong("Формат, мм");
                         ui.horizontal_wrapped(|ui| {
                             for (name, w, h) in ISO {
                                 if ui.selectable_label(p.format() == name, name).clicked() {
@@ -490,15 +490,15 @@ impl Panel {
                                     .range(40.0..=3000.)
                                     .prefix("H "),
                             );
-                            if ui.button("Rotate").clicked() {
+                            if ui.button("Повернуть").clicked() {
                                 std::mem::swap(&mut p.w, &mut p.h);
                                 p.margin.rotate_right(1);
                             }
                         });
                         ui.separator();
-                        ui.strong("Margins · mm");
+                        ui.strong("Поля, мм");
                         egui::Grid::new("margins").show(ui, |ui| {
-                            for (i, label) in ["Left", "Top", "Right", "Bottom"].iter().enumerate()
+                            for (i, label) in ["Слева", "Сверху", "Справа", "Снизу"].iter().enumerate()
                             {
                                 ui.label(*label);
                                 ui.add(egui::DragValue::new(&mut p.margin[i]).speed(0.25));
@@ -510,28 +510,28 @@ impl Panel {
                         ui.add(
                             egui::DragValue::new(&mut p.bleed)
                                 .range(0.0..=30.)
-                                .prefix("Bleed  ")
-                                .suffix(" mm"),
+                                .prefix("Вылеты  ")
+                                .suffix(" мм"),
                         );
                         ui.separator();
-                        ui.strong("Layout grid");
+                        ui.strong("Модульная сетка");
                         ui.horizontal_wrapped(|ui| {
                             ui.add(
                                 egui::DragValue::new(&mut p.columns)
                                     .range(1..=24)
-                                    .prefix("Columns  "),
+                                    .prefix("Столбцы  "),
                             );
                             ui.add(
                                 egui::DragValue::new(&mut p.rows)
                                     .range(1..=24)
-                                    .prefix("Rows  "),
+                                    .prefix("Строки  "),
                             );
                         });
                         ui.add(
                             egui::DragValue::new(&mut p.gap)
                                 .speed(0.25)
-                                .prefix("Gutter  ")
-                                .suffix(" mm"),
+                                .prefix("Интервал  ")
+                                .suffix(" мм"),
                         );
                         p.fit();
                         for block in &mut p.blocks {
@@ -539,10 +539,10 @@ impl Panel {
                         }
                         ui.separator();
                         if let Some(d)=&p.drawing{
-                            ui.strong("Generated view");
-                            ui.small("Frozen geometry · scale follows sheet size");
+                            ui.strong("Автовид");
+                            ui.small("Геометрия зафиксирована · масштаб по листу");
                             let kind=d.kind;
-                            if ui.button("Refresh from project").clicked(){
+                            if ui.button("Обновить из проекта").clicked(){
                                 let scene=plan.sheet_scene(streets,&state.link);
                                 if scene.available()&&(kind!=auto::Kind::Analysis||!scene.overlay.is_empty()){
                                     if kind==auto::Kind::Analysis{p.title=scene.analysis.clone();}
@@ -551,33 +551,33 @@ impl Panel {
                                     p.drawing=Some(next);
                                 }
                             }
-                            if ui.button("Remove generated view").clicked(){p.drawing=None;}
+                            if ui.button("Удалить автовид").clicked(){p.drawing=None;}
                         }else if p.facts.is_some() {
-                            ui.strong("Project metrics");
-                            ui.small("Snapshot of all project zones");
+                            ui.strong("Показатели проекта");
+                            ui.small("Снимок всех зон проекта");
                             if p.facts != assembly::Facts::read(metrics) {
                                 ui.colored_label(
                                     Ink::from_rgb(195, 95, 38),
-                                    "Project figures have changed",
+                                    "Показатели изменились",
                                 );
                             }
                             if ui
                                 .add_enabled(
                                     !metrics.zones.is_empty(),
-                                    egui::Button::new("Refresh metrics"),
+                                    egui::Button::new("Обновить показатели"),
                                 )
                                 .clicked()
                             {
                                 p.facts = assembly::Facts::read(metrics);
                             }
-                            if ui.button("Remove metrics").clicked() {
+                            if ui.button("Удалить показатели").clicked() {
                                 p.facts = None;
                             }
                         } else {
-                            ui.strong("View frame");
-                            if let Some((_,name,_))=views.frames().find(|f|Some(f.0)==p.frame&&views.assembly_frames().any(|x|x.0==f.0&&x.3=="Album renders")){
-                                if ui.button("Render again from project").clicked(){
-                                    let k=if name.starts_with("Axonometric"){auto::Kind::Massing}else{auto::Kind::Perspective};
+                            ui.strong("Рамка вида");
+                            if let Some((_,name,_))=views.frames().find(|f|Some(f.0)==p.frame&&views.assembly_frames().any(|x|x.0==f.0&&matches!(x.3,"Виды альбома"|"Album renders"))){
+                                if ui.button("Повторить визуализацию").clicked(){
+                                    let k=if name.starts_with("Аксонометрия")||name.starts_with("Axonometric"){auto::Kind::Massing}else{auto::Kind::Perspective};
                                     let scene=plan.sheet_scene(streets,&state.link);
                                     if let Some((q,size,h))=scene.drawing(k).camera(){self.render.jobs.push((p.id,k,q,size,h));}
                                 }
@@ -587,25 +587,25 @@ impl Panel {
                                 .find(|x| Some(x.0) == p.frame)
                                 .map(|x| x.1)
                                 .unwrap_or(if p.frame.is_some() {
-                                    "Missing frame"
+                                    "Нет кадра"
                                 } else {
-                                    "Title only"
+                                    "Только заголовок"
                                 });
                             egui::ComboBox::from_id_salt("sheet_frame")
                                 .selected_text(name)
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut p.frame, None, "Title only");
+                                    ui.selectable_value(&mut p.frame, None, "Только заголовок");
                                     for (id, name, _) in views.frames() {
                                         ui.selectable_value(&mut p.frame, Some(id), name);
                                     }
                                 });
-                            ui.small("Save a Manual or Frozen view in the editor to use it here.");
+                            ui.small("Сохраните ручной или зафиксированный вид в редакторе.");
                             if p.frame.is_none()
                                 && !p.cover
                                 && ui
                                     .add_enabled(
                                         !metrics.zones.is_empty(),
-                                        egui::Button::new("Add project metrics"),
+                                        egui::Button::new("Добавить показатели"),
                                     )
                                     .clicked()
                             {
@@ -614,7 +614,7 @@ impl Panel {
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(multiple, egui::Button::new("Delete sheet"))
+                            .add_enabled(multiple, egui::Button::new("Удалить лист"))
                             .clicked()
                         {
                             book.pages.remove(self.page);
@@ -864,7 +864,7 @@ fn draw(
         ink.text(
             area.center(),
             Align2::CENTER_CENTER,
-            "Missing frame",
+            "Нет кадра",
             FontId::proportional(unit * 0.032),
             Ink::DARK_RED,
         );
@@ -935,7 +935,7 @@ mod tests {
         p.rows = 24;
         p.columns = 0;
         p.fit();
-        assert_eq!(p.format(), "Custom");
+        assert_eq!(p.format(), "Свой формат");
         assert!(p.gap * 23. < p.h - p.margin[1] - p.margin[3]);
         assert_eq!(p.columns, 1);
     }
@@ -1025,7 +1025,7 @@ impl Panel{
         }
         r.wait+=1;
         if r.wait>=9{
-            let name=if studio.parallel{"Axonometric"}else{"Perspective"};
+            let name=if studio.parallel{"Аксонометрия"}else{"Перспектива"};
             let id=views.queue_album(ctx,state,atlas,orbit,studio,env,streets,plan,name);
             r.pending=Some((sheet,id));
         }

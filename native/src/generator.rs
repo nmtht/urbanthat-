@@ -36,51 +36,51 @@ pub(super) fn order(zones:&[Zone])->Vec<usize>{
 pub(super) fn controls(ui:&mut egui::Ui,s:&mut ZoneSpec)->bool{
     let mut changed=false;
     ui.group(|ui|{
-        ui.strong("Urban Generator 2.0");
+        ui.strong("Генератор застройки 2.0");
         if s.morphology!=Morphology::Perimeter && s.use_type!=LandUse::Park{
-            changed|=ui.checkbox(&mut s.rules.landscape_gaps,"Plant unbuilt space between buildings").changed();
+            changed|=ui.checkbox(&mut s.rules.landscape_gaps,"Озеленить промежутки между зданиями").changed();
         }
-        changed|=ui.checkbox(&mut s.rules.paths,"Entrance paths to internal drives").changed();
+        changed|=ui.checkbox(&mut s.rules.paths,"Дорожки от входов до проездов").changed();
         if s.rules.paths{
-            changed|=ui.add(egui::Slider::new(&mut s.rules.path_width,1.2..=4.).text("Path width m")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.path_width,1.2..=4.).text("Ширина дорожек, м")).changed();
         }
         if housing(s){
-            changed|=ui.add(egui::Slider::new(&mut s.rules.house_width,5.0..=16.).text("Unit width m")).changed();
-            changed|=ui.add(egui::Slider::new(&mut s.rules.house_depth,6.0..=20.).text("Unit depth m")).changed();
-            changed|=ui.add(egui::Slider::new(&mut s.rules.house_floors,1..=3).text("Floor cap")).changed();
-            ui.small("Attached homes share side walls. Detached units reserve side yards.");
+            changed|=ui.add(egui::Slider::new(&mut s.rules.house_width,5.0..=16.).text("Ширина секции, м")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.house_depth,6.0..=20.).text("Глубина секции, м")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.house_floors,1..=3).text("Макс. этажей")).changed();
+            ui.small("Блокированные дома имеют общие стены. Отдельно стоящие сохраняют боковые отступы.");
         }
-        ui.collapsing("Height & massing",|ui|{
+        ui.collapsing("Высота и объём",|ui|{
             use massing::Form;
             ui.horizontal_wrapped(|ui|{
-                for (f,name) in [(Form::Block,"Block"),(Form::Podium,"Podium"),(Form::Terrace,"Terrace"),(Form::Twin,"Twin"),(Form::Triple,"Triple podium"),(Form::Crown,"Crown")]{
+                for (f,name) in [(Form::Block,"Блок"),(Form::Podium,"Стилобат"),(Form::Terrace,"Терраса"),(Form::Twin,"Пара башен"),(Form::Triple,"Три башни на стилобате"),(Form::Crown,"Завершение")]{
                     changed|=ui.selectable_value(&mut s.rules.form,f,name).changed();
                 }
             });
             if s.rules.form!=Form::Block {
-                changed|=ui.add(egui::Slider::new(&mut s.rules.base,1..=8).text("Base floors")).changed();
-                if s.rules.form==Form::Terrace{changed|=ui.add(egui::Slider::new(&mut s.rules.interval,1..=6).text("Step floors")).changed();}
+                changed|=ui.add(egui::Slider::new(&mut s.rules.base,1..=8).text("Этажи основания")).changed();
+                if s.rules.form==Form::Terrace{changed|=ui.add(egui::Slider::new(&mut s.rules.interval,1..=6).text("Этажей в уступе")).changed();}
             }
-            changed|=ui.add(egui::Slider::new(&mut s.rules.variation,0..=6).text("Variation ± floors")).changed();
-            changed|=ui.add(egui::Slider::new(&mut s.rules.accent,0..=10).text("First accent + floors")).changed();
-            ui.small("Height and FAR limits still apply. Manual building settings take priority.");
+            changed|=ui.add(egui::Slider::new(&mut s.rules.variation,0..=6).text("Разброс этажности ±")).changed();
+            changed|=ui.add(egui::Slider::new(&mut s.rules.accent,0..=10).text("Доп. этажи акцента")).changed();
+            ui.small("Ограничения высоты и КИТ сохраняются. Ручные настройки приоритетны.");
         });
         if s.morphology==Morphology::Perimeter{
-            changed|=ui.checkbox(&mut s.rules.sectional,"Separate perimeter sections").changed();
+            changed|=ui.checkbox(&mut s.rules.sectional,"Разделить секции периметра").changed();
             if s.rules.sectional{
-                changed|=ui.add(egui::Slider::new(&mut s.rules.section_width,12.0..=48.).text("Section m")).changed();
+                changed|=ui.add(egui::Slider::new(&mut s.rules.section_width,12.0..=48.).text("Секция, м")).changed();
             }
         }
-        changed|=ui.add(egui::Slider::new(&mut s.rules.rotation,-90.0..=90.).text("Axis offset °")).changed();
+        changed|=ui.add(egui::Slider::new(&mut s.rules.rotation,-90.0..=90.).text("Поворот оси, °")).changed();
         if s.morphology!=Morphology::Perimeter{
-            changed|=ui.checkbox(&mut s.rules.divide,"Subdivide buildable blocks").changed();
+            changed|=ui.checkbox(&mut s.rules.divide,"Разделить кварталы на участки").changed();
             if s.rules.divide {
-                changed|=ui.add(egui::Slider::new(&mut s.rules.frontage,10.0..=120.).text("Frontage m")).changed();
-                changed|=ui.add(egui::Slider::new(&mut s.rules.depth,15.0..=150.).text("Depth m")).changed();
+                changed|=ui.add(egui::Slider::new(&mut s.rules.frontage,10.0..=120.).text("Фронт, м")).changed();
+                changed|=ui.add(egui::Slider::new(&mut s.rules.depth,15.0..=150.).text("Глубина, м")).changed();
             }
         }
-        changed|=ui.add(egui::DragValue::new(&mut s.rules.priority).range(-100..=100).prefix("Priority ")).changed();
-        ui.small("Higher priority claims overlaps first. Ties use the lower zone ID.");
+        changed|=ui.add(egui::DragValue::new(&mut s.rules.priority).range(-100..=100).prefix("Приоритет ")).changed();
+        ui.small("При пересечении важнее высокий приоритет, при равенстве — меньший номер зоны.");
     });
     changed
 }
@@ -323,32 +323,32 @@ fn shift_keeps_edit_but_split_does_not(){
 
 pub(super) fn issues(m:&ZoneMetrics,s:&ZoneSpec)->Vec<String>{
     let mut notes=Vec::new();
-    if m.invalid{return vec!["Invalid polygon. Repair vertices.".into()]}
-    if m.overlap>0.01{notes.push(format!("Overlap: {:.1} m² allocated elsewhere. Check priority.",m.overlap));}
-    if m.pin_conflicts>0{notes.push(format!("{} pinned objects conflict with boundary, obstacles or height.",m.pin_conflicts));}
-    if m.unmatched>0{notes.push(format!("{} edits could not be matched. Undo to review.",m.unmatched));}
-    if m.net<=0.01{notes.push("No usable area. Check boundary and obstacles.".into());return notes}
+    if m.invalid{return vec!["Исправьте вершины полигона.".into()]}
+    if m.overlap>0.01{notes.push(format!("Перекрытие {:.1} м² отдано другой зоне. Проверьте приоритет.",m.overlap));}
+    if m.pin_conflicts>0{notes.push(format!("Закреплённых объектов с конфликтами границ, препятствий или высоты — {}.",m.pin_conflicts));}
+    if m.unmatched>0{notes.push(format!("Не сопоставлено правок — {}. Отмените для проверки.",m.unmatched));}
+    if m.net<=0.01{notes.push("Нет доступной площади. Проверьте границы и препятствия.".into());return notes}
     let green=m.net*f64::from(s.green);
-    if green-m.green>0.1{notes.push(format!("Green deficit {:.1} m² after paths and courts.",green-m.green));}
+    if green-m.green>0.1{notes.push(format!("После дорожек и дворов не хватает {:.1} м² зелени.",green-m.green));}
     if s.use_type==LandUse::Park{return notes}
     let cap=m.net*f64::from(s.coverage.min(1.-s.green));
-    if m.footprint>cap+0.1{notes.push(format!("Excess footprint {:.1} m². Review pins.",m.footprint-cap));}
+    if m.footprint>cap+0.1{notes.push(format!("Превышение пятна на {:.1} м². Проверьте закрепления.",m.footprint-cap));}
     let mut floors=capacity(m,s).3;
     if housing(s){floors=floors.min(s.rules.house_floors as f64);}
     let target=m.gross*f64::from(s.far);
     if target>cap*floors+0.1{
-        notes.push(format!("Target FAR {:.2} exceeds theoretical {:.2}. Check coverage, green and height.",s.far,cap*floors/m.gross.max(0.01)));
+        notes.push(format!("Заданный КИТ {:.2} выше расчётного предела {:.2}. Проверьте доли и высоту.",s.far,cap*floors/m.gross.max(0.01)));
     }
-    if m.floor>target+0.1{notes.push(format!("Over target by {:.0} m². Review pins.",m.floor-target));}
-    if target-m.floor>1.{notes.push(format!("Unbuilt {:.0} m². Check parcels, setbacks and floor steps.",target-m.floor));}
-    if m.fire_unconnected>0{notes.push(format!("{} internal drives have no road connection.",m.fire_unconnected));}
-    if m.paths.len()<m.entrance_demand{notes.push(format!("{} buildings without a straight path to a drive.",m.entrance_demand-m.paths.len()));}
+    if m.floor>target+0.1{notes.push(format!("Превышение цели на {:.0} м². Проверьте закрепления.",m.floor-target));}
+    if target-m.floor>1.{notes.push(format!("Не освоено {:.0} м². Проверьте участки, отступы и этажность.",target-m.floor));}
+    if m.fire_unconnected>0{notes.push(format!("Проездов без связи с дорогой — {}.",m.fire_unconnected));}
+    if m.paths.len()<m.entrance_demand{notes.push(format!("Зданий без прямого выхода к проезду — {}.",m.entrance_demand-m.paths.len()));}
     notes
 }
 
 pub(super) fn report(ui:&mut egui::Ui,m:&ZoneMetrics,s:&ZoneSpec){
-    ui.label(format!("{} parcels · {} entrance paths · {:.0} m² paved",m.parcels.len(),m.paths.len(),m.public_area));
-    if m.migrated>0{ui.label(format!("{} manual edits transferred",m.migrated));}
+    ui.label(format!("Участков {} · дорожек {} · покрытий {:.0} м²",m.parcels.len(),m.paths.len(),m.public_area));
+    if m.migrated>0{ui.label(format!("Перенесено ручных правок {}",m.migrated));}
     for note in issues(m,s){ui.colored_label(ui.visuals().warn_fg_color,note);}
 }
 
@@ -356,7 +356,7 @@ pub(super) fn report(ui:&mut egui::Ui,m:&ZoneMetrics,s:&ZoneSpec){
 fn unreachable_target_is_explained(){
     let m=ZoneMetrics{net:10000.,gross:10000.,..default()};
     let s=ZoneSpec{coverage:0.4,height:16.,floor:3.2,far:3.5,..default()};
-    assert!(issues(&m,&s).iter().any(|n|n.contains("theoretical 2.00")));
+    assert!(issues(&m,&s).iter().any(|n|n.contains("расчётного предела 2.00")));
 }
 
 pub fn demo(plan:&mut Planning,streets:&mut StreetEditor){
@@ -368,7 +368,7 @@ pub fn demo(plan:&mut Planning,streets:&mut StreetEditor){
         roads.push(vec![Vec2::new(-220.,y),Vec2::new(220.,y)]);
     }
     streets.replace(roads.into_iter().enumerate().map(|(i,points)|Street{
-        id:new_id(),name:format!("Demo {}",i+1),points,profile:Profile::default(),layer:0
+        id:new_id(),name:format!("Пример {}",i+1),points,profile:Profile::default(),layer:0
     }).collect());
     for (i,form) in [Morphology::Perimeter,Morphology::Towers,Morphology::Hybrid,Morphology::Townhouse,Morphology::Detached,Morphology::Corridor].into_iter().enumerate(){
         let a=Vec2::new((i%3) as f32*140.-200.,(i/3) as f32*140.-130.);

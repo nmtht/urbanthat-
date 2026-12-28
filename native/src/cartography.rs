@@ -25,10 +25,10 @@ const EMPTY: Ink = Ink::from_gray(223);
 impl Theme {
     pub(super) fn title(self) -> &'static str {
         match self {
-            Land => "Land use",
-            Figure => "Figure / ground",
-            Density => "Built FAR",
-            Green => "Green / net area",
+            Land => "Использование",
+            Figure => "Фигура и фон",
+            Density => "Плотность застройки",
+            Green => "Доля озеленения",
         }
     }
     fn value(self, m: &ZoneMetrics) -> Option<f64> {
@@ -69,7 +69,7 @@ impl Theme {
         labels
             .into_iter()
             .zip(colors)
-            .chain([("No data", EMPTY)])
+            .chain([("Нет данных", EMPTY)])
             .collect()
     }
 }
@@ -92,9 +92,9 @@ impl MapStyle {
         }
         ui.separator();
         for (off, name) in [
-            (&mut self.hide_names, "Zone labels"),
-            (&mut self.hide_roads, "Street names"),
-            (&mut self.hide_icons, "Symbols"),
+            (&mut self.hide_names, "Подписи зон"),
+            (&mut self.hide_roads, "Названия улиц"),
+            (&mut self.hide_icons, "Символы"),
         ] {
             let mut on = !*off;
             if ui.checkbox(&mut on, name).changed() {
