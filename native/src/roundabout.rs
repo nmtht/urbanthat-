@@ -5,7 +5,7 @@ use super::*;
 fn trim(street:&Street, center:Vec2, reversed:bool, radius:f32)->Result<Vec<Vec2>, &'static str>{
     let mut pts=street.points.clone();
     if reversed {pts.reverse();}
-    let i=pts.windows(2).position(|w|closest(center,w[0],w[1]).distance(center)<0.5)
+    let i=pts.windows(2).position(|w|closest(center,w[0],w[1]).distance(center)<3.01)
         .ok_or("Approach moved. Select the junction again.")?;
     let tail=&pts[i+1..];
     let j=tail.iter().position(|p|p.distance(center)>radius)
@@ -67,7 +67,7 @@ pub(super) fn convert(editor:&StreetEditor,node:&Junction,r:f32,turbo:bool)->Res
         for k in 1..count {
             let t=k as f32/count as f32;
             // A channelized inner path enters rapidly, then spirals outward.
-            let inset=if spiral {5.2*(t*6.).min(1.)*(1.-t.powi(4))}else{0.};
+            let inset=if spiral {4.25*(1.-(1.-t).powi(8))*(1.-t.powi(5))}else{0.};
             points.push(node.p+Vec2::from_angle(a-sweep*t)*(r-inset));
         }
         points.push(q);
@@ -96,9 +96,14 @@ fn ring_keeps_center_empty_and_routable(){
         let g=build_network(&roads,&[],&[]);
         assert_eq!(g.stats.components,1);
         let mut updated=StreetEditor::default();
+        updated.streets=e.streets.clone();
+        updated.remember_ring(&roads,node.p,20.);
         updated.streets=roads;
         let find=|x:Vec2|g.nodes.iter().position(|(p,_)|p.distance(x)<0.4).unwrap();
         assert!(g.drive(&updated,find(-Vec2::X*60.),find(Vec2::Y*60.)).is_some());
+        updated.rings=serde_json::from_str(&serde_json::to_string(&updated.rings).unwrap()).unwrap();
+        updated.restore_ring(0);
+        assert!(updated.streets==e.streets);
     }
     assert!(convert(&e,&node,70.,false).is_err());
     assert_eq!(e.streets.len(),2);

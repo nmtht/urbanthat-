@@ -133,6 +133,7 @@ pub fn build_network(
         }
     }
     let mut splits = vec![vec![0_f32, 1_f32]; segs.len()];
+    let mut contacts=crate::streets::contacts::Contacts::default();
     let mut spatial: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     let mut seen = HashSet::new();
     for (i, s) in segs.iter().enumerate() {
@@ -147,6 +148,9 @@ pub fn build_network(
                     }
                     let t = segs[j];
                     if let Some((u, v)) = super::streets::junction_contact(s.a, s.b, t.a, t.b) {
+                        if let (Some(a),Some(b))=(s.street,t.street){
+                            contacts.add((s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5,s.layer,a.id,b.id);
+                        }
                         splits[i].push(u);
                         splits[j].push(v);
                         // Overlapping segments can share two boundaries. Split both axes at each.
@@ -192,6 +196,7 @@ pub fn build_network(
             }
         }
     }
+    let centers=contacts.finish();
     let mut graph = NetworkGraph::default();
     let mut index = HashMap::new();
     for (i, s) in segs.iter().enumerate() {
@@ -199,8 +204,8 @@ pub fn build_network(
         t.sort_by(f32::total_cmp);
         t.dedup_by(|a, b| (*a - *b).abs() < 0.00001);
         for w in t.windows(2) {
-            let a = s.a.lerp(s.b, w[0]);
-            let b = s.a.lerp(s.b, w[1]);
+            let a = centers.at(s.a.lerp(s.b,w[0]),s.layer);
+            let b = centers.at(s.a.lerp(s.b,w[1]),s.layer);
             let u = node(a, s.layer, &mut graph.nodes, &mut index);
             let v = node(b, s.layer, &mut graph.nodes, &mut index);
             if u != v {

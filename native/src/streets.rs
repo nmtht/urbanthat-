@@ -1,6 +1,7 @@
 use super::*;
 #[path="roundabout.rs"]
 mod roundabout;
+#[path="contacts.rs"] pub(crate) mod contacts;
 use bevy::window::PrimaryWindow;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -86,6 +87,7 @@ pub struct Street {pub id:u64,pub points:Vec<Vec2>,pub profile:Profile,pub name:
 pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex,Ramp}
 #[derive(Resource)]
 pub struct StreetEditor{
+    pub rings: Vec<RingRecord>,
     pub junction_edits: Vec<JunctionEdit>,
     last_junction_edits: Vec<JunctionEdit>,
     editable_junctions: Vec<Junction>,
@@ -99,9 +101,9 @@ pub struct StreetEditor{
     drag_vertex:Option<usize>, pub profile_drag:bool,
     pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,pub approaches:Vec<(Vec2,Vec2,Profile)>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,junction_from:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:2,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],approaches:vec![]}}}
+impl Default for StreetEditor{fn default()->Self{Self{rings:vec![],junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,junction_from:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:2,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],approaches:vec![]}}}
 impl StreetEditor{
-    pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.junction_edits.clear();self.editable_junctions.clear();self.selected_junction=None;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
+    pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.rings.clear();self.junction_edits.clear();self.editable_junctions.clear();self.selected_junction=None;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){}
     pub fn undo(&mut self){if let Some(prev)=self.undo.pop(){self.redo.push(std::mem::replace(&mut self.streets,prev));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     pub fn redo(&mut self){if let Some(next)=self.redo.pop(){self.undo.push(std::mem::replace(&mut self.streets,next));self.selected=None;self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
@@ -390,12 +392,18 @@ impl StreetEditor {
     }
 
     pub fn pick_junction(&mut self, point: Vec2) {
-        self.selected_junction = self.junction_near(point).map(|junction| junction.p);
+        self.selected_junction = self.rings.iter().find(|r|r.center.distance(point)<=r.radius+2.)
+            .map(|r|r.center).or_else(||self.junction_near(point).map(|junction| junction.p));
         self.junction_from=None;
     }
 
     pub fn preview_junctions(&self, mut gizmos: &mut Gizmos,import:&ImportState) {
         let ground = |point: Vec2| Vec3::new(point.x, 0.6, point.y);
+        for r in &self.rings {
+            for axis in [Vec2::X,Vec2::Y] {
+                projection::line(&mut gizmos,&import,ground(r.center-axis*2.),ground(r.center+axis*2.),Color::srgb(1.,0.48,0.12));
+            }
+        }
         for node in &self.editable_junctions {
             let selected = self.selected_junction.is_some_and(|point| point.distance(node.p) < 0.5);
             let tint = if selected { Color::srgb(1.0, 0.48, 0.12) } else { Color::srgb(0.85, 0.85, 0.85) };
@@ -441,6 +449,16 @@ impl StreetEditor {
         if self.unresolved_junction_edits > 0 {
             ui.small(format!("{} saved junction edits could not be matched to the current streets.", self.unresolved_junction_edits));
         }
+        if let Some(i)=self.rings.iter().position(|r|Some(r.center)==self.selected_junction){
+            let rec=&self.rings[i];
+            ui.strong(format!("Roundabout · {:.1} m",rec.radius));
+            if rec.after.iter().any(|a|locked.contains(&a.id)||!self.streets.contains(a)){
+                ui.label("Unlock or undo edits to the converted roads before restoring.");
+            }else if ui.button("Restore ordinary junction").clicked(){
+                self.restore_ring(i);
+            }
+            return;
+        }
         let Some(node) = self.selected_junction.and_then(|point| self.junction_near(point)).cloned() else {
             ui.label("Click a junction marker to edit its approaches.");
             return;
@@ -469,7 +487,8 @@ impl StreetEditor {
             if let Some(msg)=ui.data(|d|d.get_temp::<String>(id.with("error"))){ui.label(msg);}
         });
         if let Some(roads)=converted{
-            self.streets=roads;self.selected=None;self.selected_junction=None;
+            self.remember_ring(&roads,node.p,radius);
+            self.streets=roads;self.selected=None;self.selected_junction=Some(node.p);
             self.junction_from=None;self.dirty=true;return;
         }
         let existing = self.junction_edits.iter().find(|saved| {
@@ -633,6 +652,7 @@ fn corner_override(node: &Junction, from: &Arm, to: &Arm) -> Option<f32> {
 }
 
 fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
+    let mut contacts=contacts::Contacts::default();
     let mut grid:std::collections::HashMap<(i32,i32),Vec<usize>>=std::collections::HashMap::new();let mut seen=std::collections::HashSet::new();let mut nodes:Vec<Junction>=vec![];
     for (i,s) in segments.iter().enumerate(){
         let lo=(s.a.min(s.b)-Vec2::splat(0.35))/32.;let hi=(s.a.max(s.b)+Vec2::splat(0.35))/32.;
@@ -640,12 +660,28 @@ fn intersections(segments:&[Segment],streets:&[Street])->Vec<Junction>{
             let cell=grid.entry((x,y)).or_default();
             for &j in cell.iter(){if !seen.insert((j,i)){continue}let t=segments[j];let layer=streets[s.street].layer;if s.street==t.street||layer!=streets[t.street].layer{continue}
                 if let Some((u,v))=junction_contact(s.a,s.b,t.a,t.b){
-                    let p=(s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5;let idx=nodes.iter().position(|n|n.layer==layer&&n.p.distance(p)<0.5).unwrap_or_else(||{nodes.push(Junction{p,layer,arms:vec![],edit:None});nodes.len()-1});
+                    let p=(s.a.lerp(s.b,u)+t.a.lerp(t.b,v))*0.5;contacts.add(p,layer,streets[s.street].id,streets[t.street].id);
+                    let idx=nodes.iter().position(|n|n.layer==layer&&n.p.distance(p)<0.5).unwrap_or_else(||{nodes.push(Junction{p,layer,arms:vec![],edit:None});nodes.len()-1});
                     for (seg,f) in [(*s,u),(t,v)]{let prof=&streets[seg.street].profile;for (end,valid,reversed) in [(seg.a,f>0.001,true),(seg.b,f<0.999,false)]{if !valid{continue}let d=(end-p).normalize_or_zero();if end.distance(p)<0.35||d.length_squared()<0.5{continue}if !nodes[idx].arms.iter().any(|a|a.d.dot(d)>0.995){let mut arm=Arm::new(d,prof,reversed);arm.key=Some(ApproachKey{street:streets[seg.street].id,reversed});nodes[idx].arms.push(arm);}}}
                 }
             }cell.push(i);
         }}
     }
+    let centers=contacts.finish();
+    let mut merged:Vec<Junction>=Vec::new();
+    for mut n in nodes{
+        n.p=centers.at(n.p,n.layer);
+        if let Some(old)=merged.iter_mut().find(|x|x.layer==n.layer && x.p==n.p){
+            for a in n.arms{
+                if !old.arms.iter().any(|b|b.key==a.key){old.arms.push(a);}
+            }
+        }else{merged.push(n)}
+    }
+    let mut nodes=merged;
+    // Ring entries already have a continuous paved surface. Extruding a
+    // tangent junction apron here produces long stubs across the island.
+    let arcs:std::collections::HashSet<_>=streets.iter().filter(|s|is_ring_arc(s)).map(|s|s.id).collect();
+    nodes.retain(|n|!n.arms.iter().any(|a|a.key.is_some_and(|k|arcs.contains(&k.street))));
     nodes.retain(|n|n.arms.len()>=3||n.arms.len()==2&&n.arms[0].d.dot(n.arms[1].d)>-0.995);nodes
 }
 fn add_structure_junctions(nodes:&mut Vec<Junction>,segments:&[Segment],streets:&[Street],approaches:&[(Vec2,Vec2,Profile)]){
@@ -729,7 +765,7 @@ fn join(points:&[Vec2],i:usize)->Vec2{
 fn ribbon(batch:&mut Batch,a:Vec2,b:Vec2,na:Vec2,nb:Vec2,l:f32,r:f32,y:f32){if r-l<0.01{return}batch.quad(a+na*l,b+nb*l,b+nb*r,a+na*r,y);}
 fn gaps(s:&Segment,nodes:&[Junction],layer:i32)->Vec<(f32,f32)>{
     let mut blocked=vec![];let d=(s.b-s.a)/s.len;
-    for n in nodes{if n.layer!=layer{continue}let t=(n.p-s.a).dot(d);let lateral=(n.p-s.a).perp_dot(d).abs();if lateral>0.6{continue}let r=junction_reach(n);if t+r<0.||t-r>s.len{continue}blocked.push(((t-r).max(0.),(t+r).min(s.len)));}
+    for n in nodes{if n.layer!=layer{continue}let t=(n.p-s.a).dot(d);let lateral=(n.p-s.a).perp_dot(d).abs();if lateral>if n.arms.len()>=5{3.}else{0.6}{continue}let r=junction_reach(n);if t+r<0.||t-r>s.len{continue}blocked.push(((t-r).max(0.),(t+r).min(s.len)));}
     blocked.sort_by(|a,b|a.0.total_cmp(&b.0));let mut cursor:f32=0.;let mut out=vec![];for (a,b) in blocked{if a>cursor+0.02{out.push((cursor,a));}cursor=cursor.max(b);}if cursor<s.len-0.02{out.push((cursor,s.len));}out
 }
 #[derive(Clone,Copy)]
@@ -873,7 +909,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     add_structure_junctions(&mut nodes,&segs,&state.streets,&state.approaches);
     state.unresolved_junction_edits=apply_junction_edits(&mut nodes,&state.junction_edits);
     state.editable_junctions=nodes.iter().filter(|node|node.approaches().is_some()).cloned().collect();
-    state.junction_count=nodes.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets||state.last_junction_edits!=state.junction_edits{state.last_geometry=state.streets.clone();state.last_junction_edits=state.junction_edits.clone();state.revision=state.revision.wrapping_add(1);}
+    state.junction_count=nodes.len()+state.rings.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets||state.last_junction_edits!=state.junction_edits{state.last_geometry=state.streets.clone();state.last_junction_edits=state.junction_edits.clone();state.revision=state.revision.wrapping_add(1);}
     for n in &nodes{batches[1].polygon(&junction_polygon(n,true),0.075);batches[0].polygon(&junction_polygon(n,false),0.13);}
     // Zebra crossings and stop lines on each junction approach, on the carriageway.
     for node in &nodes{
@@ -938,7 +974,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
         } else { Vec::new() };
 
         for j in 0..s.points.len()-1{let a=s.points[j];let b=s.points[j+1];let len=a.distance(b);if len<0.05{continue}let d=(b-a)/len;let n=normal(d);let seg=Segment{street:i,a,b,offset,len};
-            for (lo,hi) in gaps(&seg,&nodes,s.layer){
+            for (lo,hi) in if is_ring_arc(s){vec![(0.,len)]}else{gaps(&seg,&nodes,s.layer)}{
                 let aa=a+d*lo;let bb=a+d*hi;let na=if lo<0.01{join(&s.points,j)}else{n};let nb=if hi>len-0.01{join(&s.points,j+1)}else{n};
                 if let Some(spans) = &spans {
                     draw_cross_section(&mut batches, spans, aa, bb, na, nb, offset + lo);
@@ -1223,4 +1259,28 @@ fn ramp_curve_and_crossing_guard(){
     roads.streets.pop();
     roads.add(vec![Vec2::new(25.,-30.),Vec2::new(25.,30.)]);
     assert!(ramp_has_extra_crossing(&curve,&roads.streets));
+}
+
+#[derive(Clone,PartialEq,serde::Serialize,serde::Deserialize)]
+pub struct RingRecord{center:Vec2,radius:f32,before:Vec<Street>,after:Vec<Street>}
+
+pub(crate) fn is_ring_arc(s:&Street)->bool{
+    s.profile.direction==Direction::Forward && s.points.len()>=8 &&
+        ["Roundabout ","Turbo · outer ","Turbo · spiral "].iter()
+            .any(|prefix|s.name.strip_prefix(*prefix).is_some_and(|v|v.parse::<usize>().is_ok()))
+}
+impl StreetEditor{
+    fn remember_ring(&mut self,roads:&[Street],center:Vec2,radius:f32){
+        let before=self.streets.iter().zip(roads).filter(|(a,b)|a!=b).map(|(a,_)|a.clone()).collect::<Vec<_>>();
+        let after=roads.iter().enumerate().filter(|(i,b)|self.streets.get(*i)!=Some(*b)).map(|(_,b)|b.clone()).collect();
+        self.rings.push(RingRecord{center,radius,before,after});
+    }
+    fn restore_ring(&mut self,i:usize){
+        let r=self.rings.remove(i);
+        self.streets.retain_mut(|s|{
+            if let Some(old)=r.before.iter().find(|a|a.id==s.id){*s=old.clone();true}
+            else{!r.after.iter().any(|a|a.id==s.id)}
+        });
+        self.selected=None;self.selected_junction=Some(r.center);self.dirty=true;
+    }
 }
