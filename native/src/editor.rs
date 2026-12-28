@@ -563,7 +563,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if atlas.access.open && cmd.0!=Action::Access{continue}
             let active=match cmd.0{
                 Action::Plan(t)=>plan.tool==t || (t==PlanTool::Bridge && plan.tool==PlanTool::Viaduct) && !state.terrain_editor.open,
-                Action::Road(t)=>plan.tool==PlanTool::None&&streets.tool==t&& !streets.default_profile.fire_access,
+                Action::Road(t)=>(plan.tool==PlanTool::None&&streets.tool==t&& !streets.default_profile.fire_access) || (t==Tool::Line && plan.drawing_deck()),
                 Action::Fire=>plan.tool==PlanTool::None&&streets.default_profile.fire_access,
                 Action::Grade=>state.terrain_editor.open,
                 Action::Access=>atlas.access.open,
@@ -709,6 +709,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
             if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex) && !plan.kind_matches(desk){
                 plan.browse(ui,desk,&streets);return
+            }
+            if plan.drawing_deck() || (plan.tool==PlanTool::None && streets.tool==Tool::Line && !streets.default_profile.fire_access){
+                plan.road_alignment(ui,&mut streets);
             }
             if plan.tool!=PlanTool::None{
                 if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){plan.road_terrain(ui,&mut state,&mut streets);

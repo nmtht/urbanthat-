@@ -48,7 +48,7 @@ pub const COMMANDS: &[Command] = &[
     Command(Grade, "Terrain & grade", "рельеф"),
     Command(Plan(PlanTool::Boundary), "Project boundary", "граница"),
     Command(Plan(PlanTool::Zone), "Draw zone", "зона"),
-    Command(Road(Tool::Line), "Straight", "прямая R"),
+    Command(Road(Tool::Line), "Road · straight", "прямая R bridge viaduct tunnel мост эстакада тоннель"),
     Command(Road(Tool::Curve), "Curve", "кривая C"),
     Command(Road(Tool::Freehand), "Freehand", "эскиз F"),
     Command(Plan(PlanTool::Junction), "Junctions", "перекресток"),
@@ -56,8 +56,6 @@ pub const COMMANDS: &[Command] = &[
     Command(Fire, "Fire access road", "пожарный"),
     Command(Plan(PlanTool::Stop), "Transit stop", "остановка"),
     Command(Plan(PlanTool::Parking), "Surface parking", "парковка"),
-    Command(Plan(PlanTool::Bridge), "Bridges", "bridge viaduct мост эстакада виадук"),
-    Command(Plan(PlanTool::Tunnel), "Tunnel", "тоннель"),
     Command(Materials, "Materials", "материалы"),
     Command(Light, "Lighting & shadows", "свет тени"),
     Command(Access, "Pedestrian access", "доступность маршруты"),
@@ -844,7 +842,7 @@ mod tests {
         }
         assert!(COMMANDS
             .iter()
-            .any(|c| matches_query(c, "МОСТ") && c.0 == Plan(PlanTool::Bridge)));
+            .any(|c| matches_query(c, "МОСТ") && c.0 == Road(Tool::Line)));
         for tool in [Road(Tool::Line),Plan(PlanTool::Zone),Plan(PlanTool::Vertex),Plan(PlanTool::Stop)] {
             assert!(tool.visible(Territory));
             assert_eq!(tool.target(Territory),Territory);
@@ -854,9 +852,9 @@ mod tests {
     }
     #[test]
     fn ranked_results_follow_command_destinations() {
-        assert!(results("  BRIDGE ", Map, false)[0].0 == Plan(PlanTool::Bridge));
-        assert!(results("МОСТ", Streets, true).iter().any(|c| c.0 == Plan(PlanTool::Bridge)));
-        assert!(results("Bridge", Map, true).iter().all(|c| c.0 != Plan(PlanTool::Bridge)));
+        assert!(results("  BRIDGE ", Map, false)[0].0 == Road(Tool::Line));
+        assert!(results("МОСТ", Streets, true).iter().any(|c| c.0 == Road(Tool::Line)));
+        assert!(results("Bridge", Map, true).iter().all(|c| c.0 != Road(Tool::Line)));
         assert!(results("", Site, false).iter().all(|c| c.0 != Remove));
         assert!(results("no_such_tool", Site, false).is_empty());
         for desk in [Site, Streets, Zones, Architecture, Map, Analytics, Territory] {

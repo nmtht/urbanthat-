@@ -82,25 +82,14 @@ impl Graph {
         let steps =
             ((length / 8.).ceil() as usize).clamp(if bridge.is_some() { 12 } else { 1 }, 4096);
         let mut last = a;
-        let mut h = import.elevation(p);
+        let mut h = import.elevation(p)+bridge.map_or(0.,|s|s.level(0.,s.joins(&plan.structures)));
         for i in 1..=steps {
             let u = i as f32 / steps as f32;
             let pos = p.lerp(q, u);
             let next = if i == steps { b } else { self.node(pos) };
             let level = if let Some(s) = bridge {
-                let ramp = (1.5 * s.height / (s.grade / 100.).max(0.01)).min(length * 0.45);
-                import.elevation(p) * (1. - u)
-                    + import.elevation(q) * u
-                    + ramp_height(
-                        length * u,
-                        length,
-                        ramp,
-                        if s.kind == PlanTool::Tunnel {
-                            -s.height
-                        } else {
-                            s.height
-                        },
-                    )
+                import.elevation(p)*(1.-u)+import.elevation(q)*u+
+                    s.level(s.a.distance(s.b)*u,s.joins(&plan.structures))
             } else {
                 import.elevation(pos)
             };
@@ -180,6 +169,7 @@ impl Graph {
             }
             let profile = edge.street.and_then(|s| roads.get(&s.id).copied());
             let bridge = plan.network.deck_index.get(&edge_id).map(|&i|&plan.structures[i]);
+            if bridge.is_some_and(|s|s.raised()){continue}
             let profile = profile.or_else(|| bridge.map(|s| &s.profile));
             let d = (q - p).normalize_or_zero();
             let mut offsets = [None, None];
