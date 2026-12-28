@@ -1791,9 +1791,9 @@ fn deck_controls(ui:&mut egui::Ui,s:&mut Structure)->bool{
     let old=(s.kind,s.profile.clone());
     if s.a!=s.b {
         ui.horizontal_wrapped(|ui|{
-            ui.selectable_value(&mut s.kind,PlanTool::Bridge,"Bridge");
-            ui.selectable_value(&mut s.kind,PlanTool::Viaduct,"Viaduct");
-            ui.selectable_value(&mut s.kind,PlanTool::Tunnel,"Tunnel");
+            crate::design::alignment(ui,&mut s.kind,PlanTool::Bridge,"Bridge");
+            crate::design::alignment(ui,&mut s.kind,PlanTool::Viaduct,"Viaduct");
+            crate::design::alignment(ui,&mut s.kind,PlanTool::Tunnel,"Tunnel");
         });
         if s.kind==PlanTool::Tunnel{s.style=0;}
     }
@@ -2249,7 +2249,7 @@ impl Planning{
         ui.strong("Road alignment");
         ui.horizontal_wrapped(|ui|{
             for (kind,label) in [(PlanTool::None,"Ground"),(PlanTool::Bridge,"Bridge"),(PlanTool::Viaduct,"Viaduct"),(PlanTool::Tunnel,"Tunnel")]{
-                ui.selectable_value(&mut choice,kind,label);
+                crate::design::alignment(ui,&mut choice,kind,label);
             }
         });
         if choice!=self.tool{

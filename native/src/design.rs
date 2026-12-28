@@ -119,171 +119,129 @@ impl Action {
         }
     }
 }
-// Each chain is a continuous stroke on a 16-unit square.
-fn glyph(a: Action) -> &'static [&'static [(i8, i8)]] {
-    use PlanTool as P;
+// Optical masters are selected by logical size. DPI only changes raster resolution.
+fn glyph(a: Action) -> &'static str {
     match a {
-        Brush(G::Off) => &[&[(2, 2), (14, 14)], &[(14, 2), (2, 14)]],
-        Brush(G::Raise) => &[&[(2, 9), (8, 3), (14, 9)], &[(8, 3), (8, 15)]],
-        Brush(G::Lower) => &[&[(2, 7), (8, 13), (14, 7)], &[(8, 13), (8, 1)]],
-        Brush(G::Level) => &[&[(1, 6), (15, 6)], &[(1, 10), (15, 10)]],
-        Brush(G::Smooth) => &[&[(1, 10), (4, 6), (7, 6), (10, 10), (13, 10), (15, 7)]],
-        Walk(W::Start) => &[&[(2, 14), (2, 1), (14, 4), (2, 8)]],
-        Walk(W::End) => &[
-            &[(8, 15), (2, 6), (5, 1), (11, 1), (14, 6), (8, 15)],
-            &[(7, 6), (9, 6)],
-        ],
-        Walk(W::Passage) => &[&[(1, 8), (15, 8)], &[(11, 4), (15, 8), (11, 12)]],
-        Walk(W::Barrier) => &[
-            &[(1, 4), (15, 4), (15, 10), (1, 10), (1, 4)],
-            &[(3, 10), (3, 15)],
-            &[(13, 10), (13, 15)],
-        ],
-        Walk(W::Door) => &[&[(2, 15), (2, 1), (14, 1), (14, 15)], &[(9, 9), (11, 9)]],
-        Walk(W::Inspect) => &[
-            &[(2, 2), (10, 2), (10, 10), (2, 10), (2, 2)],
-            &[(10, 10), (15, 15)],
-        ],
-        Layer(M::Green) => &[&[(8, 1), (2, 10), (14, 10), (8, 1)], &[(8, 10), (8, 15)]],
-        Layer(M::Figure) => &[
-            &[(1, 1), (1, 15), (15, 15), (15, 1), (1, 1)],
-            &[(6, 2), (6, 14)],
-            &[(10, 2), (10, 14)],
-        ],
-        Layer(M::Density) => glyph(Go(Analytics)),
-        Layer(M::Land) => glyph(Go(Zones)),
-        Go(Site) | Grade => &[
-            &[(1, 6), (7, 2), (15, 4)],
-            &[(1, 10), (7, 6), (15, 8)],
-            &[(1, 14), (7, 10), (15, 12)],
-        ],
-        Go(Streets) | Road(Tool::Line) => {
-            &[&[(2, 15), (6, 1)], &[(10, 15), (14, 1)], &[(7, 11), (9, 5)]]
-        }
-        Go(Zones) | Plan(P::Zone) => &[
-            &[(1, 4), (10, 1), (15, 6), (12, 15), (1, 12), (1, 4)],
-            &[(6, 3), (6, 13)],
-            &[(6, 8), (14, 8)],
-        ],
-        Go(Architecture) => &[
-            &[(1, 14), (1, 5), (10, 1), (15, 5), (15, 14), (1, 14)],
-            &[(10, 1), (10, 14)],
-            &[(4, 7), (4, 10)],
-            &[(7, 6), (7, 9)],
-        ],
-        Go(Territory) | Go(Map) | Import => &[
-            &[
-                (1, 4),
-                (6, 1),
-                (10, 4),
-                (15, 1),
-                (15, 12),
-                (10, 15),
-                (6, 12),
-                (1, 15),
-                (1, 4),
-            ],
-            &[(6, 1), (6, 12)],
-            &[(10, 4), (10, 15)],
-        ],
-        Go(Analytics) | Report(0) => &[
-            &[(2, 14), (2, 9)],
-            &[(6, 14), (6, 5)],
-            &[(10, 14), (10, 8)],
-            &[(14, 14), (14, 1)],
-        ],
-        Plan(P::Select) => &[&[
-            (2, 1),
-            (14, 8),
-            (9, 9),
-            (12, 14),
-            (10, 15),
-            (7, 10),
-            (3, 14),
-            (2, 1),
-        ]],
-        Plan(P::Vertex) => &[
-            &[(1, 14), (7, 5), (15, 12)],
-            &[(5, 1), (9, 1), (9, 5), (5, 5), (5, 1)],
-        ],
-        Plan(P::Boundary) => &[
-            &[(1, 1), (8, 1)],
-            &[(12, 1), (15, 1), (15, 8)],
-            &[(15, 12), (15, 15), (7, 15)],
-            &[(3, 15), (1, 15), (1, 5)],
-        ],
-        Road(Tool::Curve) => &[
-            &[(1, 14), (2, 9), (4, 5), (8, 3), (15, 2)],
-            &[(1, 2), (1, 5)],
-            &[(1, 2), (5, 2)],
-        ],
-        Road(Tool::Freehand) => &[&[(1, 13), (4, 3), (6, 2), (7, 13), (9, 13), (12, 5), (15, 8)]],
-        Road(_) => &[&[(3, 15), (3, 1)], &[(3, 13), (6, 7), (10, 4), (15, 3)]],
-        Plan(P::Junction) => &[
-            &[(1, 5), (15, 5)],
-            &[(1, 11), (15, 11)],
-            &[(5, 1), (5, 15)],
-            &[(11, 1), (11, 15)],
-        ],
-        Fire => &[
-            &[(2, 12), (2, 6), (10, 6), (10, 12), (2, 12)],
-            &[(10, 8), (13, 8), (15, 12), (10, 12)],
-            &[(4, 12), (4, 15)],
-            &[(12, 12), (12, 15)],
-            &[(4, 3), (12, 3)],
-        ],
-        Plan(P::Stop) => &[
-            &[(3, 14), (3, 2), (13, 2), (13, 14)],
-            &[(3, 8), (13, 8)],
-            &[(3, 12), (13, 12)],
-        ],
-        Plan(P::Parking) => &[&[(4, 15), (4, 2), (10, 2), (13, 4), (13, 7), (10, 9), (4, 9)]],
-        Plan(P::Bridge) => &[
-            &[(1, 8), (15, 8)],
-            &[(3, 14), (3, 2), (8, 6), (13, 2), (13, 14)],
-        ],
-        Plan(P::Viaduct) => &[
-            &[(1, 4), (15, 4)],
-            &[(2, 14), (2, 4), (8, 9), (14, 4), (14, 14)],
-        ],
-        Plan(P::Tunnel) => &[
-            &[(1, 14), (1, 7), (3, 3), (8, 1), (13, 3), (15, 7), (15, 14)],
-            &[(5, 14), (5, 7), (8, 5), (11, 7), (11, 14)],
-        ],
-        Materials | Report(1) => &[
-            &[(1, 5), (8, 1), (15, 5), (8, 9), (1, 5)],
-            &[(1, 9), (8, 13), (15, 9)],
-        ],
-        Light => &[
-            &[(1, 13), (15, 13)],
-            &[(4, 11), (5, 8), (8, 7), (11, 8), (12, 11)],
-            &[(8, 1), (8, 4)],
-            &[(1, 4), (3, 6)],
-            &[(13, 6), (15, 4)],
-        ],
-        Access => &[
-            &[(1, 14), (6, 14), (6, 6), (12, 6), (12, 1)],
-            &[(9, 4), (12, 1), (15, 4)],
-        ],
-        Remove => &[
-            &[(1, 4), (15, 4)],
-            &[(3, 4), (4, 15), (12, 15), (13, 4)],
-            &[(6, 1), (10, 1)],
-        ],
-        Report(_) => &[
-            &[(1, 13), (15, 13)],
-            &[(1, 9), (15, 9)],
-            &[(1, 5), (15, 5)],
-            &[(1, 1), (15, 1)],
-        ],
-        _ => &[
-            &[(1, 5), (15, 5)],
-            &[(5, 2), (5, 8)],
-            &[(1, 12), (15, 12)],
-            &[(11, 9), (11, 15)],
-        ],
+        Go(Site) => "site",
+        Go(Streets) => "streets",
+        Go(Zones) => "zoning",
+        Go(Architecture) => "architecture",
+        Go(Territory) => "territory",
+        Go(Map) => "master-plan",
+        Go(Analytics) => "analytics",
+        Plan(PlanTool::Select) => "select",
+        Plan(PlanTool::Vertex) => "edit-vertices",
+        Remove => "delete-selection",
+        Import => "import-map",
+        Grade => "terrain-grade",
+        Plan(PlanTool::Boundary) => "project-boundary",
+        Plan(PlanTool::Zone) => "draw-zone",
+        Road(Tool::Line) => "straight",
+        Road(Tool::Curve) => "curve",
+        Road(Tool::Freehand) => "freehand",
+        Plan(PlanTool::Junction) => "junctions",
+        Road(Tool::Ramp) => "at-grade-ramp",
+        Fire => "fire-access-road",
+        Plan(PlanTool::Stop) => "transit-stop",
+        Plan(PlanTool::Parking) => "surface-parking",
+        Materials => "materials",
+        Light => "lighting-shadows",
+        Access => "pedestrian-access",
+        Report(3) => "pedestrian-access",
+        Report(4) => "junctions",
+        Report(5) => "passage",
+        Report(6) => "transit-stop",
+        Report(7) => "streets",
+        Report(0) => "street-network",
+        Report(1) => "land-balance",
+        Report(2) => "floor-area",
+        Brush(G::Off) => "brush-off",
+        Brush(G::Raise) => "raise",
+        Brush(G::Lower) => "lower",
+        Brush(G::Smooth) => "smooth",
+        Brush(G::Level) => "level",
+        Walk(W::Start) => "a-start",
+        Walk(W::End) => "b-end",
+        Walk(W::Passage) => "passage",
+        Walk(W::Barrier) => "barrier",
+        Walk(W::Door) => "entrance",
+        Walk(W::Inspect) => "inspect",
+        Layer(M::Land) => "land-use",
+        Layer(M::Figure) => "figure-ground",
+        Layer(M::Density) => "built-far",
+        Layer(M::Green) => "green-net-area",
+        Settings => "interface",
+        Plan(PlanTool::Bridge) => "bridges",
+        Plan(PlanTool::Viaduct) => "viaduct",
+        Plan(PlanTool::Tunnel) => "tunnel",
+        _ => "interface",
     }
 }
+
+macro_rules! masters {
+    ($($name:literal),*) => {
+        const ART: &[(&str, [&str; 3])] = &[
+            $(($name, [
+                include_str!(concat!("../assets/optical/16/", $name, ".svg")),
+                include_str!(concat!("../assets/optical/20/", $name, ".svg")),
+                include_str!(concat!("../assets/optical/24/", $name, ".svg")),
+            ])),*
+        ];
+    };
+}
+masters!("a-start", "analytics", "architecture", "at-grade-ramp", "b-end", "barrier", "brand/ut", "bridges", "brush-off", "built-far", "curve", "delete-selection", "draw-zone", "edit-vertices", "entrance", "figure-ground", "fire-access-road", "floor-area", "freehand", "green-net-area", "import-map", "inspect", "interface", "junctions", "land-balance", "land-use", "level", "lighting-shadows", "lower", "master-plan", "materials", "passage", "pedestrian-access", "project-boundary", "raise", "select", "site", "smooth", "straight", "street-network", "streets", "surface-parking", "terrain-grade", "territory", "transit-stop", "tunnel", "viaduct", "zoning");
+
+fn raster(svg: &str, px: u32) -> egui::ColorImage {
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default()).expect("embedded optical SVG");
+    let mut pix = resvg::tiny_skia::Pixmap::new(px, px).unwrap();
+    let scale = px as f32 / tree.size().width();
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pix.as_mut());
+    let mut mask = egui::ColorImage::new([px as usize; 2], Ink::TRANSPARENT);
+    for (out, src) in mask.pixels.iter_mut().zip(pix.pixels()) {
+        *out = Ink::from_white_alpha(src.alpha());
+    }
+    mask
+}
+
+fn optical(ui: &Ui, name: &'static str, size: usize, color: Ink) -> egui::Image<'static> {
+    let px = (size as f32 * ui.ctx().pixels_per_point()).round().clamp(8., 256.) as u32;
+    let key = egui::Id::new(("optical", name, size, px));
+    let tex = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
+        let art = &ART.iter().find(|x| x.0 == name).expect("registered icon").1;
+        let svg = art[match size {16 => 0, 20 => 1, _ => 2}];
+        let handle = ui.ctx().load_texture(name, raster(svg, px), egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(key, handle.clone()));
+        handle
+    });
+    egui::Image::new((tex.id(), egui::Vec2::splat(size as f32))).tint(color)
+}
+
+pub fn brand(ui: &Ui) -> egui::Image<'static> {
+    optical(ui, "brand/ut", 24, ui.visuals().text_color())
+}
+
+pub fn alignment(ui: &mut Ui, current: &mut PlanTool, kind: PlanTool, label: &str) {
+    let name = if kind == PlanTool::None { "straight" } else { glyph(Plan(kind)) };
+    let on = *current == kind;
+    let image = optical(ui, name, 16, if on {accent(ui)} else {ui.visuals().text_color()});
+    if ui.add(egui::Button::image_and_text(image, label).selected(on)).clicked() {
+        *current = kind;
+    }
+}
+
+#[test]
+fn optical_masters_render_at_both_pixel_densities() {
+    for (name, art) in ART {
+        for (i, svg) in art.iter().enumerate() {
+            for dpi in [1, 2] {
+                let image = raster(svg, (16 + 4 * i as u32) * dpi);
+                assert!(image.pixels.iter().any(|c| c.a() > 128), "{name}");
+                assert!(image.pixels.iter().any(|c| c.a() == 0), "{name}");
+            }
+        }
+    }
+}
+
 pub fn choices<T: Copy + PartialEq>(
     ui: &mut Ui,
     active: &mut T,
@@ -327,16 +285,9 @@ pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
     } else {
         color
     };
-    let origin = r.left_center() + vec2(8., -8.);
-    for chain in glyph(cmd.0) {
-        p.add(egui::Shape::line(
-            chain
-                .iter()
-                .map(|&(x, y)| origin + vec2(x as f32, y as f32))
-                .collect(),
-            Stroke::new(1.55_f32, icon),
-        ));
-    }
+    let size = if r.height() >= 32. {24} else if r.height() >= 28. {20} else {16};
+    let slot = Rect::from_center_size(r.left_center() + vec2(17., 0.), egui::Vec2::splat(size as f32));
+    optical(ui, glyph(cmd.0), size, icon).paint_at(ui, slot);
     p.text(
         r.left_center() + vec2(34., 0.),
         Align2::LEFT_CENTER,
@@ -841,7 +792,7 @@ mod tests {
     #[test]
     fn commands_are_unique_and_searchable() {
         for (i, c) in COMMANDS.iter().enumerate() {
-            assert!(!glyph(c.0).is_empty());
+            assert!(ART.iter().any(|a| a.0 == glyph(c.0)));
             assert!(!COMMANDS[..i].iter().any(|a| a.0 == c.0));
             assert!(matches_query(c, c.1));
         }
