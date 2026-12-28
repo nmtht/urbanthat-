@@ -5,6 +5,7 @@ use bevy_egui::egui::{self, vec2, Align2, Color32 as Ink, FontId, Rect, Stroke};
 use serde::{Deserialize, Serialize};
 
 mod assembly;
+pub(crate) mod auto;
 mod layout;
 mod output;
 type Picture = (egui::TextureId, egui::Vec2);
@@ -51,6 +52,8 @@ struct Page {
     frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<assembly::Facts>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    drawing:Option<auto::Drawing>,
 }
 impl Page {
     fn new() -> Self {
@@ -69,6 +72,7 @@ impl Page {
             gap: 5.,
             frame: None,
             facts: None,
+            drawing:None,
         }
     }
     fn fit(&mut self) {
@@ -175,11 +179,12 @@ impl Panel {
         ctx: &egui::Context,
         state: &mut ImportState,
         project: &mut ProjectSession,
-        metrics: &crate::PlanMetrics,
+        plan: &crate::Planning, streets:&crate::StreetEditor,
     ) {
+        let metrics=&plan.metrics;
         let books = &mut state.albums.0;
         if let Some(draft) = &mut self.draft {
-            match draft.show(ctx, &state.views, metrics) {
+            match draft.show(ctx, &state.views, metrics,plan,streets,&state.link) {
                 assembly::Result::Cancel => self.draft = None,
                 assembly::Result::Create(album) => {
                     self.album = books.len();
@@ -523,7 +528,19 @@ impl Panel {
                             block.fit(p.w, p.h);
                         }
                         ui.separator();
-                        if p.facts.is_some() {
+                        if let Some(d)=&p.drawing{
+                            ui.strong("Generated view");
+                            ui.small("Frozen geometry · scale follows sheet size");
+                            let kind=d.kind;
+                            if ui.button("Refresh from project").clicked(){
+                                let scene=plan.sheet_scene(streets,&state.link);
+                                if scene.available()&&(kind!=auto::Kind::Analysis||!scene.overlay.is_empty()){
+                                    if kind==auto::Kind::Analysis{p.title=scene.analysis.clone();}
+                                    p.drawing=Some(scene.drawing(kind));
+                                }
+                            }
+                            if ui.button("Remove generated view").clicked(){p.drawing=None;}
+                        }else if p.facts.is_some() {
                             ui.strong("Project metrics");
                             ui.small("Snapshot of all project zones");
                             if p.facts != assembly::Facts::read(metrics) {
@@ -798,7 +815,7 @@ fn draw(
         }
         let mut font = if cover {
             unit * 0.14
-        } else if p.frame.is_some() || p.facts.is_some() {
+        } else if p.frame.is_some() || p.facts.is_some() || p.drawing.is_some() {
             unit * 0.06
         } else {
             unit * 0.108
@@ -810,7 +827,9 @@ fn draw(
         }
         ink.galley(egui::pos2(area.left(), title_y), text, GRAPHITE);
     }
-    if let Some(facts) = &p.facts {
+    if let Some(drawing)=&p.drawing{
+        drawing.draw(&ink,area,z);
+    } else if let Some(facts) = &p.facts {
         facts.draw(&ink, area);
     } else if let Some(texture) = texture {
         let body = Rect::from_min_max(area.min + vec2(0., unit * 0.17), area.max);

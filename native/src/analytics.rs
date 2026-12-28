@@ -534,3 +534,18 @@ mod tests{
         assert_eq!(areas[2],0.);
     }
 }
+
+impl Panel{
+    pub(super) fn sheet_report(&self,s:&mut crate::publishing::auto::Scene){
+        if self.report.lines.is_empty()&&self.report.faces.is_empty()&&self.report.dots.is_empty(){return}
+        let rgb=|c:Ink|[c.r(),c.g(),c.b()];
+        s.analysis=match self.tab{3=>"Accessibility",4=>"Connectivity",5=>"Routes",6=>"Public transport",_=>"Traffic"}.into();
+        for (a,c) in &self.report.faces{
+            let [r,g,b,_]=c.to_srgba_unmultiplied();
+            s.overlay.push((a.to_vec(),[r,g,b].map(|v|v/2+120)));
+        }
+        for (a,c) in &self.report.lines{s.overlay.push((a.to_vec(),rgb(*c)));}
+        for (a,c) in &self.report.dots{s.overlay.push((vec![*a],rgb(*c)));}
+        s.report=self.report.rows.iter().map(|(c,m)|(m.clone(),rgb(*c))).collect();
+    }
+}

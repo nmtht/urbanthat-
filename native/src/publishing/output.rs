@@ -677,3 +677,36 @@ mod tests {
         println!("{}", settings.export(&a, &views).unwrap());
     }
 }
+
+#[cfg(test)]
+mod atlas_test{
+    use super::*;
+    #[test]
+    fn generated_album_pdf(){
+        use bevy::prelude::Vec2;
+        let mut scene=auto::Scene::default();
+        scene.boundary=vec![Vec2::ZERO,Vec2::X*200.,Vec2::splat(200.),Vec2::Y*200.];
+        scene.zones.push((scene.boundary.clone(),"Residential".into()));
+        for x in 0..4{for y in 0..3{
+            let start=Vec2::new(12.+x as f32*46.,15.+y as f32*64.);
+            scene.blocks.push((scene.boundary.iter().map(|q|start+*q*0.14).collect(),10.+x as f32*4.));
+        }}
+        scene.roads.push((vec![Vec2::new(-40.,60.),Vec2::new(260.,60.)],12.,0));
+        scene.stops.push(Vec2::new(120.,60.));
+        scene.summary.push("12 buildings".into());
+        let mut a=Album::new();a.pages.clear();
+        use auto::Kind::*;
+        for (kind,title) in [(Context,"Context"),(Master,"Master plan"),(Perspective,"Perspective"),(Metrics,"Metrics")]{
+            let mut p=Page::new();p.title=title.into();p.drawing=Some(scene.drawing(kind));a.pages.push(p);
+        }
+        let dir=std::env::temp_dir().join(format!("atlas-{}",crate::new_id()));
+        fs::create_dir(&dir).unwrap();
+        let s=Settings{pdf:true,svg:true,png:true,dpi:72,selected:a.pages.iter().map(|p|p.id).collect(),folder:dir.to_string_lossy().into_owned()};
+        let bytes=serde_json::to_vec(&a).unwrap();
+        let restored:Album=serde_json::from_slice(&bytes).unwrap();
+        s.write(&restored,&Book::default(),&dir).unwrap();
+        assert!(fs::read(dir.join("album.pdf")).unwrap().starts_with(b"%PDF"));
+        assert!(fs::read_to_string(dir.join("sheet-002.svg")).unwrap().contains("<polygon"));
+        if std::env::var_os("UT_QA_ATLAS").is_none(){fs::remove_dir_all(dir).unwrap();}
+    }
+}

@@ -2301,3 +2301,33 @@ fn continuous_road_spans(){
     assert!(p.structures[0].raised());
     assert!(p.snapshot().validate().is_ok());
 }
+
+impl Planning {
+    pub(crate) fn sheet_scene(&self, streets:&StreetEditor, link:&crate::territory::Link)->crate::publishing::auto::Scene{
+        use crate::publishing::auto::*;
+        let mut scene=Scene::default();
+        scene.boundary=self.boundary.clone();
+        scene.sites=link.sheet_sites();
+        scene.zones=self.zones.iter().map(|z|(z.poly.clone(),z.spec.use_type.name().to_owned())).collect();
+        scene.blocks=self.buildings.iter().map(|b|{
+            let ring=b.footprint.exterior().0.iter().map(|q|Vec2::new(q.x as f32,q.y as f32)).collect();
+            (ring,b.height)
+        }).collect();
+        scene.roads=streets.streets.iter().map(|s|(s.points.clone(),s.profile.total(),0)).collect();
+        for s in &self.structures{
+            scene.roads.push((vec![s.a,s.b],s.profile.total(),if s.kind==PlanTool::Tunnel{2}else{1}));
+        }
+        scene.stops=self.stops.iter().map(|s|s.p).collect();
+        scene.summary=vec![
+            format!("{} buildings",scene.blocks.len()),
+            format!("{:.0} m² floor area",self.buildings.iter().map(|b|b.footprint.unsigned_area()*b.count as f64).sum::<f64>()),
+            format!("{} parking spaces",self.metrics.stalls),
+            format!("{} transit stops",self.stops.len()),
+            format!("{:.2} km network",self.network.edges.iter().map(|e|e.length).sum::<f32>()/1000.),
+            format!("{} components",self.network.stats.components),
+            format!("{} dead ends",self.network.stats.ends),
+        ];
+        self.analysis.sheet_report(&mut scene);
+        scene
+    }
+}

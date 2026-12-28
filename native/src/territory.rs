@@ -982,3 +982,9 @@ impl Link {
         self.map.clone_from(&v.map);
     }
 }
+
+impl Link{
+    pub(crate) fn sheet_sites(&self)->Vec<(String,Vec2,f32)>{
+        self.areas.iter().map(|a|(a.name.clone(),a.center,a.side)).collect()
+    }
+}

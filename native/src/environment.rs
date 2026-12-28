@@ -56,7 +56,7 @@ pub fn update_environment(env:Res<Environment>,orbit:Res<Orbit>,streets:Res<Stre
             _=>continue,
         };
         let speed=if snow{0.8+hash(1)*1.3}else{7.+hash(1)*5.};
-        let wave=t*(0.7+hash(3))+hash(2)*6.283;
+        let wave=t*(0.7+hash(3))+hash(2)*std::f32::consts::TAU;
         let flow=wind*(0.55+hash(4))-Vec3::Y*speed;
         let flutter=if snow{0.016*wave.sin()}else{0.};
         let rate=if snow{(speed/height).clamp(0.035,0.28)}else{(speed/height).clamp(0.26,1.8)};

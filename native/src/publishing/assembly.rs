@@ -95,6 +95,7 @@ const ALL: &[Sheet] = &[
     Perspective,
 ];
 const PRESETS: &[(&str, &[Sheet])] = &[
+    ("Project atlas", &[Cover, Context, Master, Zones, Roads, Transit, Massing, Perspective, Metrics]),
     ("Express", &[Cover, Master, Perspective, Metrics]),
     (
         "Architecture",
@@ -214,6 +215,9 @@ pub(super) struct Draft {
     selected: Vec<Sheet>,
     picks: HashMap<Sheet, Option<u64>>,
     skip: bool,
+    manual_only:bool,
+    omit_analysis:bool,
+    scene:Option<auto::Scene>,
     paper: Option<usize>,
     portrait: bool,
 }
@@ -281,6 +285,22 @@ impl Draft {
         }
         found
     }
+    fn generated(&self,s:Sheet)->Option<auto::Kind>{
+        if self.manual_only||self.path==Path::Blank||self.picks.contains_key(&s)||!self.scenario.is_empty(){return None}
+        let scene=self.scene.as_ref().filter(|x|x.available())?;
+        use auto::Kind as K;
+        Some(match s{
+            Context=>K::Context,Site=>K::Site,Master=>K::Master,
+            Zones if !scene.zones.is_empty()=>K::Zones,
+            Roads if !scene.roads.is_empty()=>K::Roads,
+            Transit if !scene.stops.is_empty()=>K::Transit,
+            Green if scene.zones.iter().any(|z|z.1=="Park / green")=>K::Green,
+            Massing if !scene.blocks.is_empty()=>K::Massing,
+            Perspective if !scene.blocks.is_empty()=>K::Perspective,
+            Metrics=>K::Metrics,
+            _=>return None,
+        })
+    }
     fn build(&self, frames: &[Source], m: &PlanMetrics) -> Option<Album> {
         let links = self.assign(frames);
         let mut album = Album::new();
@@ -301,23 +321,36 @@ impl Draft {
                     s.info().0.into()
                 };
                 p.frame = links.get(&s).copied();
-                if s == Metrics {
+                if let Some(kind)=self.generated(s).filter(|_|p.frame.is_none()){
+                    p.drawing=Some(self.scene.as_ref().unwrap().drawing(kind));
+                }else if s == Metrics {
                     p.facts = Facts::read(m)
                 }
-                if s != Cover && self.skip && p.frame.is_none() && p.facts.is_none() {
+                if s != Cover && self.skip && p.frame.is_none() && p.facts.is_none() && p.drawing.is_none() {
                     return None;
                 }
                 Some(p)
             })
             .collect();
+        if self.path!=Path::Blank&&!self.manual_only&&!self.omit_analysis&&self.scenario.is_empty(){
+            if let Some(scene)=self.scene.as_ref().filter(|s|!s.overlay.is_empty()){
+                let mut p=Page::new();
+                let (_,w,h)=ISO[self.paper.unwrap_or(3)];
+                (p.w,p.h)=if self.portrait{(w,h)}else{(h,w)};
+                p.title=scene.analysis.clone();
+                p.drawing=Some(scene.drawing(auto::Kind::Analysis));
+                album.pages.push(p);
+            }
+        }
         (!album.pages.is_empty()).then_some(album)
     }
     pub(super) fn show(
         &mut self,
         ctx: &egui::Context,
         book: &crate::views::Book,
-        m: &PlanMetrics,
+        m: &PlanMetrics,plan:&crate::Planning,streets:&crate::StreetEditor,link:&crate::territory::Link,
     ) -> Result {
+        if self.scene.is_none(){self.scene=Some(plan.sheet_scene(streets,link));}
         let mut result = Result::Stay;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return Result::Cancel;
@@ -394,14 +427,18 @@ impl Draft {
             let frames:Vec<_>=book.assembly_frames().filter(|f|self.scenario.is_empty()||f.3==self.scenario).collect();
             let links=self.assign(&frames);
             let list=self.list().to_vec();
-            let missing=list.iter().filter(|s|match s{Cover=>false,Metrics=>m.zones.is_empty(),_=>!links.contains_key(s)}).count();
-            ui.small("Review suggested matches. Save Manual or Frozen views in the editor for missing illustrations.");
+            ui.checkbox(&mut self.manual_only,"Use saved views only");
+            let analysis=!self.manual_only&&self.scenario.is_empty()&&self.scene.as_ref().is_some_and(|s|!s.overlay.is_empty());
+            if analysis{ui.checkbox(&mut self.omit_analysis,"Omit last transport calculation");}
+            let extra=usize::from(analysis&&!self.omit_analysis);
+            let missing=list.iter().filter(|s|self.generated(**s).is_none()&&match s{Cover=>false,Metrics=>m.zones.is_empty(),_=>!links.contains_key(s)}).count();
+            ui.small("Unmatched sheets use current project geometry when available. Named scenarios use saved views.");
             ui.small("Metrics use all current project zones, regardless of scenario.");
             ui.separator();
             ui.horizontal_wrapped(|ui|{
-                ui.strong(format!("{} ready   ·   {} missing",list.len()-missing,missing));
+                ui.strong(format!("{} ready   ·   {} missing",list.len()+extra-missing,missing));
                 ui.checkbox(&mut self.skip,"Skip missing sheets");
-                let n=list.len()-if self.skip{missing}else{0};
+                let n=list.len()+extra-if self.skip{missing}else{0};
                 if ui.add_enabled(n>0,egui::Button::new(format!("Create album  ·  {n}"))).clicked(){
                     if let Some(a)=self.build(&frames,m){result=Result::Create(a);}
                 }
@@ -417,17 +454,19 @@ impl Draft {
                         ui.add_sized([196.,24.],egui::Label::new(s.info().0).halign(egui::Align::Min));
                         match s{
                             Cover=>{ui.label("Album title");}
-                            Metrics=>{if m.zones.is_empty(){ui.colored_label(Ink::from_rgb(195,95,38),"Missing · add project zones");}else{ui.label(format!("{} project zones",m.zones.len()));}}
+                            Metrics=>{if self.generated(s).is_some(){ui.label("Project map + indicators");}else if m.zones.is_empty(){ui.colored_label(Ink::from_rgb(195,95,38),"Missing · add project zones");}else{ui.label(format!("{} project zones",m.zones.len()));}}
                             _=>{
                                 let current=links.get(&s).copied();
-                                let label=frames.iter().find(|x|Some(x.0)==current).map_or("Missing frame",|f|f.1);
+                                let generated=self.generated(s).is_some();
+                                let label=frames.iter().find(|x|Some(x.0)==current).map_or(if generated{"Generated view"}else{"No frame"},|f|f.1);
                                 egui::ComboBox::from_id_salt(("source",i)).width(185.).selected_text(label).show_ui(ui,|ui|{
-                                    if ui.selectable_label(current.is_none(),"Title only").clicked(){self.picks.insert(s,None);}
+                                    if ui.selectable_label(false,"Automatic").clicked(){self.picks.remove(&s);}
+                                    if ui.selectable_label(current.is_none()&&!generated,"Title only").clicked(){self.picks.insert(s,None);}
                                     for &(id,name,desk,scenario) in &frames{
                                         if ui.push_id(id,|ui|ui.selectable_label(current==Some(id),format!("{name} · {desk:?}  {scenario}"))).inner.clicked(){self.picks.insert(s,Some(id));}
                                     }
                                 });
-                                if current.is_none(){ui.colored_label(Ink::from_rgb(195,95,38),"Missing");}
+                                if current.is_none()&&generated{ui.small("Auto");}else if current.is_none(){ui.colored_label(Ink::from_rgb(195,95,38),"Missing");}
                                 else{ui.small(if self.picks.contains_key(&s){"Selected"}else{"Suggested"});}
                             }
                         }
