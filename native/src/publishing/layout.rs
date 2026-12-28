@@ -538,7 +538,7 @@ impl Editor {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            for (axis, labels) in [["Слева", "По центру", "Справа"], ["Сверху", "По середине", "Снизу"]]
+            for (axis, labels) in [["Слева", "По центру", "Справа"], ["Сверху", "По центру", "Снизу"]]
                 .iter()
                 .enumerate()
             {

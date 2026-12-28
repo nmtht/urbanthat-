@@ -321,12 +321,12 @@ fn pdf_page(
         .media_box(bounds)
         .trim_box(bounds)
         .contents(stream);
-    page.resources().x_objects().pair(Name(b"Лист"), form);
+    page.resources().x_objects().pair(Name(b"Sheet"), form);
     page.finish();
     let mut content = Content::new();
     content
         .transform([w, 0., 0., h, 0., 0.])
-        .x_object(Name(b"Лист"));
+        .x_object(Name(b"Sheet"));
     pdf.stream(stream, &content.finish());
     Ok(id)
 }

@@ -500,7 +500,7 @@ impl StreetEditor {
         });
         let name = |key: ApproachKey| self.streets.iter().find(|street| street.id == key.street)
             .map_or_else(|| "Улица".to_owned(), |street| {
-                format!("{} · в сторону {}", street.name, if key.reversed { "start" } else { "end" })
+                format!("{} · к {}", street.name, if key.reversed { "началу" } else { "концу" })
             });
         let mut changed = false;
         let arms = node.sorted_arms();

@@ -465,7 +465,7 @@ impl Panel{
             for (i,&q) in self.starts.iter().enumerate().chain(self.dest.filter(|_|self.tab!=3).iter().map(|q|(usize::MAX,q))){
                 let pos=project(q);
                 paint.circle_filled(pos,11.,Ink::from_rgb(25,41,67));
-                paint.text(pos,egui::Align2::CENTER_CENTER,if i==usize::MAX{"B".into()}else if i==0{"A".into()}else{format!("{}",i+1)},egui::FontId::proportional(12.),Ink::WHITE);
+                paint.text(pos,egui::Align2::CENTER_CENTER,if i==usize::MAX{"Б".into()}else if i==0{"А".into()}else{format!("{}",i+1)},egui::FontId::proportional(12.),Ink::WHITE);
             }
         }
     }

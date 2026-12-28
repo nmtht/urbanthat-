@@ -238,7 +238,7 @@ impl Browser {
             .iter()
             .rev()
             .take(12)
-            .map(|(n, c)| (n.as_str(), *c))
+            .map(|(n, c)| (crate::osm::layer_label(n), *c))
             .collect()
     }
     pub fn open(&mut self, path: String, state: &mut crate::ImportState, o: &mut Orbit) {
@@ -383,7 +383,7 @@ impl Browser {
             });
         }
         if self.loaded == NIKOLAEVKA {
-            ui.small("Overview only · Natural Earth / ЦПУР / SRTM30+");
+            ui.small("Только обзор · Natural Earth / ЦПУР / SRTM30+");
         }
         ui.separator();
         if self.range_revision != Some(state.terrain_revision) {
@@ -514,7 +514,7 @@ impl Browser {
                     } else {
                         ui.color_edit_button_srgb(&mut s.color);
                     }
-                    ui.label(&l.name)
+                    ui.label(crate::osm::layer_label(&l.name))
                         .on_hover_text(format!("Записей {}", l.count));
                 });
                 ui.horizontal(|ui| {

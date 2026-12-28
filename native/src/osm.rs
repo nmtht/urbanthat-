@@ -269,7 +269,7 @@ impl Wizard {
                 Err(msg) => {
                     self.status = format!(
                         "Ошибка {} · {msg}",
-                        if self.searching { "Поиск" } else { "Создание" }
+                        if self.searching { "поиска" } else { "создания" }
                     )
                 }
                 Ok(value) if self.searching => {
@@ -608,7 +608,7 @@ fn territory_failure_remains_visible() {
     assert!(wizard.poll().is_none());
     assert!(wizard.status.contains("403"));
     wizard.poll();
-    assert!(wizard.status.contains("Ошибка Создание"));
+    assert!(wizard.status.contains("Ошибка создания"));
 }
 
 #[test]
@@ -649,4 +649,8 @@ pub(crate) fn clipboard_text(clipboard: &mut bevy_egui::EguiClipboard) -> Option
         text
     };
     text
+}
+
+pub(crate) fn layer_label(name:&str)->&str{
+    LAYERS.iter().position(|v|*v==name).map_or(name,|i|LAYER_NAMES[i])
 }

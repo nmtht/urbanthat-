@@ -513,7 +513,7 @@ impl Map {
                 if ui
                     .small_button(format!(
                         "{} · {} #{}",
-                        c.layers[f.layer].name,
+                        crate::osm::layer_label(&c.layers[f.layer].name),
                         f.name,
                         id + 1
                     ))
@@ -545,7 +545,7 @@ impl Map {
             let f = &self.objects[id];
             ui.group(|ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(format!("{} · {}", c.layers[f.layer].name, f.name));
+                    ui.strong(format!("{} · {}", crate::osm::layer_label(&c.layers[f.layer].name), f.name));
                     if ui.small_button("×").clicked() {
                         self.selected = None
                     }

@@ -158,7 +158,7 @@ impl Sheet {
                 &["master plan", "masterplan", "генплан", "мастер-план"],
             ),
             Zones => (
-                "Использование",
+                "Функциональное зонирование",
                 Some(Desk::Zones),
                 &["land use", "zoning", "зонир"],
             ),
@@ -173,7 +173,7 @@ impl Sheet {
                 &["green", "landscape", "ландшафт", "озелен"],
             ),
             Transit => (
-                "Общ. транспорт",
+                "Общественный транспорт",
                 None,
                 &["transit", "transport", "транспорт"],
             ),
@@ -181,7 +181,7 @@ impl Sheet {
             Massing => (
                 "Аксонометрия",
                 Some(Desk::Architecture),
-                &["massing", "объём", "объем"],
+                &["massing", "объём", "объем", "аксонометр"],
             ),
             Facades => ("Фасады", None, &["facade", "façade", "фасад"]),
             Courtyard => ("Двор", None, &["courtyard", "двор"]),

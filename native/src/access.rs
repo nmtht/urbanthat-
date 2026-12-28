@@ -145,9 +145,9 @@ impl Access {
             egui::ScrollArea::vertical().id_salt("transfers").max_height(190.).show(ui,|ui|{
                 for (time,name,p,online,mode) in rows {
                     ui.horizontal_wrapped(|ui|{
-                        if ui.add_enabled(online,egui::Button::new("A")).clicked(){pick=Some((true,p));}
-                        if ui.add_enabled(online,egui::Button::new("B")).clicked(){pick=Some((false,p));}
-                        let status=if !online {"offline".into()} else if time.is_finite(){format!("{:.1} мин",time/60.)} else if self.start.is_some() {"unreachable".into()} else {"ready".into()};
+                        if ui.add_enabled(online,egui::Button::new("А")).clicked(){pick=Some((true,p));}
+                        if ui.add_enabled(online,egui::Button::new("Б")).clicked(){pick=Some((false,p));}
+                        let status=if !online {"вне сети".into()} else if time.is_finite(){format!("{:.1} мин",time/60.)} else if self.start.is_some() {"недоступно".into()} else {"готово".into()};
                         ui.label(format!("{} · {status}",["Автобус","BRT","Трамвай","Ж/д"][mode.min(3)])).on_hover_text(name.as_str());
                     });
                 }
@@ -471,7 +471,7 @@ impl Access {
                 }
             }
         }
-        for (pos, name) in [(self.start, "A"), (self.end, "B"), (self.pending, "+")] {
+        for (pos, name) in [(self.start, "А"), (self.end, "Б"), (self.pending, "+")] {
             if let Some(p) = pos {
                 paint.circle_filled(project(p), 11., ROUTE);
                 paint.text(

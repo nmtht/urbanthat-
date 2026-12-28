@@ -350,7 +350,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     perf.tick();
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     let shortcut = |key: &str| format!("{modifier}{key}");
-    let narrow = ctx.screen_rect().width() < 1330.;
+    let narrow = ctx.screen_rect().width() < 1540.;
     let previous_desk = atlas.desk;
     poll_terrain(&mut state,&mut orbit);
     atlas.browser.sync(&state.link);
@@ -402,7 +402,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.checkbox(&mut project.history_open,"История проекта");
                 ui.checkbox(&mut project.autosave,"Автосохранение");
                 ui.checkbox(&mut perf.open,"Производительность");
-                let quality=streets.quality;ui.menu_button(format!("Графика · {}",["Низкое","Среднее","Высокое"][quality as usize]),|ui|{for (i,label) in ["Низкое","Среднее","Высокое"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
+                let quality=streets.quality;ui.menu_button(format!("Качество · {}",["Низкое","Среднее","Высокое"][quality as usize]),|ui|{for (i,label) in ["Низкое","Среднее","Высокое"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
                 if ui.button("Материалы и ресурсы").clicked(){env.materials_open=true;ui.close_menu();}
                 if ui.button("Параметры окружения").clicked(){env.open=true;ui.close_menu();}
                 ui.checkbox(&mut streets.snap_enabled,"Привязка к геометрии");ui.separator();ui.small(&project.message);
