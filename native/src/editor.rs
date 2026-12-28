@@ -694,7 +694,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::ScrollArea::vertical().id_salt(("inspector",desk as u8,plan.stats_open,plan.stats_tab)).show(ui,|ui|{
             if report && plan.stats_tab>=3{
                 if !atlas.map() && ui.button("Return to 2D plan").clicked(){atlas.locked=Some(Scale::Plan);}
-                plan.analytics_panel(ui,&streets,&state);return}
+                plan.analytics_panel(ui,&streets,&state,&mut orbit,mirror);return}
             if report||plan.stats_open{statistics(ui,&mut plan,&streets);return}
 
             if atlas.access.open{atlas.access.panel(ui,&mut plan);return}

@@ -215,20 +215,28 @@ impl Field{
             for (j,&mins) in levels.iter().enumerate(){
                 let top=mins as f32*60.;
                 if low<=top&&high>bottom{
-                    let color=COLORS[j].gamma_multiply(0.48);
+                    let color=COLORS[j].linear_multiply(0.45);
                     if low>bottom&&high<=top{
                         for b in [1,2]{report.faces.push(([corners[0].0,corners[b].0,corners[b+1].0],color));}
                         areas[j]+=self.step*self.step;
                     }else{
                         for k in 0..4{
-                            let mut ring=vec![center,corners[k],corners[(k+1)%4]];
+                            // Clip the coverage mask once before interpolating travel times.
+                            // Missing cells have no time and must not invent slower bands.
+                            let tri=[center,corners[k],corners[(k+1)%4]];
+                            let mut ring=Vec::with_capacity(5);
+                            for h in 0..3{
+                                let (a,t)=tri[h];let (b,u)=tri[(h+1)%3];
+                                if t.is_finite(){ring.push((a,t));}
+                                if t.is_finite()!=u.is_finite(){ring.push(((a+b)*0.5,t.min(u)));}
+                            }
                             for (cut,upper) in [(top,true),(bottom,false)]{
                                 let input=std::mem::take(&mut ring);
                                 for m in 0..input.len(){
                                     let (a,t)=input[m];let (b,u)=input[(m+1)%input.len()];
                                     if (t<=cut)==upper{ring.push((a,t));}
                                     if (t<=cut)!=(u<=cut){
-                                        let f=if t.is_finite()&&u.is_finite(){(cut-t)/(u-t)}else{0.5};
+                                        let f=(cut-t)/(u-t);
                                         ring.push((a.lerp(b,f),cut));
                                     }
                                 }
@@ -440,7 +448,7 @@ impl Panel{
         ui.separator();
         if ui.button("Calculate").clicked(){self.calculate(p,s,import);}
         for (color,msg) in &self.report.rows{
-            ui.horizontal_wrapped(|ui|{ui.colored_label(*color,"●");ui.label(msg);});
+            ui.horizontal_wrapped(|ui|{let (dot,_)=ui.allocate_exact_size(egui::vec2(10.,15.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),4.,*color);ui.label(msg);});
         }
     }
     pub(super) fn draw(&self,paint:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2){
@@ -463,9 +471,23 @@ impl Panel{
     }
 }
 impl Planning{
-    pub fn analytics_panel(&mut self,ui:&mut egui::Ui,s:&StreetEditor,import:&ImportState){
+    pub fn analytics_panel(&mut self,ui:&mut egui::Ui,s:&StreetEditor,import:&ImportState,orbit:&mut Orbit,mirror:bool){
         let mut panel=std::mem::take(&mut self.analysis);
-        panel.ui(ui,self,s,import);self.analysis=panel;
+        panel.ui(ui,self,s,import);
+        let r=&panel.report;
+        if (!r.faces.is_empty()||!r.lines.is_empty()||!r.dots.is_empty()) && ui.button("Fit result to plan").clicked(){
+            let mut lo=Vec2::splat(f32::INFINITY);let mut hi=-lo;
+            for &q in r.faces.iter().flat_map(|x|&x.0).chain(r.lines.iter().flat_map(|x|&x.0)).chain(r.dots.iter().map(|x|&x.0)){
+                lo=lo.min(q);hi=hi.max(q);
+            }
+            let screen=ui.ctx().screen_rect();
+            let scale=((hi.x-lo.x)/(screen.width()-710.).max(150.)).max((hi.y-lo.y)/(screen.height()-180.).max(150.)).max(0.08);
+            orbit.distance=scale*screen.height()/0.83;
+            let center=(hi+lo)*0.5;
+            orbit.target.x=center.x+if mirror{-115.}else{115.}*scale;
+            orbit.target.z=center.y;
+        }
+        self.analysis=panel;
     }
     pub fn analytics_input(&mut self,ctx:&egui::Context,orbit:&Orbit){
         let a=&mut self.analysis;
@@ -507,6 +529,8 @@ mod tests{
         assert!(at(Vec2::new(20.,12.)).is_infinite());
         assert!(at(Vec2::X*72.)>60.);
         assert!(g.index(Vec2::Y*100.).is_none());
-        assert!(g.paint(&[1],&mut Report::default())[0]>0.);
+        let areas=g.paint(&[1,2,3],&mut Report::default());
+        assert!(areas[0]>0.);
+        assert_eq!(areas[2],0.);
     }
 }
