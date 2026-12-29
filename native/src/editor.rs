@@ -492,7 +492,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     searching|=appearance.palette.open;
     let mut command=appearance.palette.show(ctx,atlas.desk);
     if show_territory { command=Some(Action::Go(Desk::Territory)); }
-    if atlas.desk==Desk::Territory && state.link.attached() &&
+    if atlas.desk==Desk::Territory && !plan.district_ui.open && state.link.attached() &&
         (!atlas.map() || atlas.browser.pending_site(ctx)) {
         command=Some(Action::Go(Desk::Site));
     }
@@ -519,28 +519,24 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory {
-            let editing=atlas.browser.editing();
-            if ui.selectable_label(plan.district_ui.open,"Районирование").clicked(){
-                if plan.district_ui.open{plan.district_ui.close();}else{plan.district_ui.open=true;}
-                plan.clear_selection();
-                atlas.browser.set_editing(false);atlas.locked=Some(Scale::Plan);plan.enter(&mut streets,desk);return
+            let current=if plan.district_ui.open{0}else if atlas.browser.editing(){2}else{1};
+            let mut mode=current;
+            ui.horizontal_wrapped(|ui|{
+                ui.selectable_value(&mut mode,0,"Районирование");
+                ui.selectable_value(&mut mode,1,"ГИС");
+                ui.selectable_value(&mut mode,2,"Объекты");
+            });
+            if mode!=current{
+                plan.district_ui.close();plan.district_ui.open=mode==0;
+                atlas.browser.set_editing(mode==2);
+                atlas.locked=Some(Scale::Plan);plan.enter(&mut streets,desk);plan.clear_selection();
+                return
             }
-            if plan.district_ui.open{
+            ui.separator();
+            if mode==0{
                 if !atlas.map() && ui.button("К карте 2D").clicked(){atlas.locked=Some(Scale::Plan);}
                 plan.district_tools(ui);return
             }
-            ui.horizontal(|ui|{
-                if ui.selectable_label(!editing,"Обзор").clicked() && editing {
-                    atlas.browser.set_editing(false);
-                    plan.enter(&mut streets,desk);
-                    plan.clear_selection();
-                }
-                if ui.selectable_label(editing,"Правка").clicked() && !editing {
-                    atlas.browser.set_editing(true);
-                    plan.enter(&mut streets,desk);
-                }
-            });
-            ui.separator();
         }
         if state.link.attached(){
             if desk==Desk::Territory && !atlas.browser.editing() && atlas.browser.site_navigation(ui,&mut orbit){command=Some(Action::Go(Desk::Site));}
@@ -564,7 +560,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
             if plan.brief_open {
                 ui.small("Сводка проекта в инспекторе");
-                if ui.button("К функциональным зонам").clicked(){plan.district_ui.open=true;command=Some(Action::Go(Desk::Territory));}
+                if ui.button("К функциональным зонам").clicked(){atlas.browser.set_editing(false);plan.district_ui.open=true;command=Some(Action::Go(Desk::Territory));}
                 if ui.button("К аналитике").clicked(){command=Some(Action::Go(Desk::Analytics));}
                 if ui.button("К инструментам карты").clicked(){plan.brief_open=false;}
                 return
@@ -607,6 +603,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if let Some(action)=command{
         use Action::*;
         let next=action.target(atlas.desk);
+        if matches!(action,Go(Desk::Territory)) && recall.is_none() && !show_territory {
+            atlas.browser.set_editing(false);
+            plan.district_ui.open=true;
+            atlas.locked=Some(Scale::Plan);
+        }
         if next==Desk::Map{plan.brief_open=matches!(action,Go(Desk::Map))&&recall.is_none();}
         if atlas.desk==Desk::Territory && action.territory_tool(){plan.district_ui.close();
             atlas.browser.set_editing(true);

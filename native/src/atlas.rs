@@ -286,8 +286,8 @@ impl Atlas {
         let (mode,opacity,interval)=import.link.relief();
         {
         self.relief.draw(&paint,import,mode,opacity,project);
-        self.browser.paint(&paint,&import.link,import.origin,px,project,overlays,self.desk==Desk::Territory);
-        if self.desk==Desk::Territory{self.browser.draw_sites(&paint,&import.link,orbit,project);}
+        self.browser.paint(&paint,&import.link,import.origin,px,project,overlays,self.desk==Desk::Territory&&!plan.district_ui.open);
+        if self.desk==Desk::Territory&&!plan.district_ui.open{self.browser.draw_sites(&paint,&import.link,orbit,project);}
         }
         let theme = self.style.theme;
         let analysis = matches!(theme, Theme::Density | Theme::Green);
@@ -602,7 +602,7 @@ impl Atlas {
             paint.circle_filled(project(p), 3., ACCENT);
         }
         if self.desk==Desk::Analytics && plan.stats_tab>=3{plan.analysis.draw(&paint,project);}
-        if matches!(self.desk,Desk::Territory|Desk::Map){plan.draw_districts(&paint,project,px);}
+        if self.desk==Desk::Territory || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){plan.draw_districts(&paint,project,px);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();

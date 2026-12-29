@@ -3,26 +3,32 @@ use egui::Color32 as Ink;
 use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
 #[derive(Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize,Debug)]
-pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub}
+pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub,Settlement,Facility,Linear}
 use Kind::*;
-const TYPES:[Kind;7]=[District,Park,Water,Greenway,Stream,Axis,Hub];
+const TYPES:[Kind;10]=[District,Settlement,Facility,Linear,Park,Water,Greenway,Stream,Axis,Hub];
 impl Kind{
-    pub fn area(self)->bool{matches!(self,District|Park|Water)}
-    pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр"}}
+    pub fn point(self)->bool{matches!(self,Hub|Facility)}
+
+    pub fn area(self)->bool{matches!(self,District|Park|Water|Settlement)}
+    pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Settlement=>"Граница населённого пункта",Facility=>"Объект местного значения",Linear=>"Линейный объект",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр"}}
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
     pub points:Vec<Vec2>,pub kind:Kind,pub name:String,
     pub spec:ZoneSpec,pub width:f32,
+    #[serde(default)] pub purpose:String,
+    #[serde(default)] pub details:String,
+    #[serde(default)] pub location:String,
+    #[serde(default)] pub limits:String,
 }
 impl Feature{
     fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
-        Self{kind,points,name,width:20.,spec:default()}
+        Self{kind,points,name,purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
         let p=&self.points;
         p.len()<=5000 && p.iter().all(|v|v.is_finite()&&v.abs().max_element()<5e7)&&
-        (if self.kind.area(){valid(p)&&precision::simple_ring(p)}else if self.kind==Hub{p.len()==1}else{p.len()>1&&p.windows(2).all(|x|x[0]!=x[1])})&&
+        (if self.kind.area(){valid(p)&&precision::simple_ring(p)}else if self.kind.point(){p.len()==1}else{p.len()>1&&p.windows(2).all(|x|x[0]!=x[1])})&&
         self.width>0.&&self.width<=5000.&&self.spec.height>0.&&self.spec.height<=1000.&&(0.0..=50.).contains(&self.spec.far)&&(0.0..=1.).contains(&self.spec.green)&&(0.0..=1.).contains(&self.spec.coverage)
     }
     pub fn apply(&self,z:&mut ZoneSpec){
@@ -32,7 +38,7 @@ impl Feature{
     pub fn color(&self)->Ink{
         let c=match self.kind{
             Park=>[141,197,91],Water=>[101,195,220],Greenway=>[89,154,65],Stream=>[37,153,196],
-            Axis=>[83,58,151],Hub=>[211,45,129],
+            Settlement=>[108,63,149],Facility=>[207,62,54],Linear=>[184,89,43],Axis=>[83,58,151],Hub=>[211,45,129],
             District=>match self.spec.use_type{
                 LandUse::Residential=>[246,193,89],LandUse::Mixed=>[241,131,75],LandUse::Park=>[95,186,148],
                 LandUse::Commercial=>[214,93,142],LandUse::Public=>[120,109,211],LandUse::Industrial=>[139,146,180],
@@ -45,7 +51,9 @@ impl Feature{
         if pts.is_empty(){return}
         let line=|a,b,w,c|{p.line_segment([a,b],egui::Stroke::new(w,c));};
         let square=|q,d,c|{p.rect_filled(egui::Rect::from_center_size(q,egui::Vec2::splat(d)),0.,c);};
-        if self.kind.area(){
+        if self.kind==Settlement{
+            for i in 0..pts.len(){line(pts[i],pts[(i+1)%pts.len()],unit*4.,Ink::WHITE);line(pts[i],pts[(i+1)%pts.len()],unit*2.,color);}
+        }else if self.kind.area(){
             let rgb=color.to_array();
             let fill=Ink::from_rgba_unmultiplied(rgb[0],rgb[1],rgb[2],if self.kind==District{76}else{148});
             let xy:Vec<_>=pts.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
@@ -53,7 +61,7 @@ impl Feature{
                 for t in ix.chunks_exact(3){p.add(egui::Shape::convex_polygon(t.iter().map(|&i|pts[i]).collect(),fill,egui::Stroke::NONE));}
             }
             for i in 0..pts.len(){line(pts[i],pts[(i+1)%pts.len()],unit*1.6,color);}
-        }else if self.kind==Hub{
+        }else if self.kind.point(){
             for (r,c) in [(12.,Ink::WHITE),(10.,color),(6.,Ink::WHITE),(4.,color)]{
                 let ring=(0..24).map(|i|pts[0]+egui::Vec2::angled(i as f32*std::f32::consts::TAU/24.)*r*unit).collect();
                 p.add(egui::Shape::convex_polygon(ring,c,egui::Stroke::NONE));
@@ -75,7 +83,7 @@ impl Feature{
         }
         if selected{for &q in &pts{square(q,7.*unit,Ink::WHITE);square(q,4.*unit,color);}}
         if !self.name.is_empty(){
-            let q=egui::Rect::from_points(&pts).center()-egui::vec2(0.,if self.kind==Hub{21.*unit}else{0.});
+            let q=egui::Rect::from_points(&pts).center()-egui::vec2(0.,if self.kind.point(){21.*unit}else{0.});
             let font=egui::FontId::proportional(11.*unit);
             let galley=p.layout_no_wrap(self.name.clone(),font,Ink::from_rgb(39,39,82));
             p.rect_filled(egui::Rect::from_center_size(q,galley.size()+egui::vec2(7.,3.)*unit),0.,Ink::WHITE);
@@ -101,7 +109,7 @@ pub struct Panel {
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
     loose: bool, fine: bool, filter: String, usage: LandUse,
 }
-fn zone_title(u: LandUse) -> &'static str {
+pub(crate) fn zone_title(u: LandUse) -> &'static str {
     match u {
         LandUse::Residential => "Жилая зона",
         LandUse::Commercial => "Общественно-деловая зона",
@@ -129,7 +137,7 @@ fn nearest(x:&Feature,p:Vec2,r:f32)->Option<usize>{
         .min_by(|a,b|a.1.distance_squared(p).total_cmp(&b.1.distance_squared(p))).map(|(i,_)|i)
 }
 fn pick(items:&[Feature],p:Vec2,r:f32)->Option<usize>{
-    items.iter().rposition(|x| (x.kind==Hub && x.points[0].distance(p)<=r*1.5)
+    items.iter().rposition(|x| (x.kind.point() && x.points[0].distance(p)<=r*1.5)
         || edge(x,p).is_some_and(|(_,q)|q.distance(p)<=r))
         .or_else(||items.iter().enumerate().filter(|(_,x)|x.kind.area()&&poly(&x.points).contains(&geo::Point::new(p.x as f64,p.y as f64)))
             .min_by(|(_,a),(_,b)|poly(&a.points).unsigned_area().total_cmp(&poly(&b.points).unsigned_area())).map(|(i,_)|i))
@@ -181,6 +189,7 @@ impl Panel {
             return Err("Проверьте число точек и самопересечения. Минимальная площадь 4 м².".into());
         }
         if self.edit==Edit::New{
+            self.filter.clear();
             self.selected=Some(items.len());items.push(x);
         }else{
             let target=self.selected.and_then(|i|items.get_mut(i)).ok_or("Выберите зону")?;
@@ -237,8 +246,11 @@ fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,Stri
             };
             pts.dedup();
             let kind=if props["ut_kind"].is_null(){base}else{serde_json::from_value(props["ut_kind"].clone()).map_err(|e|e.to_string())?};
-            if kind.area()!=base.area()||(kind==Hub)!=(base==Hub){return Err("Тип геометрии не совпадает".into())}
+            if kind.area()!=base.area()||(kind.point())!=(base.point()){return Err("Тип геометрии не совпадает".into())}
             let mut item=Feature::new(kind,pts,props["name"].as_str().unwrap_or(kind.label()).into());
+            for (key,field) in [("purpose",&mut item.purpose),("details",&mut item.details),("location",&mut item.location),("limits",&mut item.limits)]{
+                *field=props[key].as_str().unwrap_or_default().into();
+            }
             if let Some(v)=props["use"].as_str(){
                 let land=serde_json::from_value(json!(v)).map_err(|e|e.to_string())?;
                 item.spec=ZoneSpec::preset(land);
@@ -262,8 +274,8 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
             let [lat,lon]=origin.unwrap();
             json!([lon+q.x as f64/(111320.*lat.to_radians().cos()),lat-q.y as f64/111132.])
         }).collect();
-        let (typ,coords)=if x.kind.area(){pts.push(pts[0].clone());("Polygon",json!([pts]))}else if x.kind==Hub{("Point",pts[0].clone())}else{("LineString",json!(pts))};
-        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
+        let (typ,coords)=if x.kind.area(){pts.push(pts[0].clone());("Polygon",json!([pts]))}else if x.kind.point(){("Point",pts[0].clone())}else{("LineString",json!(pts))};
+        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
     }
     Ok(json!({"type":"FeatureCollection","features":features}).to_string())
 }
@@ -279,6 +291,7 @@ impl Planning{
             i.pointer.primary_pressed(),i.pointer.primary_down(),i.pointer.primary_released(),
             i.pointer.button_double_clicked(egui::PointerButton::Primary),i.modifiers.shift));
         if esc {t.reset();return}
+        if t.drag.is_some() && !down && !release {t.drag=None;t.draft.clear();return}
         if t.draw&&t.mode==ShapeMode::Nodes{
             if back{t.draft.pop();}
             if enter{t.commit(items);return}
@@ -308,7 +321,7 @@ impl Planning{
         t.cursor=Some(p);
         if t.draw{
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
-            if t.kind==Hub{
+            if t.kind.point(){
                 if press{t.draft=vec![p];t.commit(items);}
             }else if t.mode==ShapeMode::Nodes{
                 if press{
@@ -324,7 +337,7 @@ impl Planning{
                     t.sample(p,unit);
                     if release{
                         if t.mode==ShapeMode::Trace {
-                            if t.kind.area() && t.draft.len()>3 && t.draft[0].distance(p)<r{t.draft.pop();}
+                            while t.kind.area() && t.draft.len()>3 && t.draft[0].distance(*t.draft.last().unwrap())<r{t.draft.pop();}
                             simplify_trace(&mut t.draft,unit*if t.fine{1.}else{3.});
                         }
                         t.commit(items);
@@ -359,7 +372,7 @@ impl Planning{
                 return
             }
         }
-        if press {t.selected=pick(items,raw,r);t.message.clear();}
+        if press {t.selected=pick(items,raw,r);t.filter.clear();t.message.clear();}
     }
     pub fn district_tools(&mut self,ui:&mut egui::Ui){
         let t=&mut self.district_ui;
@@ -370,32 +383,19 @@ impl Planning{
         });
         if self.strategy.scheme{
             ui.small("СТП муниципального района · ст. 19 ГрК РФ");
-            ui.small("Функциональные зоны на межселенных территориях — в случаях по ч. 1 п. 4.");
+            ui.small("Функциональные зоны на межселенных территориях — при размещении нелинейных объектов федерального, регионального или местного значения.");
         }else{
-            ui.small("Карта функциональных зон · ст. 23 ГрК РФ");
+            ui.small("Генеральный план · ст. 23 ГрК РФ");
         }
         ui.separator();
         if ui.selectable_label(!t.draw,"Выбор и правка").clicked(){t.reset();}
         for (i,k) in TYPES.into_iter().enumerate(){
-            if i==1{ui.separator();ui.strong("Зелёно-голубой каркас");}
-            if i==5{ui.separator();ui.strong("Проектные предложения");}
+            if i==2{ui.separator();ui.small("Планируемое размещение");}
+            if i==4{ui.separator();ui.strong("Зелёно-голубой каркас");}
+            if i==8{ui.separator();ui.strong("Проектные предложения");}
             if ui.selectable_label(t.draw&&t.edit==Edit::New&&t.kind==k,k.label()).clicked(){t.start(k,Edit::New);}
         }
         ui.separator();
-        if t.draw{
-            if t.kind==District&&t.edit==Edit::New{
-                ui.strong("Назначение зоны");
-                for u in USES{ui.selectable_value(&mut t.usage,u,zone_title(u));}
-            }
-            if t.kind!=Hub{
-                ui.strong("Построение");
-                for (m,label) in [(ShapeMode::Trace,"От руки"),(ShapeMode::Box,"Прямоугольник"),(ShapeMode::Nodes,"По точкам")]{
-                    if m==ShapeMode::Box&&!t.kind.area(){continue}
-                    if ui.selectable_value(&mut t.mode,m,label).changed(){t.draft.clear();t.message.clear();}
-                }
-                if t.mode==ShapeMode::Trace{ui.checkbox(&mut t.fine,"Больше деталей");}
-            }
-        }
         let mut snap=!t.loose;ui.checkbox(&mut snap,"Привязка к контурам");t.loose=!snap;
     }
     pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit){
@@ -403,14 +403,28 @@ impl Planning{
         if !t.message.is_empty(){ui.label(egui::RichText::new(&t.message).strong());}
         if t.draw{
             ui.heading(match t.edit{Edit::Add=>"Расширение границы",Edit::Cut=>"Подрезка границы",_=>t.kind.label()});
+            if t.kind==Settlement && self.strategy.scheme {ui.label("Уточните применимость по п. 3 ч. 1 ст. 19 ГрК РФ.");}
+            if t.kind==District&&t.edit==Edit::New{
+                ui.strong("Назначение зоны");
+                for u in USES{ui.selectable_value(&mut t.usage,u,zone_title(u));}
+            }
+            if !t.kind.point(){
+                ui.separator();ui.strong("Построение");
+                for (m,label) in [(ShapeMode::Trace,"От руки"),(ShapeMode::Box,"Прямоугольник"),(ShapeMode::Nodes,"По точкам")]{
+                    if m==ShapeMode::Box&&!t.kind.area(){continue}
+                    if ui.selectable_value(&mut t.mode,m,label).changed(){t.draft.clear();t.message.clear();}
+                }
+                if t.mode==ShapeMode::Trace{ui.checkbox(&mut t.fine,"Больше деталей");}
+            }
+            ui.separator();
             if t.edit!=Edit::New{ui.label("Обведите участок поперёк границы выбранного объекта.");}
-            ui.label(if t.kind==Hub{"Укажите место на карте."}else{match t.mode{
+            ui.label(if t.kind.point(){"Укажите место на карте."}else{match t.mode{
                 ShapeMode::Trace=>"Удерживайте левую кнопку и ведите по карте. Отпустите для завершения.",
                 ShapeMode::Box=>"Потяните от одного угла до противоположного.",
                 ShapeMode::Nodes=>"Щелчок добавляет вершину. Для завершения нажмите Enter или дважды щёлкните.",
             }});
             if t.kind.area()&&t.draft.len()>=3{ui.strong(format!("{:.2} га",poly(&t.draft).unsigned_area()/10000.));}
-            if t.mode==ShapeMode::Nodes&&t.kind!=Hub{
+            if t.mode==ShapeMode::Nodes&&!t.kind.point(){
                 ui.horizontal(|ui|{
                     if ui.button("Шаг назад").clicked(){t.draft.pop();}
                     if ui.button("Завершить").clicked(){t.commit(&mut self.districts);}
@@ -436,13 +450,26 @@ impl Planning{
         ui.separator();
         if let Some(i)=t.selected.filter(|&i|i<self.districts.len()){
             let x=&mut self.districts[i];
+            ui.strong(x.kind.label());
             ui.text_edit_singleline(&mut x.name);
+            if matches!(x.kind,Facility|Linear){
+                ui.small(if self.strategy.scheme{"Местное значение муниципального района"}else{"Планируемый объект местного значения"});
+                for (field,title) in [
+                    (&mut x.purpose,"Вид и назначение"),
+                    (&mut x.details,"Основные характеристики"),
+                    (&mut x.location,if self.strategy.scheme{"Поселение, межселенная территория, населённый пункт"}else if x.kind==Linear{"Местоположение трассы"}else{"Местоположение и функциональная зона"}),
+                    (&mut x.limits,"Характеристики ЗОУИТ, если требуются"),
+                ]{
+                    ui.small(title);
+                    ui.text_edit_singleline(field);
+                }
+            }
             if ui.button("Показать на карте").clicked(){
                 let lo=x.points.iter().copied().reduce(Vec2::min).unwrap();
                 let hi=x.points.iter().copied().reduce(Vec2::max).unwrap();
                 orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);
             }
-            ui.small("Тяните вершину для переноса или ребро для вставки точки. Shift + щелчок удаляет вершину.");
+            if !x.kind.point(){ui.small("Тяните вершину для переноса или ребро для вставки точки. Shift + щелчок удаляет вершину.");}else{ui.small("Перетащите знак на карте для переноса.");}
             if x.kind.area(){
                 ui.strong(format!("{:.2} га",poly(&x.points).unsigned_area()/10000.));
                 ui.horizontal(|ui|{
@@ -466,13 +493,17 @@ impl Planning{
                 ui.add(egui::Slider::new(&mut x.spec.far,0.0..=15.).text("КИТ"));
                 ui.add(egui::Slider::new(&mut x.spec.green,0.0..=1.).text("Доля озеленения"));
                 ui.add(egui::Slider::new(&mut x.spec.coverage,0.0..=1.).text("Доля застройки"));
-                ui.small("Новые зоны наследуют параметры наименьшего охватывающего контура.");
+                ui.small("Новые зоны застройки наследуют параметры наименьшего охватывающего контура.");
+                let shape=poly(&x.points);
+                let bounds=shape.bounding_rect();
+                let conflicts=self.districts.iter().enumerate().filter(|(j,y)|*j!=i&&y.kind==District&&{let region=poly(&y.points);bounds.zip(region.bounding_rect()).is_some_and(|(a,b)|a.intersects(&b))&&shape.intersection(&region).unsigned_area()>0.01}).count();
+                if conflicts>0{ui.colored_label(ui.visuals().warn_fg_color,format!("Наложения с функциональными зонами · {conflicts}"));}
                 let ids:Vec<_>=self.zones.iter().enumerate().filter(|(_,z)|!self.locked.contains(&z.id)&&parent(&self.districts,&z.poly).is_some_and(|p|std::ptr::eq(p,&self.districts[i]))).map(|(i,_)|i).collect();
                 if ui.button(format!("Применить к незакреплённым зонам ({})",ids.len())).clicked(){
                     for j in ids{self.districts[i].apply(&mut self.zones[j].spec);}
                     self.dirty=true;
                 }
-            }else if !x.kind.area()&&x.kind!=Hub{
+            }else if !x.kind.area()&&!x.kind.point(){
                 ui.add(egui::Slider::new(&mut x.width,1.0..=500.).text("Ширина, м"));
             }
             if ui.button("Удалить объект").clicked(){self.districts.remove(i);t.selected=None;t.reset();}
@@ -506,7 +537,7 @@ impl Planning{
             if ui.button("Экспорт в новый файл").clicked(){
                 use std::io::Write;
                 let zones;
-                let src=if t.as_zone{zones=self.zones.iter().map(|z|Feature{kind:District,points:z.poly.clone(),name:z.spec.caption.clone(),spec:z.spec.clone(),width:1.}).collect::<Vec<_>>();&zones}else{&self.districts};
+                let src=if t.as_zone{zones=self.zones.iter().map(|z|Feature{spec:z.spec.clone(),width:1.,..Feature::new(District,z.poly.clone(),z.spec.caption.clone())}).collect::<Vec<_>>();&zones}else{&self.districts};
                 t.message=encode(src,origin,t.local).and_then(|data|std::fs::File::create_new(t.path.trim()).and_then(|mut f|f.write_all(data.as_bytes())).map_err(|e|e.to_string())).map_or_else(|e|e,|_|"Сохранено".into());
             }
         });
@@ -524,7 +555,7 @@ impl Planning{
         let t=&self.district_ui;
         for layer in 0..3{
             for (i,x) in self.districts.iter().enumerate(){
-                if (if x.kind.area(){0}else if x.kind==Hub{2}else{1})==layer{x.draw(p,project,px,1.,t.open&&t.selected==Some(i));}
+                if (if x.kind.area(){0}else if x.kind.point(){2}else{1})==layer{x.draw(p,project,px,1.,t.open&&t.selected==Some(i));}
             }
         }
         if t.open && (t.draw||t.drag.is_some()){
@@ -545,11 +576,11 @@ impl Planning{
                 }
                 pts.push(pts[0]);
             }
-            if pts.len()>1{p.add(egui::Shape::line(pts.clone(),egui::Stroke::new(2.5,c)));}
+            if pts.len()>1{p.add(egui::Shape::line(pts.clone(),egui::Stroke::new(2.5_f32,c)));}
             if t.mode==ShapeMode::Nodes||t.mode==ShapeMode::Box{
                 for q in pts{p.circle_filled(q,3.,c);}
             }
-            if let Some(q)=t.cursor{p.circle_stroke(project(q),5.,egui::Stroke::new(2.,c));}
+            if let Some(q)=t.cursor{p.circle_stroke(project(q),5.,egui::Stroke::new(2_f32,c));}
         }
     }
 }
@@ -591,4 +622,31 @@ fn sketch_trace_and_pick(){
     let list=[Feature::new(District,pts,String::new()),Feature::new(Stream,vec![Vec2::ZERO,Vec2::splat(100.)],String::new())];
     assert_eq!(pick(&list,Vec2::splat(50.),4.),Some(1));
     assert_eq!(pick(&list,Vec2::new(45.,85.),4.),Some(0));
+}
+
+#[test]
+fn tp_attributes_roundtrip(){
+    let mut x=Feature::new(Facility,vec![Vec2::new(1.,2.)],"Школа".into());
+    x.purpose="Образование".into();x.details="500 мест".into();
+    x.location="Жилая зона".into();x.limits="Уточнить".into();
+    let data=encode(&[x],None,true).unwrap();
+    let read=decode(&data,None,true).unwrap();
+    assert_eq!(read[0].kind,Facility);
+    assert_eq!(read[0].details,"500 мест");
+    assert_eq!(read[0].limits,"Уточнить");
+    assert_eq!(read[0].location,"Жилая зона");
+    let mut p=Planning::default();
+    p.strategy.scheme=true;p.strategy.vision="Город у воды".into();p.strategy.rate=100000;
+    p.districts=read;
+    let mut file=serde_json::to_value(p.snapshot()).unwrap();
+    let mut loaded=Planning::default();
+    loaded.restore(serde_json::from_value(file.clone()).unwrap());
+    assert_eq!(loaded.strategy.rate,100000);
+    assert!(loaded.strategy.scheme);
+    assert_eq!(loaded.strategy.vision,"Город у воды");
+    file.as_object_mut().unwrap().remove("strategy");
+    file["districts"][0].as_object_mut().unwrap().remove("purpose");
+    loaded.restore(serde_json::from_value(file).unwrap());
+    assert!(!loaded.strategy.scheme);
+    assert!(loaded.districts[0].purpose.is_empty());
 }

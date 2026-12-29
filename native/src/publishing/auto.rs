@@ -197,9 +197,9 @@ impl Drawing{
                 for x in &s.districts{
                     if k==Green&&!matches!(x.kind,D::Park|D::Water|D::Greenway|D::Stream){continue}
                     if matches!(k,Roads|Transit)&&!matches!(x.kind,D::Hub|D::Axis){continue}
-                    if (if x.kind.area(){0}else if x.kind==D::Hub{2}else{1})!=layer{continue}
+                    if (if x.kind.area(){0}else if x.kind.point(){2}else{1})!=layer{continue}
                     x.draw(&p,flat,zoom,f/11.,false);
-                    let label=if x.kind==D::District{format!("Район · {}",x.spec.use_type.name())}else{x.kind.label().into()};
+                    let label=if x.kind==D::District{crate::planning::districts::zone_title(x.spec.use_type).to_owned()}else{x.kind.label().into()};
                     if !legend.iter().any(|e|e.0==label){legend.push((label,x.color()));}
                 }
             }
