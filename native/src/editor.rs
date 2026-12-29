@@ -813,13 +813,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
+    let mut ai_paste = crate::ai::Paste { clipboard: &mut clipboard, shortcut: crate::osm::paste_shortcut(&keys) };
     if !state.map_open && !searching && !project.open {
         let chat_shortcut = keys.just_pressed(KeyCode::KeyJ) && if cfg!(target_os="macos") {
             keys.any_pressed([KeyCode::SuperLeft,KeyCode::SuperRight])
         } else {
             keys.any_pressed([KeyCode::ControlLeft,KeyCode::ControlRight])
         };
-        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut);
+        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
@@ -827,7 +828,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     updater.tick(ctx);
-    ai.show(ctx);
+    ai.show(ctx, &mut ai_paste);
     perf.show(ctx);
     appearance.show(ctx);
     streets.ui_blocked=atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();

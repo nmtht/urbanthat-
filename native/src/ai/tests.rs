@@ -155,3 +155,11 @@ fn native_key_lifecycle() {
     reload.remove(&p).unwrap();
     assert!(reload.key(&p).is_err());
 }
+
+#[test]
+fn payment_is_not_overload() {
+    assert!(status_message(402).contains("баланс"));
+    for code in [401,402,403,429,500,503] {
+        assert!(status_message(code).contains(&code.to_string()));
+    }
+}
