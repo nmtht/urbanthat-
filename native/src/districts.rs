@@ -673,3 +673,5 @@ fn tp_attributes_roundtrip(){
     assert!(!loaded.strategy.scheme);
     assert!(loaded.districts[0].purpose.is_empty());
 }
+
+impl Panel{pub fn qa_draw(&mut self){self.open=true;self.start(District,Edit::New);}}
