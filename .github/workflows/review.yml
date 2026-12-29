@@ -1,0 +1,47 @@
+name: Test Windows exchange
+on:
+  push:
+    branches: [qa/nikolaevka-exchange]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $env:UT_DIR = "$env:RUNNER_TEMP\stage folder"
+          $env:UT_PID = "2147483646"
+          $env:UT_CURRENT = "$env:RUNNER_TEMP\installed.exe"
+          mkdir $env:UT_DIR
+          Set-Content $env:UT_CURRENT 'original'
+          [IO.File]::WriteAllBytes("$pwd\urbanthat-native.exe",[byte[]]::new(150000))
+          Compress-Archive urbanthat-native.exe "$env:UT_DIR\package.zip"
+          $env:UT_HASH = (Get-FileHash "$env:UT_DIR\package.zip").Hash.ToLowerInvariant()
+          Remove-Item Env:PSModulePath
+          powershell.exe -NoProfile -NonInteractive -Command @'
+          $ErrorActionPreference='Stop'
+          $zip = [IO.Path]::Combine($env:UT_DIR, 'package.zip')
+          $hash = [Security.Cryptography.SHA256]::Create()
+          $stream = [IO.File]::OpenRead($zip)
+          try { $actual = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-','') }
+          finally { $stream.Dispose(); $hash.Dispose() }
+          if ($actual -ne $env:UT_HASH) {exit 1}
+          [void][Reflection.Assembly]::Load('System.IO.Compression.FileSystem, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089')
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+              $entry = $archive.GetEntry('urbanthat-native.exe')
+              if ($null -eq $entry -or $entry.Length -lt 100000) {exit 1}
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,[IO.Path]::Combine($env:UT_DIR,'urbanthat-native.exe'))
+          } finally { $archive.Dispose() }
+          '@
+          if ($LASTEXITCODE) {throw 'archive verification failed'}
+          powershell.exe -NoProfile -NonInteractive -Command @'
+          $ErrorActionPreference='Stop'
+          try { [Diagnostics.Process]::GetProcessById([int]$env:UT_PID).WaitForExit() }
+          catch [ArgumentException] { }
+          [Threading.Thread]::Sleep(1000)
+          [IO.File]::Replace([IO.Path]::Combine($env:UT_DIR,'urbanthat-native.exe'),$env:UT_CURRENT,[IO.Path]::Combine($env:UT_DIR,'previous.exe'))
+          [IO.File]::Delete([IO.Path]::Combine($env:UT_DIR,'package.zip'))
+          '@
+          if ($LASTEXITCODE -or (Get-Content "$env:UT_DIR\previous.exe") -ne 'original' -or (Get-Item $env:UT_CURRENT).Length -ne 150000) {throw 'exchange failed'}
