@@ -385,7 +385,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         return;
     }
     use crate::design::{self,Action};
-    if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::K)){appearance.palette.start();}
+    if !ctx.wants_keyboard_input() && ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::K)){appearance.palette.start();}
     let mut searching=appearance.palette.open;
     let (mirror,float_tools,float_props)=appearance.layout();
     let mut overlays=Vec::new();
@@ -812,6 +812,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
 
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
+    }
+    if !state.map_open && !searching && !project.open {
+        let chat_shortcut = keys.just_pressed(KeyCode::KeyJ) && if cfg!(target_os="macos") {
+            keys.any_pressed([KeyCode::SuperLeft,KeyCode::SuperRight])
+        } else {
+            keys.any_pressed([KeyCode::ControlLeft,KeyCode::ControlRight])
+        };
+        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}

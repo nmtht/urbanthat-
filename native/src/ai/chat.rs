@@ -1,0 +1,533 @@
+//! Per-workspace, per-credential conversations. No serialization or project access.
+use super::Response;
+use super::*;
+use bevy_egui::egui::*;
+use std::{
+    collections::HashMap,
+    sync::{mpsc, Mutex},
+};
+
+const MAX_INPUT: usize = 8000;
+const MAX_TURNS: usize = 40;
+
+#[derive(Default)]
+struct Thread {
+    draft: String,
+    turns: Vec<(String, String)>,
+    pending: Option<(String, Mutex<mpsc::Receiver<Result<Response>>>)>,
+    error: Option<&'static str>,
+    generation: u64,
+    clear: bool,
+    bottom: bool,
+}
+impl Thread {
+    fn context(&self) -> &[(String, String)] {
+        let mut start = self.turns.len();
+        let mut left = 24000usize;
+        for (q, a) in self.turns.iter().rev().take(10) {
+            let Some(rest) = left.checked_sub(q.len() + a.len()) else {
+                break;
+            };
+            left = rest;
+            start -= 1;
+        }
+        &self.turns[start..]
+    }
+    fn send(&mut self, store: &profiles::Store, p: &Profile) {
+        if self.pending.is_some() || self.draft.trim().is_empty() {
+            return;
+        }
+        self.error = None;
+        self.bottom = true;
+        let key = match store.key(p) {
+            Ok(key) => key,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        let prompt = self.draft.trim().to_owned();
+        let body = match p.conversation(self.context(), &prompt) {
+            Ok(b) => b,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        let p = p.clone();
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some((prompt, Mutex::new(rx)));
+        self.draft.clear();
+        self.generation += 1;
+        std::thread::spawn(move || {
+            let _ = tx.send(exchange(&p, &key, Some(body)));
+        });
+    }
+    fn stop(&mut self, why: &'static str) {
+        if let Some((q, _)) = self.pending.take() {
+            self.draft = q;
+            self.error = Some(why);
+            self.generation += 1;
+        }
+    }
+    fn poll(&mut self, ctx: &Context) {
+        let Some((_, rx)) = &mut self.pending else {
+            return;
+        };
+        let result = rx.get_mut().unwrap().try_recv();
+        match result {
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            Ok(Ok(Response::Text(s))) => {
+                let (q, _) = self.pending.take().unwrap();
+                self.turns.push((q, s));
+                if self.turns.len() > MAX_TURNS {
+                    self.turns.remove(0);
+                }
+            }
+            Ok(Err(e)) => self.stop(e),
+            _ => self.stop("Не удалось получить ответ"),
+        }
+        self.bottom = true;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Chat {
+    project: Option<u64>,
+    selected: String,
+    threads: HashMap<String, Thread>,
+    mini: bool,
+    expanded: bool,
+    focus: bool,
+}
+impl Chat {
+    pub(super) fn select(&mut self, id: &str) {
+        if self.selected == id {
+            return;
+        }
+        if self.selected.is_empty() {
+            if let Some(draft) = self.threads.remove("") {
+                let mut draft = draft;
+                draft.error = None;
+                self.threads.entry(id.into()).or_insert(draft);
+            }
+        }
+        self.selected = id.to_owned();
+        self.expanded = self
+            .threads
+            .get(id)
+            .is_some_and(|t| !t.turns.is_empty() || t.pending.is_some() || t.error.is_some());
+    }
+    fn sync(&mut self, project: u64, profiles: &[Profile]) {
+        if self.project != Some(project) {
+            self.threads.clear();
+            self.project = Some(project);
+            self.expanded = false;
+        }
+        self.threads
+            .retain(|id, _| id.is_empty() || profiles.iter().any(|p| &p.id == id));
+        if !self.selected.is_empty() && !profiles.iter().any(|p| p.id == self.selected) {
+            self.selected.clear();
+            self.expanded = false;
+        }
+        if self.selected.is_empty() && profiles.len() == 1 {
+            self.select(&profiles[0].id)
+        }
+    }
+}
+
+fn message(ui: &mut Ui, title: &str, text: &str, user: bool) {
+    ui.horizontal(|ui| {
+        let color = if user {
+            ui.visuals().weak_text_color()
+        } else {
+            ui.visuals().hyperlink_color
+        };
+        ui.label(RichText::new(title).strong().color(color));
+        if ui.small_button("Копировать").clicked() {
+            ui.output_mut(|o| o.copied_text = text.to_owned());
+        }
+    });
+    ui.add(Label::new(text).wrap().selectable(true));
+    ui.add_space(9.);
+}
+fn history(ui: &mut Ui, t: &mut Thread, id: &str, h: f32) {
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Диалог");
+        if !t.turns.is_empty() && t.pending.is_none() {
+            if t.clear {
+                if ui.small_button("Очистить историю").clicked() {
+                    t.turns.clear();
+                    t.error = None;
+                    t.clear = false;
+                    t.generation += 1;
+                }
+                if ui.small_button("Отмена").clicked() {
+                    t.clear = false;
+                }
+            } else if ui.small_button("Новый диалог").clicked() {
+                t.clear = true;
+            }
+        }
+        ui.small("Только переписка · без данных проекта");
+    });
+    ui.separator();
+    ScrollArea::vertical()
+        .id_salt(("ai_history", id))
+        .max_height(h)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_min_height(44.);
+            if t.turns.is_empty() && t.pending.is_none() && t.error.is_none() {
+                ui.label("Введите вопрос. Для новой строки нажмите Shift + Enter.");
+            }
+            for (q, a) in &t.turns {
+                message(ui, "Вы", q, true);
+                message(ui, "Ассистент", a, false);
+            }
+            if let Some((q, _)) = &t.pending {
+                message(ui, "Вы", q, true);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Ожидаю ответ…");
+                });
+            }
+            if let Some(e) = t.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            if std::mem::take(&mut t.bottom) {
+                ui.scroll_to_cursor(Some(Align::BOTTOM));
+            }
+        });
+    ui.separator();
+}
+fn send_button(ui: &mut Ui, ready: bool) -> bool {
+    let (r, res) = ui.allocate_exact_size(vec2(30., 30.), Sense::click());
+    let p = ui.painter();
+    let fill = if ready {
+        if res.hovered() {
+            Color32::from_rgb(78, 75, 211)
+        } else {
+            Color32::from_rgb(53, 50, 157)
+        }
+    } else {
+        ui.visuals().faint_bg_color
+    };
+    let stroke = Stroke::new(
+        1.8_f32,
+        if ready {
+            Color32::WHITE
+        } else {
+            ui.visuals().weak_text_color()
+        },
+    );
+    p.rect_filled(r, 10., fill);
+    let c = r.center();
+    p.line_segment([c + vec2(0., 6.), c - vec2(0., 6.)], stroke);
+    p.line_segment([c + vec2(-5., -1.), c - vec2(0., 6.)], stroke);
+    p.line_segment([c + vec2(5., -1.), c - vec2(0., 6.)], stroke);
+    res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ready, "Отправить"));
+    res.on_hover_text("Отправить · Enter").clicked() && ready
+}
+impl settings::Panel {
+    pub fn workspace(&mut self, ctx: &Context, project: u64, hotkey: bool) -> bool {
+        self.load_profiles();
+        let chat = &mut self.chat;
+        chat.sync(project, &self.store.items);
+        for t in chat.threads.values_mut() {
+            t.poll(ctx);
+        }
+        if self.open {
+            return true;
+        }
+        let shortcut = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::J)) || hotkey;
+        if shortcut {
+            chat.mini = false;
+            chat.focus = true;
+        }
+        let free = ctx.available_rect();
+        let w = (free.width() - 56.).min(690.);
+        let small = w < 300. || free.height() < 150.;
+        let mini = chat.mini && !chat.focus;
+        let mut block = shortcut;
+        let center = if small {
+            ctx.screen_rect().center().x
+        } else {
+            free.center().x
+        };
+        let width = if small {
+            (ctx.screen_rect().width() - 56.).clamp(230., 400.)
+        } else {
+            w
+        };
+        let mut settings = false;
+        let area = Area::new(Id::new(("ai_dock", mini, chat.expanded)))
+            .order(Order::Middle)
+            .movable(false)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(pos2(center, free.bottom() - 34.))
+            .show(ctx, |ui| {
+                Frame::window(ui.style())
+                    .rounding(14.)
+                    .inner_margin(Margin::symmetric(10., 7.))
+                    .show(ui, |ui| {
+                        if mini {
+                            let waiting = chat.threads.values().any(|t| t.pending.is_some());
+                            if ui
+                                .button(if waiting { "ИИ · …" } else { "ИИ" })
+                                .on_hover_text("Открыть чат · Ctrl / ⌘ + J")
+                                .clicked()
+                            {
+                                chat.mini = false;
+                                chat.focus = true;
+                            }
+                            return;
+                        }
+                        ui.set_width(width);
+                        let id = chat.selected.clone();
+                        let profile = self.store.items.iter().find(|p| p.id == id);
+                        let t = chat.threads.entry(id.clone()).or_default();
+                        if chat.expanded {
+                            history(ui, t, &id, (free.height() * 0.43).clamp(55., 345.));
+                        }
+                        let mut switch = None;
+                        let busy = t.pending.is_some();
+                        let mut submit = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            ui.spacing_mut().interact_size.y = 30.;
+                            let more = ui
+                                .selectable_label(chat.expanded, RichText::new("ИИ").strong())
+                                .on_hover_text("Показать или скрыть диалог");
+                            if more.clicked() {
+                                chat.expanded = !chat.expanded;
+                                t.bottom = true;
+                            }
+                            let entry = Id::new(("ai_text", project, &id, t.generation));
+                            let had = ctx.memory(|m| m.has_focus(entry));
+                            block |= had;
+                            if had && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+                            {
+                                chat.expanded = false;
+                                ctx.memory_mut(|m| m.surrender_focus(entry));
+                            }
+                            if had && !busy {
+                                submit = ctx.input_mut(|i| {
+                                    !i.modifiers.any() && i.consume_key(Modifiers::NONE, Key::Enter)
+                                });
+                            }
+                            let model_w = if width < 480. {
+                                62.
+                            } else {
+                                width.min(630.) * 0.23
+                            };
+                            let text_w = (width - model_w - 136.).max(60.);
+                            ui.allocate_ui_with_layout(
+                                vec2(text_w, 30.),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(text_w);
+                                    ScrollArea::vertical()
+                                        .id_salt(entry)
+                                        .max_height(80.)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            let edit = TextEdit::multiline(&mut t.draft)
+                                                .id(entry)
+                                                .desired_rows(1)
+                                                .desired_width(text_w - 8.)
+                                                .char_limit(MAX_INPUT)
+                                                .frame(false)
+                                                .interactive(!busy)
+                                                .hint_text(if busy {
+                                                    "Ожидаю ответ…"
+                                                } else {
+                                                    "Спросите ИИ…"
+                                                });
+                                            ui.add_space(5.);
+                                            let resp = ui.add(edit);
+                                            if chat.focus && !busy {
+                                                resp.request_focus();
+                                                chat.focus = false;
+                                                block = true;
+                                            }
+                                            block |= resp.has_focus();
+                                        });
+                                },
+                            );
+                            if self.store.items.is_empty() {
+                                if ui
+                                    .add_sized(
+                                        [model_w, 30.],
+                                        Button::new(if width < 480. {
+                                            "Модель"
+                                        } else {
+                                            "+ Подключить ИИ"
+                                        }),
+                                    )
+                                    .clicked()
+                                {
+                                    settings = true
+                                }
+                            } else {
+                                let title = profile.map(|p| p.model.as_str()).unwrap_or("Модель");
+                                let n = (model_w / 8.) as usize;
+                                let short = if title.chars().count() > n {
+                                    format!(
+                                        "{}…",
+                                        title.chars().take(n.saturating_sub(2)).collect::<String>()
+                                    )
+                                } else {
+                                    title.into()
+                                };
+                                ComboBox::from_id_salt("ai_model")
+                                    .width(model_w)
+                                    .selected_text(short)
+                                    .show_ui(ui, |ui| {
+                                        for p in &self.store.items {
+                                            if ui
+                                                .selectable_label(
+                                                    id == p.id,
+                                                    format!("{} · {}", p.name, p.model),
+                                                )
+                                                .on_hover_text(&p.base)
+                                                .clicked()
+                                            {
+                                                switch = Some(p.id.clone())
+                                            }
+                                        }
+                                        ui.separator();
+                                        if ui.button("Подключения…").clicked() {
+                                            settings = true
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(
+                                        profile
+                                            .map(|p| {
+                                                format!("{} · {}\n{}", p.name, p.model, p.base)
+                                            })
+                                            .unwrap_or_else(|| "Выберите подключение".into()),
+                                    );
+                            }
+                            if busy {
+                                if ui
+                                    .button("Стоп")
+                                    .on_hover_text("Не ждать ответ. Запрос мог уже уйти провайдеру")
+                                    .clicked()
+                                {
+                                    t.stop("Ожидание остановлено");
+                                    chat.expanded = true;
+                                }
+                            } else {
+                                submit |= send_button(ui, !t.draft.trim().is_empty());
+                            }
+                            if ui.button("−").on_hover_text("Свернуть до кнопки").clicked()
+                            {
+                                chat.mini = true;
+                                chat.focus = false;
+                            }
+                        });
+                        if submit && !busy && !t.draft.trim().is_empty() {
+                            if let Some(p) = profile {
+                                t.send(&self.store, p);
+                                chat.expanded = true;
+                            } else if self.store.items.is_empty() {
+                                settings = true;
+                            } else {
+                                t.error = Some("Выберите модель справа от вопроса");
+                                chat.expanded = true;
+                            }
+                        }
+                        if let Some(next) = switch {
+                            chat.select(&next);
+                        }
+                    });
+            });
+        if settings {
+            self.open = true;
+            block = true;
+        }
+        block
+            || area
+                .response
+                .rect
+                .contains(ctx.pointer_hover_pos().unwrap_or(Pos2::ZERO))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chat_preserves_roles_and_order_for_every_provider() {
+        for provider in PROVIDERS {
+            let mut profile = Profile::new(provider);
+            profile.model = "demo".into();
+            let (_, body) = profile
+                .conversation(&[("a".into(), "b".into())], "c")
+                .unwrap();
+            let key = if matches!(provider, OpenAI | Grok) {
+                "input"
+            } else {
+                "messages"
+            };
+            assert_eq!(
+                body[key],
+                json!([
+                    {"role":"user","content":"a"},
+                    {"role":"assistant","content":"b"},
+                    {"role":"user","content":"c"}
+                ])
+            );
+        }
+    }
+    #[test]
+    fn isolation_across_profiles_projects_and_deletion() {
+        let a = Profile::new(Ollama);
+        let b = Profile::new(Gemini);
+        let mut c = Chat::default();
+        c.sync(1, &[a.clone(), b.clone()]);
+        c.select(&a.id);
+        let t = c.threads.entry(a.id.clone()).or_default();
+        t.draft = "draft".into();
+        t.turns.push(("private".into(), "reply".into()));
+        c.select(&b.id);
+        assert!(c
+            .threads
+            .entry(b.id.clone())
+            .or_default()
+            .context()
+            .is_empty());
+        c.select(&a.id);
+        assert_eq!(c.threads[&a.id].draft, "draft");
+        c.sync(1, std::slice::from_ref(&b));
+        assert!(!c.threads.contains_key(&a.id));
+        c.sync(2, &[b]);
+        assert!(c.threads.is_empty());
+    }
+    #[test]
+    fn context_drops_whole_pairs() {
+        let mut t = Thread::default();
+        for n in 0..15 {
+            t.turns.push((n.to_string(), "answer".into()));
+        }
+        assert_eq!(t.context().len(), 10);
+        assert_eq!(t.context()[0].0, "5");
+        t.turns.push(("q".into(), "x".repeat(24000)));
+        assert!(t.context().is_empty());
+    }
+    #[test]
+    fn cancellation_restores_input_and_ignores_late_reply() {
+        let mut t = Thread::default();
+        let (tx, rx) = mpsc::channel();
+        t.pending = Some(("again".into(), Mutex::new(rx)));
+        t.stop("stop");
+        assert_eq!(t.draft, "again");
+        assert!(tx.send(Ok(super::Response::Text("late".into()))).is_err());
+        assert!(t.turns.is_empty());
+    }
+}
