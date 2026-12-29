@@ -1,3 +1,4 @@
+mod updates;
 mod basemap;
 mod knowledge;
 mod performance;

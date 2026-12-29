@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  UT_BUILD: ${{ github.run_number }}
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_INCREMENTAL: 0
@@ -71,6 +72,22 @@ jobs:
           plutil -lint app/UrbanThat.app/Contents/Info.plist
           codesign --force --sign - app/UrbanThat.app
           pkgbuild --root app --identifier com.urbanthat.editor --version 0.1.0 --install-location /Applications dist/UrbanThat.pkg
+      - name: Prepare in-app update
+        shell: bash
+        run: |
+          mkdir -p update
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            /usr/bin/ditto -c -k --keepParent app/UrbanThat.app update/UrbanThat.zip
+            /usr/bin/ditto -x -k update/UrbanThat.zip verify
+            codesign --verify --deep --strict verify/UrbanThat.app
+          else
+            cp target/release/urbanthat-native.exe update/
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Update-${{ runner.os }}-${{ runner.arch }}
+          path: native/update/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: UrbanThat-${{ runner.os }}-${{ runner.arch }}
