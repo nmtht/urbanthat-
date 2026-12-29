@@ -152,7 +152,7 @@ impl Feature{
             let alpha=(g.opacity.min(100) as f32)*0.01;
             let xy:Vec<_>=pts.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
             if let Ok(ix)=earcutr::earcut(&xy,&[],2){
-                for t in ix.chunks_exact(3){p.add(egui::Shape::convex_polygon(t.iter().map(|&i|pts[i]).collect(),color.gamma_multiply(alpha),egui::Stroke::NONE));}
+                for t in ix.chunks_exact(3){p.add(egui::Shape::convex_polygon(t.iter().map(|&i|pts[i]).collect(),Ink::from_rgba_unmultiplied(color.r(),color.g(),color.b(),(255.*alpha) as u8),egui::Stroke::NONE));}
             }
             if g.hatch{hatch(p,&pts,unit,color);}
             stroke(1.4*unit,color,g.dashed);
@@ -661,10 +661,11 @@ impl Planning{
             let query=t.filter.trim().to_lowercase();
             egui::ScrollArea::vertical().id_salt("tp_list").max_height(136.).show(ui,|ui|{
                 for (i,x) in self.districts.iter().enumerate(){
-                    if !x.name.to_lowercase().contains(&query){continue}
+                    let label=if x.name.trim().is_empty(){format!("{} {}",x.kind.label(),i+1)}else{x.name.clone()};
+                    if !label.to_lowercase().contains(&query){continue}
                     ui.horizontal(|ui|{
-                        ui.colored_label(x.color(),"●");
-                        if ui.selectable_label(t.selected==Some(i),&x.name).clicked(){t.selected=Some(i);t.reset();}
+                        let (dot,_)=ui.allocate_exact_size(egui::vec2(12.,16.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),5.,x.color());
+                        if ui.selectable_label(t.selected==Some(i),label).clicked(){t.selected=Some(i);t.reset();}
                     });
                 }
             });

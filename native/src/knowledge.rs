@@ -58,7 +58,7 @@ fn replace(root:&Path,name:&str,old:&str,body:&str)->io::Result<()>{
 #[derive(Default)]
 pub struct Vault{
     pub open:bool, pub target:Option<usize>,pub jump:Option<usize>,
-    folder:String, root:Option<PathBuf>, notes:Notes, active:String,
+    hint:String, folder:String, root:Option<PathBuf>, notes:Notes, active:String,
     query:String, title:String, body:String, status:String, graph:bool,
 }
 impl Vault {
@@ -108,16 +108,35 @@ impl Vault {
         let mut next=None;
         let mut nodes=vec![r.center()];
         for i in 1..keys.len(){
-            let angle=std::f32::consts::TAU*(i-1) as f32/(keys.len()-1) as f32;
-            let p=r.center()+egui::vec2(angle.cos()*r.width()*0.35,angle.sin()*133.);
+            let p=if keys.len()<=7{
+                let angle=std::f32::consts::TAU*(i-1) as f32/(keys.len()-1) as f32;
+                r.center()+egui::vec2(angle.cos()*r.width()*0.35,angle.sin()*133.)
+            }else{
+                let side=(i-1)%2;
+                let n=(keys.len()-side)/2;
+                let row=(i-1)/2;
+                r.center()+egui::vec2((if side==0{-0.35}else{0.35})*r.width(),(row as f32-(n-1) as f32*0.5)*53.)
+            };
             ui.painter().line_segment([r.center(),p],egui::Stroke::new(1.5_f32,egui::Color32::from_rgb(161,170,215)));
             nodes.push(p);
         }
         for (i,p) in nodes.into_iter().enumerate(){
             let b=egui::Rect::from_center_size(p,egui::vec2((r.width()*0.28).min(134.),34.));
-            if ui.put(b,egui::Button::new(keys[i].trim_end_matches(".md")).selected(i==0).truncate()).on_hover_text(keys[i]).clicked(){next=Some(keys[i].to_owned());}
+            let response=ui.interact(b,ui.id().with(("node",i)),egui::Sense::click()).on_hover_text(keys[i]);
+            let ink=egui::Color32::from_rgb(60,63,193);
+            let bg=if i==0{ink}else if response.hovered(){egui::Color32::from_rgb(219,222,255)}else{egui::Color32::from_rgb(240,242,254)};
+            ui.painter().rect_filled(b,9.,bg);
+            let name=keys[i].trim_end_matches(".md").rsplit('/').next().unwrap();
+            let short=if name.chars().count()>13{format!("{}…",name.chars().take(12).collect::<String>())}else{name.to_owned()};
+            ui.painter().with_clip_rect(b).text(p,egui::Align2::CENTER_CENTER,short,egui::FontId::proportional(13.),if i==0{egui::Color32::WHITE}else{ink});
+            if response.clicked(){next=Some(keys[i].to_owned());}
         }
         next
+    }
+    pub fn project_changed(&mut self,hint:&str){
+        if self.hint!=hint && !self.dirty(){
+            *self=Self{folder:hint.into(),hint:hint.into(),..Default::default()};
+        }
     }
     pub fn show(&mut self,ctx:&egui::Context,plan:&mut crate::planning::Planning){
         let mut open=true;
@@ -130,7 +149,10 @@ impl Vault {
             ui.horizontal(|ui|{
                 ui.add(egui::TextEdit::singleline(&mut self.folder).desired_width(470.).hint_text("Полный путь к папке"));
                 if ui.button("Подключить / обновить").clicked(){
-                    self.status=self.attach().map_or_else(|e|e.to_string(),|_|format!("Заметок в базе · {}",self.notes.len()));
+                    if let Err(e)=self.attach(){self.status=e.to_string();return}
+                    self.status=format!("Заметок в базе · {}",self.notes.len());
+                    self.hint=self.root.as_ref().unwrap().display().to_string();
+                    plan.strategy.vault_path=self.hint.clone();
                     if let Some(i)=self.target{
                         if let Some(x)=plan.districts.get(i){if self.notes.contains_key(&x.note){self.switch(&x.note);}}
                     }
@@ -138,10 +160,15 @@ impl Vault {
             });
             if !self.status.is_empty(){ui.strong(&self.status);}
             let Some(root)=self.root.as_ref() else{
-                ui.label("Откройте существующую папку. Вложенные папки поддерживаются. Для связей используйте [[Название]].");
+                ui.label("Подключите папку проекта. Путь сохранится в файле проекта, заметки останутся во внешней папке. Для связей используйте [[Название]].");
                 return
             };
             ui.small(format!("Активная база · {}",root.display()));
+            if ui.button("Отсоединить папку от проекта").clicked(){
+                if self.dirty(){self.status="Сохраните изменения перед отключением.".into();}
+                else{plan.strategy.vault_path.clear();*self=Self{open:true,..Default::default()};}
+                return
+            }
             ui.separator();
             ui.horizontal_top(|ui|{
                 ui.vertical(|ui|{

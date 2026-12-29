@@ -2391,6 +2391,7 @@ fn atlas_boundary_clips_crossing_roads_and_excludes_remote_objects(){
 #[derive(Default,Clone,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
 pub struct Strategy {
+    pub vault_path:String,
     pub scheme:bool,
     vision:String,
     initiatives:String,
