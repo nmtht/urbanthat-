@@ -1,0 +1,43 @@
+name: Workspace capture
+on:
+  push:
+    branches: [qa/ai14-screen]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool imagemagick mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo build --locked
+      - name: Capture the visible editor
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          timeout 420s xvfb-run -a -s "-screen 0 1600x1000x24" bash -eu <<'SH'
+          ./target/debug/urbanthat-native   &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          id=$(xdotool search --sync --onlyvisible --name 'urban that' | head -1)
+          xdotool windowfocus "$id"
+          sleep 24
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/map.png"
+          xdotool key F6
+          sleep 4
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/net.png"
+          SH
+      - run: mkdir samples && cp "$RUNNER_TEMP"/*.png samples/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-settings
+          path: native/samples
