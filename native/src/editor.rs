@@ -345,7 +345,7 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>)){
     let ctx=contexts.ctx_mut();
     perf.tick();
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
@@ -409,6 +409,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 if ui.button("Интерфейс…").clicked(){appearance.open=true;ui.close_menu();}
                 ui.checkbox(&mut project.history_open,"История проекта");
                 ui.checkbox(&mut project.autosave,"Автосохранение");
+                if ui.button("ИИ · Подключения…").clicked(){ai.open=true;ui.close_menu();}
                 if ui.button("Обновления…").clicked(){updater.open=true;ui.close_menu();}
                 ui.checkbox(&mut perf.open,"Производительность");
                 let quality=streets.quality;ui.menu_button(format!("Качество · {}",["Низкое","Среднее","Высокое"][quality as usize]),|ui|{for (i,label) in ["Низкое","Среднее","Высокое"].into_iter().enumerate(){if ui.selectable_value(&mut streets.quality,i as u8,label).clicked(){ui.close_menu();}}});if quality!=streets.quality{streets.dirty=true;plan.dirty=true;}
@@ -818,6 +819,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     updater.tick(ctx);
+    ai.show(ctx);
     perf.show(ctx);
     appearance.show(ctx);
     streets.ui_blocked=atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
