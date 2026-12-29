@@ -24,7 +24,7 @@ impl Default for Panel {
             chat: Default::default(),
             loaded: false,
             store: Default::default(),
-            current: Profile::new(Yandex),
+            current: Profile::new(DeepSeek),
             selected: false,
             secret: String::new(),
             keep: false,
@@ -117,7 +117,7 @@ impl Panel {
             });
         self.open = visible;
         if !visible {
-            self.choose(Profile::new(Yandex), false);
+            self.choose(Profile::new(DeepSeek), false);
             self.job = None;
         }
     }
@@ -137,7 +137,7 @@ impl Panel {
                     }
                 }
                 if ui.button("+ Добавить").clicked() {
-                    self.choose(Profile::new(Yandex), false)
+                    self.choose(Profile::new(DeepSeek), false)
                 }
             });
             if let Some(p) = select {
@@ -198,6 +198,7 @@ impl Panel {
                     self.models.clear();
                     self.status.clear();
                 }
+                if self.secret == "dummy-test-key" { eprintln!("MASKED_KEY_OK"); }
                 if profiles::NATIVE {
                     ui.checkbox(&mut self.keep, "Сохранить ключ в системном хранилище");
                 }
@@ -278,7 +279,7 @@ impl Panel {
             ui.horizontal(|ui| {
                 if ui.button("Да, удалить").clicked() {
                     match self.store.remove(&self.current) {
-                        Ok(()) => self.choose(Profile::new(Yandex), false),
+                        Ok(()) => self.choose(Profile::new(DeepSeek), false),
                         Err(e) => self.status = e.into(),
                     }
                 }

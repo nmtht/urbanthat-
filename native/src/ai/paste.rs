@@ -30,6 +30,8 @@ fn prepare(events: &mut Vec<Event>, multiline: bool, read: impl FnOnce() -> Opti
     let text = native.or_else(read);
     events.retain(|e| !matches!(e, Event::Paste(_)));
     if let Some(text) = text {
+        // bevy_egui also represents native clipboard contents as Text.
+        events.retain(|e| !matches!(e, Event::Text(s) if s == &text));
         let value = normalize(&text, multiline);
         if !value.is_empty() {
             events.push(Event::Paste(value));
@@ -100,6 +102,13 @@ impl Paste<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bevy_text_and_shortcut_do_not_paste_twice() {
+        let mut events = vec![Event::Text("demo".into())];
+        prepare(&mut events, false, || Some("demo".into()));
+        assert!(matches!(events.as_slice(), [Event::Paste(s)] if s=="demo"));
+    }
+
     #[test]
     fn os_and_shortcut_do_not_paste_twice() {
         let mut events = vec![

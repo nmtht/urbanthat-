@@ -828,6 +828,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     updater.tick(ctx);
+    if keys.just_pressed(KeyCode::F6){ai.open=true;}
     ai.show(ctx, &mut ai_paste);
     perf.show(ctx);
     appearance.show(ctx);
