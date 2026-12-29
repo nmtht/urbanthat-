@@ -347,7 +347,7 @@ impl Performance {
 }
 pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>)){
     let ctx=contexts.ctx_mut();
-    perf.tick();
+    perf.tick();if keys.just_pressed(KeyCode::F6){plan.qa();}
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     let shortcut = |key: &str| format!("{modifier}{key}");
     let narrow = ctx.screen_rect().width() < 1540.;
