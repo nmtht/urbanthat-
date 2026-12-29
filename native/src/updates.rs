@@ -71,15 +71,25 @@ fn verify_and_prepare(dir:&Path,info:&Package)->Result<(),String>{
 fn ps()->std::process::Command{
     use std::os::windows::process::CommandExt;
     let mut c=std::process::Command::new(PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
-    c.creation_flags(0x08000000).args(["-NoProfile","-NonInteractive","-Command"]);c
+    c.env_remove("PSModulePath").creation_flags(0x08000000).args(["-NoProfile","-NonInteractive","-Command"]);c
 }
 #[cfg(target_os="windows")]
 fn verify_and_prepare(dir:&Path,info:&Package)->Result<(),String>{
-    let check=ps().current_dir(dir).env("UT_HASH",&info.sha).arg(r#"
+    let check=ps().current_dir(dir).env("UT_DIR",dir).env("UT_HASH",&info.sha).arg(r#"
         $ErrorActionPreference='Stop'
-        if ((Get-FileHash -LiteralPath package.zip -Algorithm SHA256).Hash -ne $env:UT_HASH) {exit 1}
-        Expand-Archive -LiteralPath package.zip -DestinationPath .
-        if (!(Test-Path -LiteralPath urbanthat-native.exe -PathType Leaf)) {exit 1}
+        $zip = [IO.Path]::Combine($env:UT_DIR, 'package.zip')
+        $hash = [Security.Cryptography.SHA256]::Create()
+        $stream = [IO.File]::OpenRead($zip)
+        try { $actual = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-','') }
+        finally { $stream.Dispose(); $hash.Dispose() }
+        if ($actual -ne $env:UT_HASH) {exit 1}
+        [void][Reflection.Assembly]::Load('System.IO.Compression.FileSystem, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089')
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            $entry = $archive.GetEntry('urbanthat-native.exe')
+            if ($null -eq $entry -or $entry.Length -lt 100000) {exit 1}
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,[IO.Path]::Combine($env:UT_DIR,'urbanthat-native.exe'))
+        } finally { $archive.Dispose() }
     "#).status();
     if !check.is_ok_and(|s|s.success()){return Err("Не удалось проверить SHA-256 или распаковать обновление".into())}
     Ok(())
@@ -103,10 +113,11 @@ fn schedule(current:&Path,dir:PathBuf,pid:String)->Result<std::process::Child,St
     #[cfg(target_os="windows")]
     let command=ps().env("UT_PID",pid).env("UT_CURRENT",current).env("UT_DIR",&dir).arg(r#"
         $ErrorActionPreference='Stop'
-        Wait-Process -Id $env:UT_PID -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
-        [IO.File]::Replace((Join-Path $env:UT_DIR 'urbanthat-native.exe'),$env:UT_CURRENT,(Join-Path $env:UT_DIR 'previous.exe'))
-        Remove-Item -LiteralPath (Join-Path $env:UT_DIR 'package.zip')
+        try { [Diagnostics.Process]::GetProcessById([int]$env:UT_PID).WaitForExit() }
+        catch [ArgumentException] { }
+        [Threading.Thread]::Sleep(1000)
+        [IO.File]::Replace([IO.Path]::Combine($env:UT_DIR,'urbanthat-native.exe'),$env:UT_CURRENT,[IO.Path]::Combine($env:UT_DIR,'previous.exe'))
+        [IO.File]::Delete([IO.Path]::Combine($env:UT_DIR,'package.zip'))
     "#).spawn();
     #[cfg(not(any(target_os="macos",target_os="windows")))]
     let command:std::io::Result<std::process::Child>={let _=(pid,current);Err(std::io::Error::other("Платформа не поддерживается"))};
