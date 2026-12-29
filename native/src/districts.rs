@@ -1,3 +1,4 @@
+#[path="catalog.rs"] mod catalog;
 use super::*;
 use egui::Color32 as Ink;
 use serde::{Serialize,Deserialize};
@@ -78,6 +79,7 @@ fn hatch(p:&egui::Painter,points:&[egui::Pos2],unit:f32,ink:Ink){
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
+    #[serde(default)] pub card:catalog::Card,
     #[serde(default)] pub graphic:Graphic,
     #[serde(default)] pub note:String,
     pub points:Vec<Vec2>,pub kind:Kind,pub name:String,
@@ -89,9 +91,10 @@ pub struct Feature{
 }
 impl Feature{
     fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
-        Self{kind,points,name,graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
+        Self{kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
+        if !self.card.class.is_empty()&&!self.card.get().is_some_and(|c|self.kind==if c.line{Linear}else{Facility}){return false}
         let p=&self.points;
         p.len()<=5000 && p.iter().all(|v|v.is_finite()&&v.abs().max_element()<5e7)&&
         (if self.kind.area(){valid(p)&&precision::simple_ring(p)}else if self.kind.point(){p.len()==1}else{p.len()>1&&p.windows(2).all(|x|x[0]!=x[1])})&&
@@ -101,8 +104,12 @@ impl Feature{
         z.use_type=self.spec.use_type;z.height=self.spec.height;z.far=self.spec.far;
         z.green=self.spec.green;z.coverage=self.spec.coverage;
     }
+    pub fn legend_title(&self)->&'static str{
+        if let Some(c)=self.card.get(){c.title}else if self.kind==District{zone_title(self.spec.use_type)}else{self.kind.label()}
+    }
     pub fn color(&self)->Ink{
         if let Some([r,g,b])=self.graphic.tone{return Ink::from_rgb(r,g,b)}
+        if let Some(c)=self.card.get(){return c.color()}
         let c=match self.kind{
             Park=>[185,227,75],Water=>[120,181,244],Greenway=>[105,152,43],Stream=>[38,198,215],
             Settlement=>[242,126,104],Facility=>[230,15,164],Linear=>[115,103,179],Axis=>[223,14,172],Hub=>[47,40,198],
@@ -145,7 +152,13 @@ impl Feature{
                 for w in path.windows(2){line(w[0],w[1],width,ink);}
             }
         };
-        if self.kind==Settlement{
+        if self.kind==Facility&&self.card.get().is_some(){
+            for (r,ink) in [(13.,Ink::WHITE),(11.5,color)]{
+                let polygon=(0..24).map(|i|pts[0]+egui::Vec2::angled(i as f32*std::f32::consts::TAU/24.)*r*unit).collect();
+                p.add(egui::Shape::convex_polygon(polygon,ink,egui::Stroke::NONE));
+            }
+            self.card.get().unwrap().icon(p,pts[0],unit*0.88,Ink::WHITE);
+        }else if self.kind==Settlement{
             stroke(4.*unit,Ink::WHITE,false);
             stroke(1.8*unit,color,g.dashed);
         }else if self.kind.area(){
@@ -176,6 +189,27 @@ impl Feature{
             let width=(self.width*px).clamp(2.6*unit,12.*unit);
             stroke(width+2.*unit,Ink::WHITE,false);
             stroke(width,color,g.dashed);
+            if let Some(c)=self.card.get(){
+                if c.symbol=="rail"{
+                    let mut phase=0.;
+                    let spacing=(path.windows(2).map(|w|w[0].distance(w[1])).sum::<f32>()/1200.).max(9.*unit);
+                    for pair in path.windows(2){
+                        let d=pair[1]-pair[0];let len=d.length();if len<0.01{continue}
+                        let normal=egui::vec2(-d.y,d.x)/len*(width*0.5+unit*2.5);
+                        while phase<len{
+                            let m=pair[0]+d*(phase/len);
+                            line(m-normal,m+normal,unit*1.6,color);phase+=spacing;
+                        }
+                        phase-=len;
+                    }
+                }
+                let mid=path.windows(2).max_by(|a,b|a[0].distance(a[1]).total_cmp(&b[0].distance(b[1]))).unwrap();
+                if mid[0].distance(mid[1])>55.*unit{
+                    let q=mid[0].lerp(mid[1],0.35);
+                    p.rect_filled(egui::Rect::from_center_size(q,egui::vec2(19.,19.)*unit),0.,Ink::WHITE);
+                    c.icon(p,q,0.84*unit,color);
+                }
+            }
             if g.arrow&&pts.len()>1{
                 let q=pts[pts.len()-1];
                 let d=(q-pts[pts.len()-2]).normalized()*width.max(unit*5.)*2.6;
@@ -230,6 +264,7 @@ pub struct Panel {
     kind: Kind, draw: bool, draft: Vec<Vec2>, selected: Option<usize>,
     path: String, local: bool, message: String, as_zone: bool,
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
+    class:&'static str,query:String,filter_kind:usize,
     pub wash:u8, radius:f32, split:bool, moving:bool, anchor:Option<Vec2>,
     loose: bool, fine: bool, filter: String, usage: LandUse,
 }
@@ -350,7 +385,7 @@ impl Panel {
     }
     pub fn close(&mut self){self.reset();self.open=false;}
     fn start(&mut self,k:Kind,op:Edit){
-        self.reset();self.draw=true;self.kind=k;self.edit=op;
+        self.reset();self.class="";self.draw=true;self.kind=k;self.edit=op;
         if op==Edit::New {self.selected=None;}
         if !k.area() && matches!(self.mode,ShapeMode::Box|ShapeMode::Brush|ShapeMode::Oval) {self.mode=ShapeMode::Trace;}
     }
@@ -364,6 +399,9 @@ impl Panel {
         if self.kind.area()&&points.len()>1&&points.first()==points.last(){points.pop();}
         let title=if self.kind==District{zone_title(self.usage)}else{self.kind.label()};
         let mut x=Feature::new(self.kind,points,format!("{title} {}",items.len()+1));
+        if let Some(c)=catalog::LIST.iter().find(|c|c.id==self.class){
+            c.assign(&mut x);x.name=format!("{} {}",c.title,items.len()+1);
+        }
         if x.kind==District{x.spec=ZoneSpec::preset(self.usage);}
         if !x.valid(){
             if self.mode==ShapeMode::Nodes{self.draft=x.points;}else if let Some(v)=control{self.draft=v;}
@@ -429,6 +467,7 @@ fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,Stri
             let kind=if props["ut_kind"].is_null(){base}else{serde_json::from_value(props["ut_kind"].clone()).map_err(|e|e.to_string())?};
             if kind.area()!=base.area()||(kind.point())!=(base.point()){return Err("Тип геометрии не совпадает".into())}
             let mut item=Feature::new(kind,pts,props["name"].as_str().unwrap_or(kind.label()).into());
+            if !props["ut_card"].is_null(){item.card=serde_json::from_value(props["ut_card"].clone()).map_err(|e|e.to_string())?;}
             if !props["ut_graphic"].is_null(){item.graphic=serde_json::from_value(props["ut_graphic"].clone()).map_err(|e|e.to_string())?;}
             for (key,field) in [("ut_note",&mut item.note),("purpose",&mut item.purpose),("details",&mut item.details),("location",&mut item.location),("limits",&mut item.limits)]{
                 *field=props[key].as_str().unwrap_or_default().into();
@@ -457,7 +496,7 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
             json!([lon+q.x as f64/(111320.*lat.to_radians().cos()),lat-q.y as f64/111132.])
         }).collect();
         let (typ,coords)=if x.kind.area(){pts.push(pts[0].clone());("Polygon",json!([pts]))}else if x.kind.point(){("Point",pts[0].clone())}else{("LineString",json!(pts))};
-        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_note":x.note,"ut_graphic":x.graphic,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
+        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_card":x.card,"ut_note":x.note,"ut_graphic":x.graphic,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
     }
     Ok(json!({"type":"FeatureCollection","features":features}).to_string())
 }
@@ -595,10 +634,10 @@ impl Planning{
         ui.separator();
         if ui.selectable_label(!t.draw,"Выбор и правка").clicked(){t.reset();}
         for (i,k) in TYPES.into_iter().enumerate(){
-            if i==2{ui.separator();ui.small("Планируемое размещение");}
+            if i==2{ui.separator();catalog::browser(t,ui);ui.small("Без классификации");}
             if i==4{ui.separator();ui.strong("Зелёно-голубой каркас");}
             if i==8{ui.separator();ui.strong("Проектные предложения");}
-            if ui.selectable_label(t.draw&&t.edit==Edit::New&&t.kind==k,k.label()).clicked(){t.start(k,Edit::New);}
+            if ui.selectable_label(t.draw&&t.class.is_empty()&&t.edit==Edit::New&&t.kind==k,k.label()).clicked(){t.start(k,Edit::New);}
         }
         ui.separator();
         ui.add(egui::Slider::new(&mut t.wash,0..=90).text("Светлее, %")).on_hover_text("Осветлить подоснову для проектной схемы");
@@ -608,7 +647,7 @@ impl Planning{
         let t=&mut self.district_ui;
         if !t.message.is_empty(){ui.label(egui::RichText::new(&t.message).strong());}
         if t.draw{
-            ui.heading(match t.edit{Edit::Add=>"Расширение границы",Edit::Cut=>"Подрезка границы",_=>t.kind.label()});
+            ui.heading(match t.edit{Edit::Add=>"Расширение границы",Edit::Cut=>"Подрезка границы",_=>catalog::LIST.iter().find(|c|c.id==t.class).map_or(t.kind.label(),|c|c.title)});
             if t.kind==Settlement && self.strategy.scheme {ui.label("Уточните применимость по п. 3 ч. 1 ст. 19 ГрК РФ.");}
             if t.kind==District&&t.edit==Edit::New{
                 ui.strong("Назначение зоны");
@@ -678,7 +717,21 @@ impl Planning{
             ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
             if ui.button(if x.note.is_empty(){"Связать с заметкой".into()}else{format!("Смыслы · {}",x.note)}).clicked(){vault.object(i,x);}
             if matches!(x.kind,Facility|Linear){
-                ui.small(if self.strategy.scheme{"Местное значение муниципального района"}else{"Планируемый объект местного значения"});
+                if x.kind==Linear{
+                    let length=x.points.windows(2).map(|w|w[0].distance(w[1])).sum::<f32>();
+                    ui.strong(format!("Протяжённость · {length:.1} м"));
+                }
+                egui::ComboBox::from_id_salt("infra_class").selected_text(x.legend_title()).show_ui(ui,|ui|{
+                    for c in catalog::LIST.iter().filter(|c|c.line==(x.kind==Linear)){
+                        if ui.selectable_label(x.card.class==c.id,c.title).clicked()&&c.id!=x.card.class{
+                            let values=std::mem::take(&mut x.card.values);
+                            let old=x.card.clone();
+                            c.assign(x);x.card.values=values;x.card.level=old.level;x.card.status=old.status;x.card.term=old.term;
+                            ui.close_menu();
+                        }
+                    }
+                });
+                x.card.inspector(ui,x.kind);
                 for (field,title) in [
                     (&mut x.purpose,"Вид и назначение"),
                     (&mut x.details,"Основные характеристики"),
@@ -780,7 +833,7 @@ impl Planning{
     pub fn district_legend(&self)->Vec<(&'static str,Ink)>{
         let mut rows=vec![];
         for x in &self.districts{
-            let label=if x.kind==District{zone_title(x.spec.use_type)}else{x.kind.label()};
+            let label=x.legend_title();
             if !rows.iter().any(|(s,c)|*s==label&&*c==x.color()){rows.push((label,x.color()));}
         }
         rows

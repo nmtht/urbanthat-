@@ -488,7 +488,7 @@ impl Atlas {
                 },
             ));
         }
-        if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);let mut key=plan.district_legend();if !key.is_empty(){key.extend(rows.into_iter().take(4));rows=key;}}
+        if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);let mut key=plan.district_legend();if !key.is_empty(){key.extend(rows.into_iter().take(4));key.truncate(((clip.height()-115.)/20.).max(1.) as usize);rows=key;}}
         if transport{rows=legend.iter().map(|(label,c)|(label.as_str(),*c)).collect();}
         let panel = crate::design::free_corner(
             clip,
