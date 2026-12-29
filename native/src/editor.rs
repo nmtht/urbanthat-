@@ -14,11 +14,11 @@ pub struct ImportState{
     pub origin:Option<[f64;2]>,pub map_open:bool,tile:(i32,i32,i32),tile_rx:Option<Mutex<mpsc::Receiver<Result<Vec<u8>,String>>>>,
     map_status:String,texture:Option<egui::TextureHandle>,drag:egui::Vec2,
 }
-impl Default for ImportState{fn default()->Self{Self{albums:default(),publishing:false,views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"52.373, 4.895".into(),receiver:None,status:"Пустой проект".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
+impl Default for ImportState{fn default()->Self{Self{albums:default(),publishing:false,views:default(),link:default(),terrain:TerrainProject::default(),terrain_revision:0,terrain_editor:TerrainEditor::default(),input:"53.1291667, 47.2080556".into(),receiver:None,status:"Пустой проект".into(),origin:None,map_open:false,tile:(0,0,15),tile_rx:None,map_status:String::new(),texture:None,drag:egui::Vec2::ZERO}}}
 impl ImportState{pub fn cancel_pending(&mut self){self.terrain_editor.cancel_pending();self.receiver=None;self.map_open=false;self.tile_rx=None;}}
 fn tile_for(lat:f64,lon:f64,z:i32)->(i32,i32,i32){let n=2_f64.powi(z);(((lon+180.)/360.*n).floor() as i32,((1.-lat.to_radians().tan().asinh()/std::f64::consts::PI)/2.*n).floor() as i32,z)}
 fn tile_center((x,y,z):(i32,i32,i32))->(f64,f64){let n=2_f64.powi(z);((std::f64::consts::PI*(1.-2.*(y as f64+0.5)/n)).sinh().atan().to_degrees(),(x as f64+0.5)/n*360.-180.)}
-fn coords(input:&str)->Option<(f64,f64)>{let mut it=input.split(',');let lat=it.next()?.trim().parse::<f64>().ok()?;let lon=it.next()?.trim().parse::<f64>().ok()?;if it.next().is_some()||!lat.is_finite()||!lon.is_finite()||lat.abs()>85.||lon.abs()>179.99{return None}Some((lat,lon))}
+pub(crate) fn coords(input:&str)->Option<(f64,f64)>{let mut it=input.split(',');let lat=it.next()?.trim().parse::<f64>().ok()?;let lon=it.next()?.trim().parse::<f64>().ok()?;if it.next().is_some()||!lat.is_finite()||!lon.is_finite()||lat.abs()>85.||lon.abs()>179.99{return None}Some((lat,lon))}
 fn start_import(state:&mut ImportState){
     if state.receiver.is_some(){return}
     let Some((lat,lon))=coords(&state.input)else{state.status="Неверные координаты".into();return};
@@ -401,7 +401,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 if ui.add(egui::Button::new("Сохранить").shortcut_text(shortcut("S"))).clicked(){project.request=Some(ProjectAction::Save);ui.close_menu();}
                 if ui.add(egui::Button::new("Сохранить как…").shortcut_text(shortcut("Shift+S"))).clicked(){project.show_file_dialog(ProjectAction::Save);ui.close_menu();}
                 if ui.button("Восстановить автосохранение").clicked(){project.request=Some(ProjectAction::Recover);ui.close_menu();}
-                if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Импорт OpenStreetMap…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));state.tile=tile_for(lat,lon,15);request_tile(&mut state);ui.close_menu();}
+                if ui.add_enabled(state.receiver.is_none(),egui::Button::new("Импорт OpenStreetMap…")).clicked(){state.map_open=true;let (lat,lon)=coords(&state.input).unwrap_or((53.1291667,47.2080556));state.tile=tile_for(lat,lon,15);request_tile(&mut state);ui.close_menu();}
                 ui.separator();ui.small("ПРАВКА");
                 if ui.add_enabled(project.can_undo(),egui::Button::new("Отменить").shortcut_text(shortcut("Z"))).clicked(){project.request=Some(ProjectAction::Undo);ui.close_menu();}
                 if ui.add_enabled(project.can_redo(),egui::Button::new("Повторить").shortcut_text(shortcut("Shift+Z"))).clicked(){project.request=Some(ProjectAction::Redo);ui.close_menu();}
@@ -530,6 +530,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if matches!(desk,Desk::Territory|Desk::Map){atlas.base.controls(ui,&mut state,&mut orbit);}
         if desk==Desk::Territory {
             let current=if plan.district_ui.open{0}else if atlas.browser.editing(){2}else{1};
             let mut mode=current;
@@ -665,7 +666,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             Remove=>plan.delete(&mut streets),
             Import=>if state.receiver.is_none(){
                 state.map_open=true;
-                let (lat,lon)=coords(&state.input).unwrap_or((52.373,4.895));
+                let (lat,lon)=coords(&state.input).unwrap_or((53.1291667,47.2080556));
                 state.tile=tile_for(lat,lon,15);request_tile(&mut state);
             },
             _=>{

@@ -722,7 +722,8 @@ impl Planning{
                     ui.strong(format!("Протяжённость · {length:.1} м"));
                 }
                 egui::ComboBox::from_id_salt("infra_class").selected_text(x.legend_title()).show_ui(ui,|ui|{
-                    for c in catalog::LIST.iter().filter(|c|c.line==(x.kind==Linear)){
+                    let line=x.kind==Linear;
+                    for c in catalog::LIST.iter().filter(|c|c.line==line){
                         if ui.selectable_label(x.card.class==c.id,c.title).clicked()&&c.id!=x.card.class{
                             let values=std::mem::take(&mut x.card.values);
                             let old=x.card.clone();

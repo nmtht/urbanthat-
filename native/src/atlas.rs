@@ -38,6 +38,7 @@ impl Scale {
 }
 #[derive(Resource, Default)]
 pub struct Atlas {
+    pub base:crate::basemap::Base,
     pub browser: crate::territory::Browser,
     transition: MapTransition,
     pub desk: Desk,
@@ -283,6 +284,7 @@ impl Atlas {
             let v = (p - orbit.target.xz()) * px;
             screen.center() + egui::vec2(v.x, v.y)
         };
+        if !import.publishing{self.base.draw(&paint,import.origin,px,project);}
         let (mode,opacity,interval)=import.link.relief();
         {
         self.relief.draw(&paint,import,mode,opacity,project);
@@ -658,6 +660,7 @@ impl Atlas {
             font,
             INK,
         );
+        if !import.publishing{self.base.credit(ctx,clip);}
         self.transition.snapshot.clear();
         if self.desk == Desk::Territory && import.link.attached() {
             ctx.graphics(|g| {

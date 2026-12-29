@@ -1,3 +1,4 @@
+mod basemap;
 mod knowledge;
 mod performance;
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
@@ -243,7 +244,15 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         project.autosave=false;
         return;
     }
-    if !acceptance.preview {orbit.distance=740.;}
+    if !acceptance.preview {
+        orbit.distance=740.;
+        if !std::env::args().skip(1).any(|s|s.starts_with("--")){
+            import.origin=Some(basemap::SITE);atlas.base.start();
+            orbit.distance=6800.;orbit.top=true;
+            atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Territory;
+            plan.district_ui.open=true;
+        }
+    }
     if std::env::args().any(|a|a=="--terrain-test") {
         import.terrain=TerrainProject::demo();
         import.terrain_revision=import.terrain_revision.wrapping_add(1);
