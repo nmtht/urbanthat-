@@ -592,3 +592,5 @@ fn sketch_trace_and_pick(){
     assert_eq!(pick(&list,Vec2::splat(50.),4.),Some(1));
     assert_eq!(pick(&list,Vec2::new(45.,85.),4.),Some(0));
 }
+
+impl Panel{pub fn qa_draw(&mut self){self.open=true;self.start(District,Edit::New);}}

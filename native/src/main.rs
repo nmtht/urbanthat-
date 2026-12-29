@@ -212,7 +212,7 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
     if std::env::args().any(|a|a=="--generator-demo"){
         generator_demo(&mut plan,&mut streets);
         streets.quality=2;orbit.distance=510.;orbit.pitch=0.98;orbit.yaw=0.22;orbit.target=Vec3::ZERO;
-        atlas.locked=Some(Scale::Street);project.autosave=false;
+        atlas.desk=Desk::Territory;atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);plan.district_ui.qa_draw();project.autosave=false;
         return;
     }
     if std::env::args().any(|a|a=="--landscape-demo"){
