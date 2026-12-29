@@ -204,7 +204,7 @@ impl Class{
 }
 pub fn browser(t:&mut Panel,ui:&mut egui::Ui){
     ui.strong("Каталог объектов");
-    ui.add(egui::TextEdit::singleline(&mut t.query).hint_text("Например, ЖД или газ"));
+    ui.add(egui::TextEdit::singleline(&mut t.query).desired_width(ui.available_width()-12.).hint_text("Например, ЖД или газ"));
     ui.horizontal_wrapped(|ui|{
         for (i,s) in ["Все","Точки","Линии"].iter().enumerate(){ui.selectable_value(&mut t.filter_kind,i,*s);}
     });
@@ -220,6 +220,7 @@ pub fn browser(t:&mut Panel,ui:&mut egui::Ui){
             count+=1;
             ui.horizontal(|ui|{
                 c.badge(ui);
+                ui.set_max_width(ui.available_width());
                 if ui.selectable_label(t.draw&&t.class==c.id,c.title).on_hover_text(if c.line{"Линейный объект"}else{"Точечный объект"}).clicked(){
                     t.start(if c.line{Kind::Linear}else{Kind::Facility},Edit::New);
                     t.class=c.id;

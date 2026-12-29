@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     defaults:
@@ -83,6 +83,12 @@ jobs:
           else
             cp target/release/urbanthat-native.exe update/
           fi
+      - name: Test checksum, exchange and backup in a temporary directory
+        shell: pwsh
+        run: |
+          Compress-Archive -Path update/* -DestinationPath test-update.zip
+          $env:UT_VERIFY_UPDATE = (Get-FileHash test-update.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          cargo +stable test --locked packaged_update_exchange
       - uses: actions/upload-artifact@v4
         with:
           name: Update-${{ runner.os }}-${{ runner.arch }}

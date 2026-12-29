@@ -531,6 +531,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
+        if desk==Desk::Territory{ui.spacing_mut().text_edit_width=ui.available_width()-16.;ui.spacing_mut().slider_width=104.;}
         if matches!(desk,Desk::Territory|Desk::Map){atlas.base.controls(ui,&mut state,&mut orbit);}
         if desk==Desk::Territory {
             let current=if plan.district_ui.open{0}else if atlas.browser.editing(){2}else{1};

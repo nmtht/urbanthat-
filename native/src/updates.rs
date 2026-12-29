@@ -1,7 +1,7 @@
 //! Opt-in installation on normal exit. The delivery mirror is not a trust anchor.
 use bevy_egui::egui;
 use serde_json::Value;
-use std::{io::Read,fs,path::{Path,PathBuf},sync::{Mutex,mpsc},time::Duration};
+use std::{fs,path::{Path,PathBuf},sync::{Mutex,mpsc},time::Duration};
 
 const API:&str="https://api.github.com/repos/nmtht/urbanthat-";
 const BRANCH:&str="feature/13b-mobility";
@@ -90,7 +90,9 @@ fn apply(info:&Package)->Result<(),String>{
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let current=if MAC{exe.ancestors().nth(3).filter(|p|p.extension().and_then(|s|s.to_str())==Some("app")).ok_or("Откройте UrbanThat.app")?}else{exe.as_path()};
     let dir=stage(current.parent().ok_or("Каталог не найден")?,info)?;
-    let pid=std::process::id().to_string();
+    schedule(current,dir,std::process::id().to_string()).map(|_|())
+}
+fn schedule(current:&Path,dir:PathBuf,pid:String)->Result<std::process::Child,String>{
     #[cfg(target_os="macos")]
     let command=std::process::Command::new("/bin/sh").arg("-c").arg(r#"
         while kill -0 "$1" 2>/dev/null; do sleep 1; done
@@ -107,8 +109,8 @@ fn apply(info:&Package)->Result<(),String>{
         Remove-Item -LiteralPath (Join-Path $env:UT_DIR 'package.zip')
     "#).spawn();
     #[cfg(not(any(target_os="macos",target_os="windows")))]
-    let command:std::io::Result<std::process::Child>={let _=pid;Err(std::io::Error::other("Платформа не поддерживается"))};
-    command.map(|_|()).map_err(|e|{let _=fs::remove_dir_all(&dir);e.to_string()})
+    let command:std::io::Result<std::process::Child>={let _=(pid,current);Err(std::io::Error::other("Платформа не поддерживается"))};
+    command.map_err(|e|{let _=fs::remove_dir_all(&dir);e.to_string()})
 }
 enum ResultMsg{Check(Result<Option<Package>,String>),Install(Result<(),String>)}
 #[derive(Default)]
@@ -182,4 +184,28 @@ mod tests{
         a["digest"]="".into();
         assert!(package(&a,12,27).is_none());
     }
+}
+
+#[test]
+#[cfg(any(target_os="macos",target_os="windows"))]
+fn packaged_update_exchange(){
+    let Ok(sha)=std::env::var("UT_VERIFY_UPDATE") else{return};
+    let root=std::env::temp_dir().join(format!("urbanthat exchange {}",crate::project::new_id()));
+    let dir=root.join("stage");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy("test-update.zip",dir.join("package.zip")).unwrap();
+    let mut pkg=Package{build:1,id:1,size:1,sha:"0".repeat(64)};
+    assert!(verify_and_prepare(&dir,&pkg).is_err());
+    pkg.sha=sha;
+    verify_and_prepare(&dir,&pkg).unwrap();
+    let current=root.join(if MAC{"UrbanThat.app"}else{"urbanthat-native.exe"});
+    if MAC{fs::create_dir(&current).unwrap();fs::write(current.join("before"),"old").unwrap();}
+    else{fs::write(&current,"old").unwrap();}
+    let mut child=schedule(&current,dir.clone(),"2147483646".to_owned()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let saved=dir.join(if MAC{"Previous.app/before"}else{"previous.exe"});
+    assert_eq!(fs::read_to_string(saved).unwrap(),"old");
+    let new=if MAC{current.join("Contents/MacOS/urbanthat-native")}else{current};
+    assert!(fs::metadata(new).unwrap().len()>100000);
+    fs::remove_dir_all(root).unwrap();
 }

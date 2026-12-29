@@ -640,7 +640,7 @@ impl Planning{
             if ui.selectable_label(t.draw&&t.class.is_empty()&&t.edit==Edit::New&&t.kind==k,k.label()).clicked(){t.start(k,Edit::New);}
         }
         ui.separator();
-        ui.add(egui::Slider::new(&mut t.wash,0..=90).text("Светлее, %")).on_hover_text("Осветлить подоснову для проектной схемы");
+        ui.small("Осветление подложки");ui.add(egui::Slider::new(&mut t.wash,0..=90).suffix(" %")).on_hover_text("Осветлить подоснову для проектной схемы");
         let mut snap=!t.loose;ui.checkbox(&mut snap,"Привязка к контурам");t.loose=!snap;
     }
     pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit,vault:&mut crate::knowledge::Vault){
@@ -727,7 +727,9 @@ impl Planning{
                         if ui.selectable_label(x.card.class==c.id,c.title).clicked()&&c.id!=x.card.class{
                             let values=std::mem::take(&mut x.card.values);
                             let old=x.card.clone();
-                            c.assign(x);x.card.values=values;x.card.level=old.level;x.card.status=old.status;x.card.term=old.term;
+                            let was_classified=!old.class.is_empty();
+                            c.assign(x);x.card.values=values;
+                            if was_classified{x.card.level=old.level;x.card.status=old.status;x.card.term=old.term;}
                             ui.close_menu();
                         }
                     }
