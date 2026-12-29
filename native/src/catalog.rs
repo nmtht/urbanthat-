@@ -218,14 +218,24 @@ pub fn browser(t:&mut Panel,ui:&mut egui::Ui){
             if !format!("{} {} {} {}",c.title,c.group,alias,c.id).to_lowercase().contains(&query){continue}
             if group!=c.group{ui.add_space(6.);ui.small(c.group);group=c.group;}
             count+=1;
-            ui.horizontal(|ui|{
-                c.badge(ui);
-                ui.set_max_width(ui.available_width());
-                if ui.selectable_label(t.draw&&t.class==c.id,c.title).on_hover_text(if c.line{"Линейный объект"}else{"Точечный объект"}).clicked(){
-                    t.start(if c.line{Kind::Linear}else{Kind::Facility},Edit::New);
-                    t.class=c.id;
+            let selected=t.draw&&t.class==c.id;
+            let w=ui.available_width();
+            let ink=ui.visuals().text_color();
+            let label=ui.painter().layout(c.title.to_owned(),egui::TextStyle::Body.resolve(ui.style()),ink,(w-34.).max(1.));
+            let (r,response)=ui.allocate_exact_size(egui::vec2(w,(label.size().y+8.).max(28.)),egui::Sense::click());
+            if ui.is_rect_visible(r){
+                let p=ui.painter();
+                if selected||response.hovered()||response.has_focus(){
+                    p.rect_filled(r,5.,if selected{ui.visuals().selection.bg_fill}else{ui.visuals().widgets.hovered.weak_bg_fill});
                 }
-            });
+                c.icon(p,r.left_center()+egui::vec2(13.,0.),1.,c.color());
+                p.galley(r.left_center()+egui::vec2(29.,-label.size().y*0.5),label,ink);
+            }
+            response.widget_info(||egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel,ui.is_enabled(),selected,c.title));
+            if response.on_hover_text(if c.line{"Линейный объект"}else{"Точечный объект"}).clicked(){
+                t.start(if c.line{Kind::Linear}else{Kind::Facility},Edit::New);
+                t.class=c.id;
+            }
         }
     });
     ui.small(format!("Найдено · {count}"));
