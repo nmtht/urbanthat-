@@ -13,7 +13,72 @@ impl Kind{
     pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Settlement=>"Граница населённого пункта",Facility=>"Объект местного значения",Linear=>"Линейный объект",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр"}}
 }
 #[derive(Clone,Serialize,Deserialize)]
+#[serde(default)]
+pub struct Graphic{
+    tone:Option<[u8;3]>, opacity:u8, hatch:bool, dashed:bool, arrow:bool,
+    rings:u8, hidden:bool, leader:bool, shift:[i16;2],
+}
+impl Default for Graphic{
+    fn default()->Self{
+        Self{tone:None,opacity:42,hatch:false,dashed:false,arrow:false,rings:3,hidden:false,leader:false,shift:[78,-42]}
+    }
+}
+impl Graphic{
+    fn controls(&mut self,ui:&mut egui::Ui,k:Kind){
+        ui.horizontal_wrapped(|ui|{
+            if ui.selectable_label(self.tone.is_none(),"Авто").clicked(){self.tone=None;}
+            for rgb in [[53,44,213],[109,96,238],[232,18,165],[246,135,86],[255,215,42],[186,229,37],[94,145,44],[44,204,205],[132,178,244],[60,68,99]]{
+                let c=Ink::from_rgb(rgb[0],rgb[1],rgb[2]);
+                let (r,response)=ui.allocate_exact_size(egui::vec2(21.,21.),egui::Sense::click());
+                ui.painter().circle_filled(r.center(),8.,c);
+                if self.tone==Some(rgb){ui.painter().circle_stroke(r.center(),10.,egui::Stroke::new(1.5_f32,ui.visuals().text_color()));}
+                if response.clicked(){self.tone=Some(rgb);}
+            }
+        });
+        if k.area()&&k!=Settlement{
+            ui.add(egui::Slider::new(&mut self.opacity,0..=100).text("Заливка, %"));
+            ui.checkbox(&mut self.hatch,"Штриховка");
+        }
+        if k.point(){
+            ui.add(egui::Slider::new(&mut self.rings,0..=5).text("Кольца центра"));
+        }else{
+            ui.checkbox(&mut self.dashed,"Пунктир");
+            if !k.area(){ui.checkbox(&mut self.arrow,"Стрелка направления");}
+        }
+        ui.checkbox(&mut self.hidden,"Скрыть подпись");
+        if !self.hidden{
+            ui.checkbox(&mut self.leader,"Выноска");
+            if self.leader{
+                ui.add(egui::Slider::new(&mut self.shift[0],-300..=300).text("Сдвиг X"));
+                ui.add(egui::Slider::new(&mut self.shift[1],-300..=300).text("Сдвиг Y"));
+            }
+        }
+    }
+}
+fn hatch(p:&egui::Painter,points:&[egui::Pos2],unit:f32,ink:Ink){
+    let rect=egui::Rect::from_points(points).intersect(p.clip_rect());
+    if !rect.is_positive(){return}
+    let mut y=rect.top()+rect.left();
+    let end=rect.bottom()+rect.right();
+    let step=(unit*11.).max((end-y)/300.);
+    for _ in 0..301{
+        if y>=end{break}
+        let mut xs=vec![];
+        for (i,a) in points.iter().enumerate(){
+            let b=points[(i+1)%points.len()];
+            let s=a.x+a.y;let e=b.x+b.y;
+            if (s<=y)!=(e<=y){xs.push(a.x+(b.x-a.x)*(y-s)/(e-s));}
+        }
+        xs.sort_by(f32::total_cmp);
+        for span in xs.chunks_exact(2){
+            p.line_segment([egui::pos2(span[0],y-span[0]),egui::pos2(span[1],y-span[1])],egui::Stroke::new(0.8*unit,ink.gamma_multiply(0.65)));
+        }
+        y+=step;
+    }
+}
+#[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
+    #[serde(default)] pub graphic:Graphic,
     #[serde(default)] pub note:String,
     pub points:Vec<Vec2>,pub kind:Kind,pub name:String,
     pub spec:ZoneSpec,pub width:f32,
@@ -24,7 +89,7 @@ pub struct Feature{
 }
 impl Feature{
     fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
-        Self{kind,points,name,note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
+        Self{kind,points,name,graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
         let p=&self.points;
@@ -37,17 +102,18 @@ impl Feature{
         z.green=self.spec.green;z.coverage=self.spec.coverage;
     }
     pub fn color(&self)->Ink{
+        if let Some([r,g,b])=self.graphic.tone{return Ink::from_rgb(r,g,b)}
         let c=match self.kind{
-            Park=>[141,197,91],Water=>[101,195,220],Greenway=>[89,154,65],Stream=>[37,153,196],
-            Settlement=>[108,63,149],Facility=>[207,62,54],Linear=>[184,89,43],Axis=>[83,58,151],Hub=>[211,45,129],
+            Park=>[185,227,75],Water=>[120,181,244],Greenway=>[105,152,43],Stream=>[38,198,215],
+            Settlement=>[242,126,104],Facility=>[230,15,164],Linear=>[115,103,179],Axis=>[223,14,172],Hub=>[47,40,198],
             District=>return use_color(self.spec.use_type),
         };Ink::from_rgb(c[0],c[1],c[2])
     }
 }
 fn use_color(u:LandUse)->Ink{
         let c=match u{
-                LandUse::Residential=>[246,193,89],LandUse::Mixed=>[241,131,75],LandUse::Park=>[95,186,148],
-                LandUse::Commercial=>[214,93,142],LandUse::Public=>[120,109,211],LandUse::Industrial=>[139,146,180],
+                LandUse::Residential=>[255,220,44],LandUse::Mixed=>[248,148,104],LandUse::Park=>[180,225,65],
+                LandUse::Commercial=>[105,74,237],LandUse::Public=>[80,60,220],LandUse::Industrial=>[139,146,180],
         };Ink::from_rgb(c[0],c[1],c[2])
 }
 impl Feature{
@@ -56,35 +122,65 @@ impl Feature{
         let pts:Vec<_>=self.points.iter().copied().map(project).collect();
         if pts.is_empty(){return}
         let line=|a,b,w,c|{p.line_segment([a,b],egui::Stroke::new(w,c));};
-        let square=|q,d,c|{p.rect_filled(egui::Rect::from_center_size(q,egui::Vec2::splat(d)),0.,c);};
+        let g=&self.graphic;
+        let mut path=pts.clone();
+        if self.kind.area(){path.push(pts[0]);}
+        let stroke=|width:f32,ink:Ink,dash:bool|{
+            if dash{
+                let total:f32=path.windows(2).map(|w|w[0].distance(w[1])).sum();
+                let period=(9.*unit).max(total/1500.);
+                let mut offset=0.;
+                for seg in path.windows(2){
+                    let length=seg[0].distance(seg[1]);
+                    if length<=0.{continue}
+                    let mut a= -offset;
+                    while a<length {
+                        let b=(a+period*0.49).min(length);
+                        if b>0.{line(seg[0].lerp(seg[1],a.max(0.)/length),seg[0].lerp(seg[1],b/length),width,ink);}
+                        a+=period;
+                    }
+                    offset=(offset+length)%period;
+                }
+            }else{
+                for w in path.windows(2){line(w[0],w[1],width,ink);}
+            }
+        };
         if self.kind==Settlement{
-            for i in 0..pts.len(){line(pts[i],pts[(i+1)%pts.len()],unit*4.,Ink::WHITE);line(pts[i],pts[(i+1)%pts.len()],unit*2.,color);}
+            stroke(4.*unit,Ink::WHITE,false);
+            stroke(1.8*unit,color,g.dashed);
         }else if self.kind.area(){
-            let rgb=color.to_array();
-            let fill=Ink::from_rgba_unmultiplied(rgb[0],rgb[1],rgb[2],if self.kind==District{76}else{148});
+            let alpha=(g.opacity.min(100) as f32)*0.01;
             let xy:Vec<_>=pts.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
             if let Ok(ix)=earcutr::earcut(&xy,&[],2){
-                for t in ix.chunks_exact(3){p.add(egui::Shape::convex_polygon(t.iter().map(|&i|pts[i]).collect(),fill,egui::Stroke::NONE));}
+                for t in ix.chunks_exact(3){p.add(egui::Shape::convex_polygon(t.iter().map(|&i|pts[i]).collect(),color.gamma_multiply(alpha),egui::Stroke::NONE));}
             }
-            for i in 0..pts.len(){line(pts[i],pts[(i+1)%pts.len()],unit*1.6,color);}
+            if g.hatch{hatch(p,&pts,unit,color);}
+            stroke(1.4*unit,color,g.dashed);
         }else if self.kind.point(){
-            for (r,c) in [(12.,Ink::WHITE),(10.,color),(6.,Ink::WHITE),(4.,color)]{
-                let ring=(0..24).map(|i|pts[0]+egui::Vec2::angled(i as f32*std::f32::consts::TAU/24.)*r*unit).collect();
-                p.add(egui::Shape::convex_polygon(ring,c,egui::Stroke::NONE));
-            }
-        }else{
-            let width=(self.width*px).clamp(2.6*unit,18.*unit);
-            for w in pts.windows(2){
-                line(w[0],w[1],width+2.*unit,Ink::WHITE);
-                line(w[0],w[1],width,color);
-                if self.kind==Greenway{
-                    let n=(w[0].distance(w[1])/(7.*unit)).min(500.) as usize;
-                    for i in 0..n{square(w[0].lerp(w[1],i as f32/n as f32),unit*1.5,Ink::WHITE);}
+            let at=pts[0];
+            for i in 0..g.rings.min(5){
+                let r=(10.+4.5*i as f32)*unit;
+                for j in 0..48{
+                    let v=|n:i32|at+egui::Vec2::angled(n as f32*std::f32::consts::TAU/48.)*r;
+                    line(v(j),v(j+1),unit*1.1,color);
                 }
             }
-            if self.kind==Axis&&pts.len()>1{
-                let q=pts[pts.len()-1];let d=(q-pts[pts.len()-2]).normalized()*unit*10.;
-                for sign in [-1.,1.]{line(q,q-d+egui::vec2(-d.y,d.x)*sign*0.55,unit*3.,color);}
+            for (r,c) in [(7.,Ink::WHITE),(5.5,color)]{
+                let ring=(0..24).map(|i|at+egui::Vec2::angled(i as f32*std::f32::consts::TAU/24.)*r*unit).collect();
+                p.add(egui::Shape::convex_polygon(ring,c,egui::Stroke::NONE));
+            }
+            if self.kind==Facility{
+                for v in [egui::vec2(3.*unit,0.),egui::vec2(0.,3.*unit)]{line(at-v,at+v,1.5*unit,Ink::WHITE);}
+            }
+        }else{
+            let width=(self.width*px).clamp(2.6*unit,12.*unit);
+            stroke(width+2.*unit,Ink::WHITE,false);
+            stroke(width,color,g.dashed);
+            if g.arrow&&pts.len()>1{
+                let q=pts[pts.len()-1];
+                let d=(q-pts[pts.len()-2]).normalized()*width.max(unit*5.)*2.6;
+                let side=egui::vec2(-d.y,d.x)*0.49;
+                p.add(egui::Shape::convex_polygon(vec![q+d*0.3,q-d+side,q-d-side],color,egui::Stroke::NONE));
             }
         }
         if selected {
@@ -100,11 +196,20 @@ impl Feature{
                 p.circle_filled(q,2.8*unit,Ink::WHITE);
             }
         }
-        if !self.name.is_empty(){
-            let q=egui::Rect::from_points(&pts).center()-egui::vec2(0.,if self.kind.point(){21.*unit}else{0.});
+        if !g.hidden&&!self.name.is_empty(){
+            let base=egui::Rect::from_points(&pts).center();
+            let q=if g.leader{
+                let target=base+egui::vec2(g.shift[0] as f32,g.shift[1] as f32)*unit;
+                let elbow=egui::pos2(target.x,base.y);
+                line(base,elbow,1.3*unit,color);
+                line(elbow,target,1.3*unit,color);
+                target
+            }else{base-egui::vec2(0.,if self.kind.point(){(17.+4.5*g.rings.min(5) as f32)*unit}else{0.})};
             let font=egui::FontId::proportional(11.*unit);
             let galley=p.layout_no_wrap(self.name.clone(),font,Ink::from_rgb(39,39,82));
-            p.rect_filled(egui::Rect::from_center_size(q,galley.size()+egui::vec2(7.,3.)*unit),0.,Ink::WHITE);
+            let box_rect=egui::Rect::from_center_size(q,galley.size()+egui::vec2(9.,4.)*unit);
+            if g.leader{p.rect_filled(box_rect.expand(unit),0.,color);}
+            p.rect_filled(box_rect,0.,Ink::WHITE);
             p.galley(q-galley.size()*0.5,galley,Ink::BLACK);
         }
     }
@@ -115,7 +220,7 @@ pub fn parent<'a>(features:&'a[Feature],ring:&[Vec2])->Option<&'a Feature>{
         .min_by(|a,b|poly(&a.points).unsigned_area().total_cmp(&poly(&b.points).unsigned_area()))
 }
 #[derive(Clone, Copy, Default, PartialEq)]
-enum ShapeMode { #[default] Trace, Box, Nodes }
+enum ShapeMode { #[default] Trace, Box, Nodes, Brush, Oval, Curve }
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Edit { #[default] New, Add, Cut }
 
@@ -125,6 +230,7 @@ pub struct Panel {
     kind: Kind, draw: bool, draft: Vec<Vec2>, selected: Option<usize>,
     path: String, local: bool, message: String, as_zone: bool,
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
+    pub wash:u8, radius:f32, split:bool, moving:bool, anchor:Option<Vec2>,
     loose: bool, fine: bool, filter: String, usage: LandUse,
 }
 pub(crate) fn zone_title(u: LandUse) -> &'static str {
@@ -178,6 +284,58 @@ fn simplify_trace(v:&mut Vec<Vec2>,eps:f32){
     let mut flags=keep.into_iter();
     v.retain(|_|flags.next().unwrap());
 }
+fn smooth(v:&[Vec2],closed:bool)->Vec<Vec2>{
+    let mut out=vec![];
+    if !closed{out.push(v[0]);}
+    for i in 0..if closed{v.len()}else{v.len()-1}{
+        let (a,b)=(v[i],v[(i+1)%v.len()]);
+        out.extend([a.lerp(b,0.25),a.lerp(b,0.75)]);
+    }
+    if !closed{out.push(*v.last().unwrap());}
+    out
+}
+fn ellipse(a:Vec2,b:Vec2)->Vec<Vec2>{
+    let c=(a+b)*0.5;
+    (0..48).map(|i|c+Vec2::from_angle(std::f32::consts::TAU*i as f32/48.)*(b-c)).collect()
+}
+// Each segment sweeps a disk. Balanced unions keep the cost bounded on long strokes.
+fn brushed(path:&[Vec2],r:f32)->Result<Vec<Vec2>,String>{
+    if path.is_empty()||path.len()>768{return Err("Разбейте длинный мазок на несколько коротких".into());}
+    let mut parts=Vec::new();
+    for j in 0..path.len().saturating_sub(1).max(1){
+        let a=path[j];let b=path[(j+1).min(path.len()-1)];
+        let pts=(0..20).flat_map(|i|{
+            let d=Vec2::from_angle(std::f32::consts::TAU*i as f32/20.)*r;
+            [a+d,b+d]
+        }).collect::<Vec<_>>();
+        parts.push(MultiPolygon(vec![poly(&pts).convex_hull()]));
+    }
+    while parts.len()>1{
+        parts=parts.chunks(2).map(|w|if w.len()==2{w[0].union(&w[1])}else{w[0].clone()}).collect();
+    }
+    if parts[0].0.len()!=1||!parts[0].0[0].interiors().is_empty(){return Err("Проведите кисть без замкнутых петель".into());}
+    Ok(ring_points(parts[0].0[0].exterior()))
+}
+fn divide(items:&mut Vec<Feature>,i:usize,a:Vec2,b:Vec2)->Result<(),String>{
+    let src=&items[i];
+    let span=src.points.iter().map(|p|p.distance(a)).fold(0.,f32::max);
+    if a.distance(b)<0.1{return Err("Проведите линию раздела".into())}
+    let u=(b-a).normalize()*(span*2.+10.);
+    let side=poly(&[a-u,a+u,a+u+u.perp(),a-u+u.perp()]);
+    let region=poly(&src.points);
+    let mut out=vec![];
+    for half in [region.intersection(&side),region.difference(&side)]{
+        if half.0.is_empty(){return Err("Линия должна пересечь объект".into())}
+        for p in half.0{
+            if !p.interiors().is_empty(){return Err("Получился контур с отверстием".into())}
+            let mut x=src.clone();
+            set_points(&mut x,ring_points(p.exterior()))?;
+            if !out.is_empty(){x.name=format!("{} · {}",x.name,out.len()+1);}
+            out.push(x);
+        }
+    }
+    items[i]=out.remove(0);items.extend(out);Ok(())
+}
 fn set_points(x:&mut Feature,points:Vec<Vec2>)->Result<(),String>{
     let old=std::mem::replace(&mut x.points,points);
     if x.valid(){Ok(())}else{
@@ -187,23 +345,28 @@ fn set_points(x:&mut Feature,points:Vec<Vec2>)->Result<(),String>{
 }
 impl Panel {
     fn reset(&mut self){
-        self.draft.clear();self.drag=None;self.cursor=None;self.draw=false;
+        self.draft.clear();self.drag=None;self.anchor=None;self.split=false;self.moving=false;self.cursor=None;self.draw=false;
         self.edit=Edit::New;self.message.clear();
     }
     pub fn close(&mut self){self.reset();self.open=false;}
     fn start(&mut self,k:Kind,op:Edit){
         self.reset();self.draw=true;self.kind=k;self.edit=op;
         if op==Edit::New {self.selected=None;}
-        if !k.area() && self.mode==ShapeMode::Box {self.mode=ShapeMode::Trace;}
+        if !k.area() && matches!(self.mode,ShapeMode::Box|ShapeMode::Brush|ShapeMode::Oval) {self.mode=ShapeMode::Trace;}
     }
     fn finish(&mut self,items:&mut Vec<Feature>)->Result<(),String>{
         let mut points=std::mem::take(&mut self.draft);
+        let control=(self.mode==ShapeMode::Curve).then(||points.clone());
+        if !self.kind.point() && self.mode==ShapeMode::Brush{points=brushed(&points,self.radius.max(3.))?;}
+        if !self.kind.point() && self.mode==ShapeMode::Curve && points.len()>=(if self.kind.area(){3}else{2}){
+            points=smooth(&smooth(&points,self.kind.area()),self.kind.area());
+        }
         if self.kind.area()&&points.len()>1&&points.first()==points.last(){points.pop();}
         let title=if self.kind==District{zone_title(self.usage)}else{self.kind.label()};
         let mut x=Feature::new(self.kind,points,format!("{title} {}",items.len()+1));
         if x.kind==District{x.spec=ZoneSpec::preset(self.usage);}
         if !x.valid(){
-            if self.mode==ShapeMode::Nodes{self.draft=x.points;}
+            if self.mode==ShapeMode::Nodes{self.draft=x.points;}else if let Some(v)=control{self.draft=v;}
             return Err("Проверьте число точек и самопересечения. Минимальная площадь 4 м².".into());
         }
         if self.edit==Edit::New{
@@ -266,6 +429,7 @@ fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,Stri
             let kind=if props["ut_kind"].is_null(){base}else{serde_json::from_value(props["ut_kind"].clone()).map_err(|e|e.to_string())?};
             if kind.area()!=base.area()||(kind.point())!=(base.point()){return Err("Тип геометрии не совпадает".into())}
             let mut item=Feature::new(kind,pts,props["name"].as_str().unwrap_or(kind.label()).into());
+            if !props["ut_graphic"].is_null(){item.graphic=serde_json::from_value(props["ut_graphic"].clone()).map_err(|e|e.to_string())?;}
             for (key,field) in [("ut_note",&mut item.note),("purpose",&mut item.purpose),("details",&mut item.details),("location",&mut item.location),("limits",&mut item.limits)]{
                 *field=props[key].as_str().unwrap_or_default().into();
             }
@@ -293,7 +457,7 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
             json!([lon+q.x as f64/(111320.*lat.to_radians().cos()),lat-q.y as f64/111132.])
         }).collect();
         let (typ,coords)=if x.kind.area(){pts.push(pts[0].clone());("Polygon",json!([pts]))}else if x.kind.point(){("Point",pts[0].clone())}else{("LineString",json!(pts))};
-        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_note":x.note,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
+        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_note":x.note,"ut_graphic":x.graphic,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
     }
     Ok(json!({"type":"FeatureCollection","features":features}).to_string())
 }
@@ -318,14 +482,14 @@ impl Planning{
             i.pointer.button_double_clicked(egui::PointerButton::Primary),i.modifiers.shift));
         if esc {t.reset();return}
         if t.drag.is_some() && !down && !release {t.drag=None;t.draft.clear();return}
-        if t.draw&&t.mode==ShapeMode::Nodes{
+        if t.draw&&matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve){
             if back{t.draft.pop();}
             if enter{t.commit(items);return}
         }
         let Some(q)=pos.filter(|_|!ctx.is_pointer_over_area()) else{
             t.cursor=None;
             if !down && (t.drag.is_some()||t.mode!=ShapeMode::Nodes){
-                t.draft.clear();t.drag=None;
+                t.draft.clear();t.drag=None;t.anchor=None;
             }
             return
         };
@@ -345,16 +509,29 @@ impl Planning{
             }
         }
         t.cursor=Some(p);
+        if t.split||t.moving {
+            let Some(i)=t.selected.filter(|i|*i<items.len()) else{t.reset();return};
+            ctx.set_cursor_icon(if t.moving{egui::CursorIcon::Move}else{egui::CursorIcon::Crosshair});
+            if press{t.anchor=Some(raw);}
+            if let Some(a)=t.anchor{
+                t.draft=if t.split{vec![a,raw]}else{items[i].points.iter().map(|v|*v+(raw-a)).collect()};
+                if release||!down{
+                    let result=if t.split{divide(items,i,a,raw)}else{set_points(&mut items[i],std::mem::take(&mut t.draft))};
+                    t.reset();t.message=result.err().unwrap_or_default();
+                }
+            }
+            return
+        }
         if t.draw{
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if t.kind.point(){
                 if press{t.draft=vec![p];t.commit(items);}
-            }else if t.mode==ShapeMode::Nodes{
+            }else if matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve){
                 if press{
                     t.message.clear();
                     if t.kind.area()&&t.draft.len()>=3&&t.draft[0].distance(p)<r{
                         t.commit(items);
-                    }else if t.draft.last().is_none_or(|v|v.distance(p)>unit*2.){t.draft.push(p);}
+                    }else if t.draft.len()<(if t.mode==ShapeMode::Curve{1200}else{5000}) && t.draft.last().is_none_or(|v|v.distance(p)>unit*2.){t.draft.push(p);}
                 }
                 if double&&!t.draft.is_empty(){t.commit(items);}
             }else{
@@ -362,6 +539,8 @@ impl Planning{
                 if (down||release)&&!t.draft.is_empty(){
                     t.sample(p,unit);
                     if release{
+                        if t.mode==ShapeMode::Brush{simplify_trace(&mut t.draft,unit*1.5);}
+                        if t.mode==ShapeMode::Oval{t.draft=ellipse(t.draft[0],p);}
                         if t.mode==ShapeMode::Trace {
                             while t.kind.area() && t.draft.len()>3 && t.draft[0].distance(*t.draft.last().unwrap())<r{t.draft.pop();}
                             simplify_trace(&mut t.draft,unit*if t.fine{1.}else{3.});
@@ -422,6 +601,7 @@ impl Planning{
             if ui.selectable_label(t.draw&&t.edit==Edit::New&&t.kind==k,k.label()).clicked(){t.start(k,Edit::New);}
         }
         ui.separator();
+        ui.add(egui::Slider::new(&mut t.wash,0..=90).text("Светлее, %")).on_hover_text("Осветлить подоснову для проектной схемы");
         let mut snap=!t.loose;ui.checkbox(&mut snap,"Привязка к контурам");t.loose=!snap;
     }
     pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit,vault:&mut crate::knowledge::Vault){
@@ -442,9 +622,13 @@ impl Planning{
             }
             if !t.kind.point(){
                 ui.separator();ui.strong("Построение");
-                for (m,label) in [(ShapeMode::Trace,"От руки"),(ShapeMode::Box,"Прямоугольник"),(ShapeMode::Nodes,"По точкам")]{
-                    if m==ShapeMode::Box&&!t.kind.area(){continue}
+                for (m,label) in [(ShapeMode::Trace,"От руки"),(ShapeMode::Brush,"Кисть"),(ShapeMode::Curve,"Плавная кривая"),(ShapeMode::Oval,"Эллипс"),(ShapeMode::Box,"Прямоугольник"),(ShapeMode::Nodes,"По точкам")]{
+                    if matches!(m,ShapeMode::Box|ShapeMode::Oval|ShapeMode::Brush)&&!t.kind.area(){continue}
                     if ui.selectable_value(&mut t.mode,m,label).changed(){t.draft.clear();t.message.clear();}
+                }
+                if t.mode==ShapeMode::Brush{
+                    if t.radius<3.{t.radius=25.;}
+                    ui.add(egui::Slider::new(&mut t.radius,3.0..=2500.).logarithmic(true).text("Радиус, м"));
                 }
                 if t.mode==ShapeMode::Trace{ui.checkbox(&mut t.fine,"Больше деталей");}
             }
@@ -452,16 +636,22 @@ impl Planning{
             if t.edit!=Edit::New{ui.label("Обведите участок поперёк границы выбранного объекта.");}
             ui.label(if t.kind.point(){"Укажите место на карте."}else{match t.mode{
                 ShapeMode::Trace=>"Удерживайте левую кнопку и ведите по карте. Отпустите для завершения.",
-                ShapeMode::Box=>"Потяните от одного угла до противоположного.",
-                ShapeMode::Nodes=>"Щелчок добавляет вершину. Для завершения нажмите Enter или дважды щёлкните.",
+                ShapeMode::Brush=>"Ведите кистью по карте. Одиночный щелчок создаёт круг.",
+                ShapeMode::Oval|ShapeMode::Box=>"Потяните от одного угла до противоположного.",
+                ShapeMode::Curve|ShapeMode::Nodes=>"Щелчок добавляет вершину. Для завершения нажмите Enter или дважды щёлкните.",
             }});
             if t.kind.area()&&t.draft.len()>=3{ui.strong(format!("Обводка · {:.2} га",poly(&t.draft).unsigned_area()/10000.));}
-            if t.mode==ShapeMode::Nodes&&!t.kind.point(){
+            if matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve)&&!t.kind.point(){
                 ui.horizontal(|ui|{
                     if ui.button("Шаг назад").clicked(){t.draft.pop();}
                     if ui.button("Завершить").clicked(){t.commit(&mut self.districts);}
                 });
             }
+            if ui.button("Отменить · Esc").clicked(){t.reset();}
+            return
+        }
+        if t.split||t.moving{
+            ui.label(if t.split{"Проведите прямую через объект. Линия раздела продлевается в обе стороны."}else{"Перетащите объект одним движением по карте."});
             if ui.button("Отменить · Esc").clicked(){t.reset();}
             return
         }
@@ -484,6 +674,7 @@ impl Planning{
             let x=&mut self.districts[i];
             ui.strong(x.kind.label());
             ui.text_edit_singleline(&mut x.name);
+            ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
             if ui.button(if x.note.is_empty(){"Связать с заметкой".into()}else{format!("Смыслы · {}",x.note)}).clicked(){vault.object(i,x);}
             if matches!(x.kind,Facility|Linear){
                 ui.small(if self.strategy.scheme{"Местное значение муниципального района"}else{"Планируемый объект местного значения"});
@@ -497,6 +688,15 @@ impl Planning{
                     ui.text_edit_singleline(field);
                 }
             }
+            ui.horizontal_wrapped(|ui|{
+                if ui.button("Перенести").clicked(){t.reset();t.moving=true;}
+                if x.kind.area()&&ui.button("Разделить").clicked(){t.reset();t.split=true;}
+                if !x.kind.point()&&ui.button("Сгладить").clicked(){
+                    let new=smooth(&x.points,x.kind.area());
+                    t.message=set_points(x,new).err().unwrap_or_default();
+                }
+                if !x.kind.area()&&!x.kind.point()&&ui.button("Развернуть").clicked(){x.points.reverse();}
+            });
             if ui.button("Показать на карте").clicked(){
                 let lo=x.points.iter().copied().reduce(Vec2::min).unwrap();
                 let hi=x.points.iter().copied().reduce(Vec2::max).unwrap();
@@ -580,7 +780,7 @@ impl Planning{
         let mut rows=vec![];
         for x in &self.districts{
             let label=if x.kind==District{zone_title(x.spec.use_type)}else{x.kind.label()};
-            if !rows.iter().any(|(s,_)|*s==label){rows.push((label,x.color()));}
+            if !rows.iter().any(|(s,c)|*s==label&&*c==x.color()){rows.push((label,x.color()));}
         }
         rows
     }
@@ -591,12 +791,27 @@ impl Planning{
                 if (if x.kind.area(){0}else if x.kind.point(){2}else{1})==layer{x.draw(p,project,px,1.,t.open&&t.selected==Some(i));}
             }
         }
-        if t.open && (t.draw||t.drag.is_some()){
+        if t.open && (t.draw||t.drag.is_some()||t.anchor.is_some()){
             let mut pts:Vec<_>=t.draft.iter().copied().map(project).collect();
-            let kind=if t.drag.is_some(){t.selected.and_then(|i|self.districts.get(i)).map_or(t.kind,|x|x.kind)}else{t.kind};
+            let kind=if t.drag.is_some()||t.anchor.is_some(){t.selected.and_then(|i|self.districts.get(i)).map_or(t.kind,|x|x.kind)}else{t.kind};
             let c=if t.edit==Edit::Cut{Ink::from_rgb(209,55,72)}else{Ink::from_rgb(69,78,228)};
-            if t.draw&&t.mode==ShapeMode::Nodes&&!pts.is_empty(){
+            if t.draw&&matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve)&&!pts.is_empty(){
                 if let Some(q)=t.cursor{pts.push(project(q));}
+            }
+            if t.draw&&t.mode==ShapeMode::Oval&&!pts.is_empty()&&!kind.point(){
+                if let Some(q)=t.cursor{pts=ellipse(t.draft[0],q).into_iter().map(project).collect();}
+            }
+            if t.draw&&t.mode==ShapeMode::Brush && !kind.point(){
+                let radius=t.radius.max(3.)*px;
+                let paint=c.gamma_multiply(0.25);
+                if let Some(q)=t.cursor{p.circle_stroke(project(q),radius,egui::Stroke::new(1.5_f32,c));}
+                if pts.len()>1{p.add(egui::Shape::line(pts.clone(),egui::Stroke::new(radius*2.,paint)));}
+                return
+            }
+            if t.draw&&t.mode==ShapeMode::Curve&&pts.len()>=3{
+                let mut control=t.draft.clone();
+                if let Some(q)=t.cursor{control.push(q);}
+                pts=smooth(&smooth(&control,kind.area()),kind.area()).into_iter().map(project).collect();
             }
             if kind.area() && pts.len()>=3{
                 if pts.len()<600{
@@ -610,7 +825,7 @@ impl Planning{
                 pts.push(pts[0]);
             }
             if pts.len()>1{p.add(egui::Shape::line(pts.clone(),egui::Stroke::new(2.5_f32,c)));}
-            if t.mode==ShapeMode::Nodes||t.mode==ShapeMode::Box{
+            if matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve)||t.mode==ShapeMode::Box{
                 for q in pts{p.circle_filled(q,3.,c);}
             }
             if let Some(q)=t.cursor{p.circle_stroke(project(q),5.,egui::Stroke::new(2_f32,c));}
@@ -682,4 +897,20 @@ fn tp_attributes_roundtrip(){
     loaded.restore(serde_json::from_value(file).unwrap());
     assert!(!loaded.strategy.scheme);
     assert!(loaded.districts[0].purpose.is_empty());
+}
+
+#[test]
+fn sketch_stamp_cut_and_style_roundtrip(){
+    let ring=brushed(&[Vec2::ZERO,Vec2::X*90.],10.).unwrap();
+    assert!(valid(&ring));
+    let area=poly(&ring).unsigned_area();
+    let mut items=vec![Feature::new(Park,ring,"Сквер".into())];
+    items[0].graphic.hatch=true;items[0].note="Сквер.md".into();
+    divide(&mut items,0,Vec2::new(40.,-2.),Vec2::new(40.,3.)).unwrap();
+    assert_eq!(items.len(),2);
+    assert!((items.iter().map(|x|poly(&x.points).unsigned_area()).sum::<f64>()-area).abs()<0.1);
+    let list=decode(&encode(&items,None,true).unwrap(),None,true).unwrap();
+    assert!(list[1].graphic.hatch);assert_eq!(list[1].note,"Сквер.md");
+    assert!(valid(&ellipse(Vec2::ZERO,Vec2::splat(35.))));
+    assert!(valid(&smooth(&items[0].points,true)));
 }

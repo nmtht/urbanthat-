@@ -121,6 +121,9 @@ impl Vault {
     }
     pub fn show(&mut self,ctx:&egui::Context,plan:&mut crate::planning::Planning){
         let mut open=true;
+        if self.dirty()&&ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::S)){
+            self.status=self.save().map_or_else(|e|e.to_string(),|_|"Сохранено в Markdown".into());
+        }
         let mut next=None;
         egui::Window::new("Смыслы · база проекта").default_width(850.).open(&mut open).show(ctx,|ui|{
             ui.label("Папка Markdown или хранилище Obsidian");
@@ -207,9 +210,13 @@ impl Vault {
             });
         });
         if let Some(k)=next{self.switch(&k);}
-        if !open{self.open=false;}
+        if (!open||self.jump.is_some()) && self.dirty(){
+            self.status="Сохраните изменения или отмените правки перед выходом.".into();
+            self.jump=None;self.open=true;
+        }else if !open{self.open=false;}
         if !self.open{self.target=None;}
     }
+    pub fn dirty_note(&self)->bool{self.dirty()}
     pub fn object(&mut self,i:usize,x:&crate::planning::districts::Feature){
         self.open=true;self.target=Some(i);
         if !x.note.is_empty(){

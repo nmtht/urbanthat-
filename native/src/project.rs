@@ -32,8 +32,8 @@ impl ProjectData{
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo,Close}
 struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 #[derive(Resource)]
-pub struct ProjectSession{resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
-impl Default for ProjectSession{fn default()->Self{Self{resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
+pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
+impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Без названия.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{write_file(path,bytes,true)}
@@ -140,7 +140,10 @@ impl SnapshotCache {
 }
 
 pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,mut exit:EventWriter<AppExit>,mut cache: Local<SnapshotCache>,atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
-    if closing.read().count()>0 && !session.open {session.request=Some(ProjectAction::Close);}
+    if closing.read().count()>0 && !session.open {
+        if session.note_dirty{session.message="Сохраните изменения заметки перед закрытием".into();}
+        else{session.request=Some(ProjectAction::Close);}
+    }
     let now=time.elapsed_secs();let recovery_result=session.recovery_worker.as_ref().and_then(|job|{match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Запись копии прервана".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None}});if let Some(result)=recovery_result{if let Some(job)=session.recovery_worker.take(){match result{Ok(())=>session.last_recovery=Some(job.bytes),Err(e)=>session.message=format!("Ошибка автосохранения — {e}")}}}
     if !session.open&&session.request.is_none()&&!streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);

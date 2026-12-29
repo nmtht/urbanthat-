@@ -200,7 +200,7 @@ impl Drawing{
                     if (if x.kind.area(){0}else if x.kind.point(){2}else{1})!=layer{continue}
                     x.draw(&p,flat,zoom,f/11.,false);
                     let label=if x.kind==D::District{crate::planning::districts::zone_title(x.spec.use_type).to_owned()}else{x.kind.label().into()};
-                    if !legend.iter().any(|e|e.0==label){legend.push((label,x.color()));}
+                    if !legend.iter().any(|e|e.0==label&&e.1==x.color()){legend.push((label,x.color()));}
                 }
             }
         }

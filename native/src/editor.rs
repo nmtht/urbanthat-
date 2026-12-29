@@ -366,6 +366,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
         vault.show(ctx,&mut plan);
+        project.note_dirty=vault.dirty_note();
         return
     }
     if views.capture(&mut commands, &mut state) {

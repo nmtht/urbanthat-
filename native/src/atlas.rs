@@ -602,6 +602,9 @@ impl Atlas {
             paint.circle_filled(project(p), 3., ACCENT);
         }
         if self.desk==Desk::Analytics && plan.stats_tab>=3{plan.analysis.draw(&paint,project);}
+        if self.desk==Desk::Territory && plan.district_ui.open && plan.district_ui.wash>0{
+            paint.rect_filled(clip,0.,egui::Color32::from_white_alpha((plan.district_ui.wash as f32*2.55) as u8));
+        }
         if self.desk==Desk::Territory || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){plan.draw_districts(&paint,project,px);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
