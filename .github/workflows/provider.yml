@@ -1,0 +1,18 @@
+name: Check map logo and update delivery
+on:
+  push:
+    branches: [qa/tp-provider]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsSL --max-time 25 'https://download.cdn.yandex.net/tech/ru/zout_maps-tiles/doc/dg_5991b5839950b3d45e6991d40308f5a6/files/yandex_logo.zip' -o logo.zip && unzip -l logo.zip && sha256sum logo.zip || true
+          curl -fsSL --max-time 45 https://nightly.link/nmtht/urbanthat-/actions/artifacts/18131561113.zip -o pkg.zip && sha256sum pkg.zip || true
+          curl -fsSL --max-time 25 https://api.github.com/repos/nmtht/urbanthat-/actions/artifacts/18131561113/zip -o api.zip && sha256sum api.zip || true
+      - uses: actions/upload-artifact@v4
+        with:
+          path: logo.zip
+          name: logo
