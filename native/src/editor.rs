@@ -345,7 +345,7 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>)){
     let ctx=contexts.ctx_mut();
     perf.tick();
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
@@ -361,6 +361,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         streets.ui_dragging=false;
         project_ui(ctx,&mut project);
         return;
+    }
+    if vault.open {
+        streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
+        atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
+        vault.show(ctx,&mut plan);
+        return
     }
     if views.capture(&mut commands, &mut state) {
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
@@ -491,6 +497,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     }
     searching|=appearance.palette.open;
     let mut command=appearance.palette.show(ctx,atlas.desk);
+    if let Some(i)=vault.jump.take(){
+        plan.locate_note(i,&mut orbit);
+        command=Some(Action::Go(Desk::Territory));
+    }
     if show_territory { command=Some(Action::Go(Desk::Territory)); }
     if atlas.desk==Desk::Territory && !plan.district_ui.open && state.link.attached() &&
         (!atlas.map() || atlas.browser.pending_site(ctx)) {
@@ -554,6 +564,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             return
         }
         if desk==Desk::Map{
+            if ui.button("Смыслы · база проекта").clicked(){vault.open=true;}
             if ui.selectable_label(plan.brief_open,"Концепция и экономика").clicked(){
                 plan.brief_open=!plan.brief_open;
                 atlas.access.open=false;plan.enter(&mut streets,desk);
@@ -697,7 +708,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         });
         ui.separator();
         if desk==Desk::Map && plan.brief_open && !atlas.access.open {egui::ScrollArea::vertical().show(ui,|ui|plan.master_brief(ui));return}
-        if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit));return}
+        if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit,&mut vault));return}
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
         if desk==Desk::Territory {
             ui.horizontal(|ui|{

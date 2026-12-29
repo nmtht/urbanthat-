@@ -1,3 +1,4 @@
+mod knowledge;
 mod performance;
 use bevy::{prelude::*, render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology}, input::mouse::{MouseMotion, MouseWheel, MouseScrollUnit}};
 use serde::Deserialize;
@@ -75,6 +76,10 @@ fn window_brand(
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--mcp"){
+        if let Err(e)=knowledge::serve(std::env::args_os().skip(2)){eprintln!("{e}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="photo-starter")]
     if let Err(e)=starter_assets::install_starter(){eprintln!("Не удалось подготовить ресурсы — {e}");}
     let args:Vec<_>=std::env::args().collect();if args.iter().any(|a|a=="--install-assets"){std::process::exit(if pack_cli(args.iter().any(|a|a=="--high")){0}else{1});}

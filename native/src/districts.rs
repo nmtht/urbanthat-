@@ -14,6 +14,7 @@ impl Kind{
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
+    #[serde(default)] pub note:String,
     pub points:Vec<Vec2>,pub kind:Kind,pub name:String,
     pub spec:ZoneSpec,pub width:f32,
     #[serde(default)] pub purpose:String,
@@ -23,7 +24,7 @@ pub struct Feature{
 }
 impl Feature{
     fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
-        Self{kind,points,name,purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
+        Self{kind,points,name,note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
         let p=&self.points;
@@ -265,7 +266,7 @@ fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,Stri
             let kind=if props["ut_kind"].is_null(){base}else{serde_json::from_value(props["ut_kind"].clone()).map_err(|e|e.to_string())?};
             if kind.area()!=base.area()||(kind.point())!=(base.point()){return Err("Тип геометрии не совпадает".into())}
             let mut item=Feature::new(kind,pts,props["name"].as_str().unwrap_or(kind.label()).into());
-            for (key,field) in [("purpose",&mut item.purpose),("details",&mut item.details),("location",&mut item.location),("limits",&mut item.limits)]{
+            for (key,field) in [("ut_note",&mut item.note),("purpose",&mut item.purpose),("details",&mut item.details),("location",&mut item.location),("limits",&mut item.limits)]{
                 *field=props[key].as_str().unwrap_or_default().into();
             }
             if let Some(v)=props["use"].as_str(){
@@ -292,12 +293,20 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
             json!([lon+q.x as f64/(111320.*lat.to_radians().cos()),lat-q.y as f64/111132.])
         }).collect();
         let (typ,coords)=if x.kind.area(){pts.push(pts[0].clone());("Polygon",json!([pts]))}else if x.kind.point(){("Point",pts[0].clone())}else{("LineString",json!(pts))};
-        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
+        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_note":x.note,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
     }
     Ok(json!({"type":"FeatureCollection","features":features}).to_string())
 }
 
 impl Planning{
+    pub fn locate_note(&mut self,i:usize,orbit:&mut Orbit){
+        if let Some(x)=self.districts.get(i){
+            self.district_ui.reset();self.district_ui.selected=Some(i);self.district_ui.filter.clear();
+            let lo=x.points.iter().copied().reduce(Vec2::min).unwrap();
+            let hi=x.points.iter().copied().reduce(Vec2::max).unwrap();
+            orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);
+        }
+    }
     pub fn district_input(&mut self,ctx:&egui::Context,o:&Orbit){
         let t=&mut self.district_ui;
         let items=&mut self.districts;
@@ -415,7 +424,7 @@ impl Planning{
         ui.separator();
         let mut snap=!t.loose;ui.checkbox(&mut snap,"Привязка к контурам");t.loose=!snap;
     }
-    pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit){
+    pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit,vault:&mut crate::knowledge::Vault){
         let t=&mut self.district_ui;
         if !t.message.is_empty(){ui.label(egui::RichText::new(&t.message).strong());}
         if t.draw{
@@ -475,6 +484,7 @@ impl Planning{
             let x=&mut self.districts[i];
             ui.strong(x.kind.label());
             ui.text_edit_singleline(&mut x.name);
+            if ui.button(if x.note.is_empty(){"Связать с заметкой".into()}else{format!("Смыслы · {}",x.note)}).clicked(){vault.object(i,x);}
             if matches!(x.kind,Facility|Linear){
                 ui.small(if self.strategy.scheme{"Местное значение муниципального района"}else{"Планируемый объект местного значения"});
                 for (field,title) in [
