@@ -6,6 +6,8 @@ use uuid::Uuid;
 mod profiles;
 mod settings;
 mod chat;
+mod paste;
+pub(crate) use paste::Paste;
 pub use settings::Panel;
 
 type Result<T> = std::result::Result<T, &'static str>;

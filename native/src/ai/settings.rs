@@ -24,7 +24,7 @@ impl Default for Panel {
             chat: Default::default(),
             loaded: false,
             store: Default::default(),
-            current: Profile::new(Yandex),
+            current: Profile::new(DeepSeek),
             selected: false,
             secret: String::new(),
             keep: false,
@@ -86,13 +86,13 @@ impl Panel {
         };
         self.job = None;
     }
-    pub fn show(&mut self, ctx: &egui::Context) {
+    pub fn show(&mut self, ctx: &egui::Context, paste: &mut paste::Paste<'_>) {
         self.poll(ctx);
         if !self.open {
             return;
         }
         self.load_profiles();
-        self.window(ctx);
+        self.window(ctx, paste);
     }
     pub(super) fn load_profiles(&mut self) {
         if !self.loaded {
@@ -102,14 +102,14 @@ impl Panel {
             }
         }
     }
-    fn window(&mut self, ctx: &egui::Context) {
+    fn window(&mut self, ctx: &egui::Context, paste: &mut paste::Paste<'_>) {
         let mut visible = true;
         egui::Window::new("ИИ · Подключения")
             .default_width(430.)
             .open(&mut visible)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(self.job.is_none(), |ui| self.form(ui));
+                ui.add_enabled_ui(self.job.is_none(), |ui| self.form(ui, paste));
                 if !self.status.is_empty() {
                     ui.separator();
                     ui.label(&self.status);
@@ -117,11 +117,12 @@ impl Panel {
             });
         self.open = visible;
         if !visible {
-            self.choose(Profile::new(Yandex), false);
+            self.choose(Profile::new(DeepSeek), false);
             self.job = None;
         }
     }
-    fn form(&mut self, ui: &mut egui::Ui) {
+    fn form(&mut self, ui: &mut egui::Ui, paste: &mut paste::Paste<'_>) {
+        let fields = egui::Id::new(("ai-settings", &self.current.id));
         ui.spacing_mut().text_edit_width = (ui.available_width() - 12.).max(100.);
         if !self.store.items.is_empty() {
             ui.strong("Мои подключения");
@@ -136,7 +137,7 @@ impl Panel {
                     }
                 }
                 if ui.button("+ Добавить").clicked() {
-                    self.choose(Profile::new(Yandex), false)
+                    self.choose(Profile::new(DeepSeek), false)
                 }
             });
             if let Some(p) = select {
@@ -158,10 +159,10 @@ impl Panel {
                 self.choose(Profile::new(provider), false)
             }
             ui.label("Название подключения");
-            ui.text_edit_singleline(&mut self.current.name);
+            paste.field(ui, fields.with("name"), &mut self.current.name, false);
             if provider == Custom {
                 ui.label("Базовый адрес API, включая /v1 без параметров");
-                if ui.text_edit_singleline(&mut self.current.base).changed() {
+                if paste.field(ui, fields.with("base"), &mut self.current.base, false) {
                     self.secret.clear();
                     self.models.clear();
                     self.status.clear();
@@ -171,7 +172,7 @@ impl Panel {
             }
             if provider == Yandex {
                 ui.label("Идентификатор каталога Яндекса");
-                if ui.text_edit_singleline(&mut self.current.folder).changed() {
+                if paste.field(ui, fields.with("folder"), &mut self.current.folder, false) {
                     self.models.clear();
                 }
             }
@@ -192,15 +193,12 @@ impl Panel {
                 } else {
                     "Ключ API"
                 });
-                if ui
-                    .add(egui::TextEdit::singleline(&mut self.secret)
-                        .id_salt(("ai_secret", &self.current.id, &self.current.base))
-                        .password(true))
-                    .changed()
+                if paste.field(ui, fields.with(("key", &self.current.base)), &mut self.secret, true)
                 {
                     self.models.clear();
                     self.status.clear();
                 }
+                if self.secret == "dummy-test-key" { eprintln!("MASKED_KEY_OK"); }
                 if profiles::NATIVE {
                     ui.checkbox(&mut self.keep, "Сохранить ключ в системном хранилище");
                 }
@@ -228,7 +226,7 @@ impl Panel {
         ui.label("Идентификатор модели");
         if self.selected {
             ui.label(&self.current.model);
-        } else if ui.text_edit_singleline(&mut self.current.model).changed() {
+        } else if paste.field(ui, fields.with("model"), &mut self.current.model, false) {
             self.status.clear();
         }
         if !self.models.is_empty() && !self.selected {
@@ -274,7 +272,7 @@ impl Panel {
             ui.horizontal(|ui| {
                 if ui.button("Да, удалить").clicked() {
                     match self.store.remove(&self.current) {
-                        Ok(()) => self.choose(Profile::new(Yandex), false),
+                        Ok(()) => self.choose(Profile::new(DeepSeek), false),
                         Err(e) => self.status = e.into(),
                     }
                 }

@@ -233,7 +233,7 @@ fn send_button(ui: &mut Ui, ready: bool) -> bool {
     res.on_hover_text("Отправить · Enter").clicked() && ready
 }
 impl settings::Panel {
-    pub fn workspace(&mut self, ctx: &Context, project: u64, hotkey: bool) -> bool {
+    pub fn workspace(&mut self, ctx: &Context, project: u64, hotkey: bool, paste: &mut paste::Paste<'_>) -> bool {
         self.load_profiles();
         let chat = &mut self.chat;
         chat.sync(project, &self.store.items);
@@ -348,7 +348,7 @@ impl settings::Panel {
                                                     "Спросите ИИ…"
                                                 });
                                             ui.add_space(5.);
-                                            let resp = ui.add(edit);
+                                            let resp = if busy { ui.add(edit) } else { paste.edit(ui, entry, edit, true) };
                                             if chat.focus && !busy {
                                                 resp.request_focus();
                                                 chat.focus = false;
