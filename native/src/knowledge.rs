@@ -351,3 +351,5 @@ mod tests{
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+impl Vault{pub fn demo(&mut self){self.folder=std::env::current_dir().unwrap().join("notes").display().to_string();self.attach().unwrap();self.switch("Центр.md");self.open=true;self.graph=true;}}
