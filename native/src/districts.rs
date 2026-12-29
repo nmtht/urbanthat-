@@ -39,12 +39,17 @@ impl Feature{
         let c=match self.kind{
             Park=>[141,197,91],Water=>[101,195,220],Greenway=>[89,154,65],Stream=>[37,153,196],
             Settlement=>[108,63,149],Facility=>[207,62,54],Linear=>[184,89,43],Axis=>[83,58,151],Hub=>[211,45,129],
-            District=>match self.spec.use_type{
-                LandUse::Residential=>[246,193,89],LandUse::Mixed=>[241,131,75],LandUse::Park=>[95,186,148],
-                LandUse::Commercial=>[214,93,142],LandUse::Public=>[120,109,211],LandUse::Industrial=>[139,146,180],
-            }
+            District=>return use_color(self.spec.use_type),
         };Ink::from_rgb(c[0],c[1],c[2])
     }
+}
+fn use_color(u:LandUse)->Ink{
+        let c=match u{
+                LandUse::Residential=>[246,193,89],LandUse::Mixed=>[241,131,75],LandUse::Park=>[95,186,148],
+                LandUse::Commercial=>[214,93,142],LandUse::Public=>[120,109,211],LandUse::Industrial=>[139,146,180],
+        };Ink::from_rgb(c[0],c[1],c[2])
+}
+impl Feature{
     pub fn draw(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool){
         let color=self.color();
         let pts:Vec<_>=self.points.iter().copied().map(project).collect();
@@ -81,7 +86,19 @@ impl Feature{
                 for sign in [-1.,1.]{line(q,q-d+egui::vec2(-d.y,d.x)*sign*0.55,unit*3.,color);}
             }
         }
-        if selected{for &q in &pts{square(q,7.*unit,Ink::WHITE);square(q,4.*unit,color);}}
+        if selected {
+            let focus=Ink::from_rgb(50,56,184);
+            if !self.kind.point() {
+                let mut path=pts.clone();
+                if self.kind.area(){path.push(pts[0]);}
+                p.add(egui::Shape::line(path.clone(),egui::Stroke::new(4.5*unit,Ink::WHITE)));
+                p.add(egui::Shape::line(path,egui::Stroke::new(2.*unit,focus)));
+            }
+            for &q in &pts {
+                p.circle_filled(q,4.5*unit,focus);
+                p.circle_filled(q,2.8*unit,Ink::WHITE);
+            }
+        }
         if !self.name.is_empty(){
             let q=egui::Rect::from_points(&pts).center()-egui::vec2(0.,if self.kind.point(){21.*unit}else{0.});
             let font=egui::FontId::proportional(11.*unit);
@@ -406,7 +423,13 @@ impl Planning{
             if t.kind==Settlement && self.strategy.scheme {ui.label("Уточните применимость по п. 3 ч. 1 ст. 19 ГрК РФ.");}
             if t.kind==District&&t.edit==Edit::New{
                 ui.strong("Назначение зоны");
-                for u in USES{ui.selectable_value(&mut t.usage,u,zone_title(u));}
+                for u in USES {
+                    let color=use_color(u);
+                    ui.horizontal(|ui|{
+                        ui.colored_label(color,"●");
+                        ui.selectable_value(&mut t.usage,u,zone_title(u));
+                    });
+                }
             }
             if !t.kind.point(){
                 ui.separator();ui.strong("Построение");
@@ -423,7 +446,7 @@ impl Planning{
                 ShapeMode::Box=>"Потяните от одного угла до противоположного.",
                 ShapeMode::Nodes=>"Щелчок добавляет вершину. Для завершения нажмите Enter или дважды щёлкните.",
             }});
-            if t.kind.area()&&t.draft.len()>=3{ui.strong(format!("{:.2} га",poly(&t.draft).unsigned_area()/10000.));}
+            if t.kind.area()&&t.draft.len()>=3{ui.strong(format!("Обводка · {:.2} га",poly(&t.draft).unsigned_area()/10000.));}
             if t.mode==ShapeMode::Nodes&&!t.kind.point(){
                 ui.horizontal(|ui|{
                     if ui.button("Шаг назад").clicked(){t.draft.pop();}
