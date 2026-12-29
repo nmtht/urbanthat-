@@ -914,3 +914,29 @@ fn sketch_stamp_cut_and_style_roundtrip(){
     assert!(valid(&ellipse(Vec2::ZERO,Vec2::splat(35.))));
     assert!(valid(&smooth(&items[0].points,true)));
 }
+
+impl Planning{
+ pub fn qa(&mut self){
+    self.district_ui.open=true;
+    self.district_ui.wash=66;
+    let mut add=|k,name:&str,p:Vec<(f32,f32)>,c:[u8;3],w:f32,leader:bool|{
+       let mut x=Feature::new(k,p.into_iter().map(|(x,y)|Vec2::new(x,y)).collect(),name.into());
+       x.graphic.tone=Some(c);x.width=w;x.graphic.leader=leader;
+       x.graphic.hatch=k==Park;
+       if k==Hub{x.note="Центр.md".into();}
+       self.districts.push(x);
+    };
+    add(Park,"Парк",vec![(-196.,-128.),(-95.,-163.),(-33.,-145.),(22.,-66.),(-72.,-57.),(-210.,-81.)],[151,212,51],4.,false);
+    add(District,"",vec![(-122.,-55.),(-10.,-50.),(4.,38.),(-108.,57.)],[92,57,235],4.,false);
+    add(District,"",vec![(11.,-50.),(88.,-65.),(156.,6.),(138.,94.),(37.,113.)],[245,226,39],4.,false);
+    add(Water,"",vec![(-221.,-166.),(-182.,-165.),(-156.,-55.),(-179.,33.),(-141.,156.),(-183.,167.),(-215.,31.),(-184.,-54.)],[110,174,248],3.,false);
+    add(Greenway,"",vec![(-168.,132.),(-107.,103.),(-65.,119.),(4.,87.),(45.,26.),(12.,-70.),(-78.,-122.)],[118,180,31],3.,false);
+    add(Axis,"",vec![(-148.,-70.),(-61.,-15.),(48.,-10.),(99.,80.)],[226,15,170],4.,false);
+    add(Axis,"",vec![(-61.,-15.),(-53.,96.),(29.,136.)],[56,41,194],2.5,false);
+    add(Hub,"Центральный",vec![(-61.,-15.)],[38,27,195],3.,false);
+    add(Hub,"Новая площадь",vec![(99.,80.)],[38,27,195],3.,true);
+    add(Facility,"",vec![(48.,-10.)],[218,18,159],3.,false);
+    self.district_ui.start(Park,Edit::New);self.district_ui.mode=ShapeMode::Brush;
+    self.district_ui.radius=13.;
+ }
+}

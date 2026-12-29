@@ -362,6 +362,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         project_ui(ctx,&mut project);
         return;
     }
+    if keys.just_pressed(KeyCode::F6){vault.demo();}
     if vault.open {
         streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
