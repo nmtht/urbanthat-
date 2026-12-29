@@ -26,6 +26,8 @@ use Desk::*;
 #[derive(Clone, Copy)]
 pub struct Command(pub Action, pub &'static str, pub &'static str);
 pub const COMMANDS: &[Command] = &[
+    Command(Go(Map), "Мастер-планирование", "Master plan карта концепция экономика cartography"),
+    Command(Go(Territory), "Территориальное планирование", "Territory территория район районирование функциональные зоны СТП ГП генплан gis"),
     Command(Go(Site), "Участок", "Site участок"),
     Command(Go(Streets), "Улицы", "Streets удс дороги"),
     Command(
@@ -38,8 +40,6 @@ pub const COMMANDS: &[Command] = &[
         "Архитектура",
         "Architecture архитектура фасад facade massing roof",
     ),
-    Command(Go(Territory), "Территория", "Territory территория район gis"),
-    Command(Go(Map), "Мастер-план", "Master plan карта генплан cartography"),
     Command(Go(Analytics), "Аналитика", "Analytics аналитика статистика"),
     Command(Plan(PlanTool::Select), "Выбор", "Select выбрать V"),
     Command(Plan(PlanTool::Vertex), "Изменить вершины", "Edit vertices вершины M"),
@@ -264,7 +264,7 @@ pub fn choices<T: Copy + PartialEq>(
     before != *active
 }
 pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
-    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), ui.spacing().interact_size.y), Sense::click());
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), if cmd.0==Go(Territory){40.}else{ui.spacing().interact_size.y}), Sense::click());
     let p = ui.painter();
     if selected || res.hovered() || res.has_focus() {
         p.rect_filled(
@@ -291,7 +291,7 @@ pub fn button(ui: &mut Ui, cmd: Command, selected: bool) -> egui::Response {
     p.text(
         r.left_center() + vec2(34., 0.),
         Align2::LEFT_CENTER,
-        cmd.1,
+        if cmd.0==Go(Territory){"Территориальное\nпланирование"}else{cmd.1},
         crate::appearance::medium(14.),
         color,
     );

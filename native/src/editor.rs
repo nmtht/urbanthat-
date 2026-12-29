@@ -429,7 +429,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
             studio.controls(ui,&mut orbit,&mut atlas);
             if state.link.attached() && atlas.desk!=Desk::Territory {
-                show_territory=ui.button("Территория").on_hover_text("Карта в текущей точке").clicked();
+                show_territory=ui.button("Карта ТП").on_hover_text("Карта в текущей точке").clicked();
             }
             if atlas.locked!=Some(Scale::Plan){atlas.access.open=false;}
             if ui.button("Вписать").on_hover_text("Сбросить вид").clicked(){let top=orbit.top;*orbit=Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top};}
@@ -521,10 +521,14 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         if desk==Desk::Territory {
             let editing=atlas.browser.editing();
             if ui.selectable_label(plan.district_ui.open,"Районирование").clicked(){
-                plan.district_ui.open=!plan.district_ui.open;
+                if plan.district_ui.open{plan.district_ui.close();}else{plan.district_ui.open=true;}
+                plan.clear_selection();
                 atlas.browser.set_editing(false);atlas.locked=Some(Scale::Plan);plan.enter(&mut streets,desk);return
             }
-            if plan.district_ui.open{ui.small("Создавайте районы, зелёные коридоры и водные системы в инспекторе.");return}
+            if plan.district_ui.open{
+                if !atlas.map() && ui.button("К карте 2D").clicked(){atlas.locked=Some(Scale::Plan);}
+                plan.district_tools(ui);return
+            }
             ui.horizontal(|ui|{
                 if ui.selectable_label(!editing,"Обзор").clicked() && editing {
                     atlas.browser.set_editing(false);
@@ -541,7 +545,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         if state.link.attached(){
             if desk==Desk::Territory && !atlas.browser.editing() && atlas.browser.site_navigation(ui,&mut orbit){command=Some(Action::Go(Desk::Site));}
             if desk==Desk::Site{
-                if ui.button("К территории").clicked(){command=Some(Action::Go(Desk::Territory));}
+                if ui.button("К карте ТП").clicked(){command=Some(Action::Go(Desk::Territory));}
                 ui.checkbox(&mut atlas.browser.hide_reference,"Скрыть контуры ГИС");
             }
         }
@@ -554,6 +558,17 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             return
         }
         if desk==Desk::Map{
+            if ui.selectable_label(plan.brief_open,"Концепция и экономика").clicked(){
+                plan.brief_open=!plan.brief_open;
+                atlas.access.open=false;plan.enter(&mut streets,desk);
+            }
+            if plan.brief_open {
+                ui.small("Сводка проекта в инспекторе");
+                if ui.button("К функциональным зонам").clicked(){plan.district_ui.open=true;command=Some(Action::Go(Desk::Territory));}
+                if ui.button("К аналитике").clicked(){command=Some(Action::Go(Desk::Analytics));}
+                if ui.button("К инструментам карты").clicked(){plan.brief_open=false;}
+                return
+            }
             section(ui,"КАРТОГРАФИЯ");
             atlas.map_tools(ui);
             let cmd=design::COMMANDS.iter().find(|c|c.0==Action::Access).unwrap();
@@ -592,10 +607,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if let Some(action)=command{
         use Action::*;
         let next=action.target(atlas.desk);
-        if atlas.desk==Desk::Territory && action.territory_tool(){plan.district_ui.open=false;
+        if next==Desk::Map{plan.brief_open=matches!(action,Go(Desk::Map))&&recall.is_none();}
+        if atlas.desk==Desk::Territory && action.territory_tool(){plan.district_ui.close();
             atlas.browser.set_editing(true);
         }
         if atlas.desk==Desk::Territory && next!=Desk::Territory{
+            plan.district_ui.close();
             atlas.browser.set_editing(false);
         }
             if next!=atlas.desk{
@@ -678,6 +695,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.weak(if report { "Отчёты" } else { "Свойства" });
         });
         ui.separator();
+        if desk==Desk::Map && plan.brief_open && !atlas.access.open {egui::ScrollArea::vertical().show(ui,|ui|plan.master_brief(ui));return}
         if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit));return}
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
         if desk==Desk::Territory {

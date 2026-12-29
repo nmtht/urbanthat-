@@ -29,9 +29,9 @@ impl Desk {
             Streets => "Улицы",
             Zones => "Зонирование",
             Architecture => "Архитектура",
-            Map => "Мастер-план",
+            Map => "Мастер-планирование",
             Analytics => "Аналитика",
-            Territory => "Территория",
+            Territory => "Территориальное планирование",
         }
     }
     pub fn navigation(self, ui: &mut egui::Ui) -> Option<Self> {

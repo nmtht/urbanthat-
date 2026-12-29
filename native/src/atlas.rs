@@ -22,7 +22,7 @@ impl Scale {
         match self {
             Self::Street => "Улица",
             Self::District => "Район",
-            Self::Plan => "Мастер-план",
+            Self::Plan => "План 2D",
         }
     }
     fn next(self, mpp: f32) -> Self {
@@ -492,7 +492,7 @@ impl Atlas {
         if transport{rows=legend.iter().map(|(label,c)|(label.as_str(),*c)).collect();}
         let panel = crate::design::free_corner(
             clip,
-            egui::vec2(150., 70. + rows.len() as f32 * 20.),
+            egui::vec2(if self.desk==Desk::Territory{245.}else{150.}, 70. + rows.len() as f32 * 20.),
             overlays,
             false,
         );
@@ -602,7 +602,7 @@ impl Atlas {
             paint.circle_filled(project(p), 3., ACCENT);
         }
         if self.desk==Desk::Analytics && plan.stats_tab>=3{plan.analysis.draw(&paint,project);}
-        if self.desk==Desk::Territory{plan.draw_districts(&paint,project,px);}
+        if matches!(self.desk,Desk::Territory|Desk::Map){plan.draw_districts(&paint,project,px);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();
@@ -627,7 +627,7 @@ impl Atlas {
         paint.text(
             start + egui::vec2(12., 10.),
             egui::Align2::LEFT_TOP,
-            if self.desk==Desk::Territory {"ТЕРРИТОРИЯ".into()}else if transport{"ТРАНСПОРТ".into()}else{theme.title().to_uppercase()},
+            if self.desk==Desk::Territory {"ТЕРРИТОРИАЛЬНОЕ ПЛАНИРОВАНИЕ".into()}else if transport{"ТРАНСПОРТ".into()}else{theme.title().to_uppercase()},
             font.clone(),
             INK,
         );

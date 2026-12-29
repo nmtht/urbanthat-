@@ -204,7 +204,11 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
             ProjectAction::Undo|ProjectAction::Redo=>{
                 match session.replay(action==ProjectAction::Redo){
                     Ok(Some(data))=>{
+                        let editing=plan.district_ui.open;
+                        let brief=plan.brief_open;
                         data.apply(&mut streets,&mut plan,&mut env,&mut import);
+                        plan.district_ui.open=editing;
+                        plan.brief_open=brief;
                         import.cancel_pending();
                         session.message=if action==ProjectAction::Undo{"Отменить".into()}else{"Повторить".into()};
                     }
