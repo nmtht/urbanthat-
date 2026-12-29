@@ -320,7 +320,7 @@ pub fn terrain_section_input(
     if !import.terrain_editor.open{import.terrain_editor.picking=false;}
     if !import.terrain_editor.open||!import.terrain.has_grid(){import.terrain_editor.brush.mode=Mode::Off;}
     if !import.terrain_editor.owns_click(){return;}
-    if keys.just_pressed(KeyCode::Escape) {
+    if !streets.keyboard_blocked && keys.just_pressed(KeyCode::Escape) {
         import.terrain_editor.brush.mode=Mode::Off;
         import.terrain_editor.picking=false;
         import.terrain_editor.consumed=true;
