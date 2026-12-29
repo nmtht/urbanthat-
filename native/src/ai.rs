@@ -5,6 +5,7 @@ use std::{io::Read, time::Duration};
 use uuid::Uuid;
 mod profiles;
 mod settings;
+mod chat;
 pub use settings::Panel;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -132,20 +133,29 @@ impl Profile {
         Ok(id.into())
     }
     fn payload(&self, text: &str) -> Result<(&'static str, Value)> {
+        self.conversation(&[], text)
+    }
+    fn conversation(&self, turns: &[(String, String)], text: &str) -> Result<(&'static str, Value)> {
         let model = self.model_id()?;
-        let messages = json!([{"role":"user","content":text}]);
+        let mut messages = Vec::new();
+        for (question, answer) in turns {
+            messages.push(json!({"role":"user","content":question}));
+            messages.push(json!({"role":"assistant","content":answer}));
+        }
+        messages.push(json!({"role":"user","content":text}));
+        let limit = if turns.is_empty() && text == settings::PROBE { 512 } else { 2048 };
         Ok(match self.provider {
             OpenAI | Grok => (
                 "responses",
-                json!({"model":model,"input":text,"store":false,"max_output_tokens":512}),
+                json!({"model":model,"input":messages,"store":false,"max_output_tokens":limit}),
             ),
             Claude => (
                 "messages",
-                json!({"model":model,"max_tokens":512,"messages":messages}),
+                json!({"model":model,"max_tokens":limit,"messages":messages}),
             ),
             _ => (
                 "chat/completions",
-                json!({"model":model,"messages":messages,"max_tokens":512}),
+                json!({"model":model,"messages":messages,"max_tokens":limit}),
             ),
         })
     }
@@ -201,8 +211,10 @@ enum Response {
     Text(String),
 }
 fn request(p: &Profile, key: &str, prompt: Option<&str>) -> Result<Response> {
+    exchange(p, key, prompt.map(|s| p.payload(s)).transpose()?)
+}
+fn exchange(p: &Profile, key: &str, payload: Option<(&str, Value)>) -> Result<Response> {
     p.validate()?;
-    let payload = prompt.map(|s| p.payload(s)).transpose()?;
     if key.is_empty() && !p.provider.optional_key() {
         return Err("Укажите ключ доступа");
     }

@@ -63,6 +63,7 @@ impl ProjectSession{
         self.resume=None;self.confirm=None;self.pending_path=None;
         self.discard=false;self.overwrite=false;self.open=false;
     }
+    pub(crate) fn workspace_id(&self) -> u64 { self.recovery_id }
     fn rotate_recovery(&mut self){
         self.recovery_id=new_id();self.last_recovery=None;
         self.recovery_worker=None;self.autosave_at=0.;

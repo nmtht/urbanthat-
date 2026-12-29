@@ -2,11 +2,12 @@ use super::*;
 use bevy_egui::egui;
 use std::sync::{mpsc, Mutex};
 
-const PROBE: &str = "Ответь одним словом OK.";
+pub(super) const PROBE: &str = "Ответь одним словом OK.";
 pub struct Panel {
     pub open: bool,
+    pub(super) chat: chat::Chat,
     loaded: bool,
-    store: profiles::Store,
+    pub(super) store: profiles::Store,
     current: Profile,
     selected: bool,
     secret: String,
@@ -20,6 +21,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             open: false,
+            chat: Default::default(),
             loaded: false,
             store: Default::default(),
             current: Profile::new(Yandex),
@@ -89,12 +91,18 @@ impl Panel {
         if !self.open {
             return;
         }
+        self.load_profiles();
+        self.window(ctx);
+    }
+    pub(super) fn load_profiles(&mut self) {
         if !self.loaded {
             self.loaded = true;
             if let Err(e) = self.store.load() {
                 self.status = e.into()
             }
         }
+    }
+    fn window(&mut self, ctx: &egui::Context) {
         let mut visible = true;
         egui::Window::new("ИИ · Подключения")
             .default_width(430.)
@@ -254,6 +262,7 @@ impl Panel {
                     .save(self.current.clone(), self.secret.trim().into(), self.keep)
                 {
                     Ok(p) => {
+                        self.chat.select(&p.id);
                         self.choose(p, true);
                         self.status = "Подключение добавлено".into()
                     }
