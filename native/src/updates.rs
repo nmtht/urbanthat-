@@ -1,7 +1,7 @@
 //! Opt-in installation on normal exit. The delivery mirror is not a trust anchor.
 use bevy_egui::egui;
 use serde_json::Value;
-use std::{fs,path::{Path,PathBuf},sync::{Mutex,mpsc},time::Duration};
+use std::{io::Read,fs,path::{Path,PathBuf},sync::{Mutex,mpsc},time::Duration};
 
 const API:&str="https://api.github.com/repos/nmtht/urbanthat-";
 const BRANCH:&str="feature/13b-mobility";
