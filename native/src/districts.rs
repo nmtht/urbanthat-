@@ -434,7 +434,7 @@ impl Panel {
         }
     }
 }
-fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,String>{
+pub(crate) fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Feature>,String>{
     let doc:Value=serde_json::from_str(data).map_err(|e|e.to_string())?;
     let read=|v:&Value|->Result<Vec2,String>{
         let x=v[0].as_f64().ok_or("Нет X")?;let y=v[1].as_f64().ok_or("Нет Y")?;
