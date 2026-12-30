@@ -1,0 +1,54 @@
+name: Workspace capture
+on:
+  push:
+    branches: [qa/14g-dock]
+permissions:
+  contents: read
+env:
+  UT_BUILD: '79'
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool imagemagick mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: rustfmt --edition 2021 src/audit.rs src/ai/chat.rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatted
+          path: |
+            native/src/audit.rs
+            native/src/ai/chat.rs
+      - run: cargo test --locked planning::audit -- --nocapture
+      - run: cargo build --locked
+      - name: Review local audit
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          timeout 300s xvfb-run -a -s "-screen 0 1600x1000x24" bash -eu <<'SH'
+          ./target/debug/urbanthat-native &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          id=$(xdotool search --sync --onlyvisible --name 'urban that' | head -1)
+          xdotool windowfocus "$id"
+          sleep 9
+          mkdir samples
+          for key in F7 F8 F9 F10; do
+            xdotool key "$key"
+            sleep 5
+            import -window root "samples/$key.png"
+          done
+          kill -0 "$pid"
+          SH
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Audit
+          path: native/samples

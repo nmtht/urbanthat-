@@ -5,7 +5,7 @@ use crate::knowledge::{
     rag::{Hit, Search},
     Vault,
 };
-use crate::planning::modeling;
+use crate::planning::{modeling,audit};
 use bevy_egui::egui::*;
 use std::{
     collections::HashMap,
@@ -19,6 +19,7 @@ const MAX_TURNS: usize = 40;
 struct Thread {
     actions: geography::Actions,
     model: modeling::Composer,
+    audit: audit::Panel,
     token_limit: Option<u32>,
     picker: bool,
     search_focus: bool,
@@ -77,7 +78,7 @@ impl Thread {
         };
         let prompt = self.draft.trim().to_owned();
         let design = geometry.is_some();
-        let input=geometry.unwrap_or_else(||format!("Ты консультант UrbanThat. В обычном диалоге ты не меняешь проект. Для создания и правок через эскиз предложи режим «Действия → Моделирование». Для анализа загруженных слоёв предложи «@ → Показатели по границе». Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, загрузить по границе здания, дороги, озеленение и воду, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt)));
+        let input=geometry.unwrap_or_else(||format!("Ты консультант UrbanThat. В обычном диалоге ты не меняешь проект. Для создания и правок через эскиз предложи режим «Действия → Моделирование». Для анализа предложи «Действия → Анализ территории». Если приложен снимок анализа, отделяй измеренные значения от предположений, местных требований и рекомендаций. Не выдавай предварительную проверку за заключение. Не придумывай номера пунктов, нарушения, население или нормативы. Радиусы по прямой не отражают пути по сети. Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, загрузить по границе здания, дороги, озеленение и воду, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt)));
         let mut body = match p.conversation(if design { &[] } else { self.context() }, &input) {
             Ok(b) => b,
             Err(e) => {
@@ -478,6 +479,7 @@ impl settings::Panel {
         if !self.open && !self.chat.mini {
             if let Some(t) = self.chat.threads.get(&self.chat.selected) {
                 t.model.overlay(ctx, orbit);
+                t.audit.overlay(ctx,orbit);
             }
         }
     }
@@ -556,6 +558,20 @@ impl settings::Panel {
                         let id = chat.selected.clone();
                         let profile = self.store.items.iter().find(|p| p.id == id);
                         let t = chat.threads.entry(id.clone()).or_default();
+if ctx.input(|i|i.key_pressed(Key::F7)){crate::planning::seed_visual_test(plan);plan.boundary=vec![bevy::prelude::Vec2::new(-42.,-5.),bevy::prelude::Vec2::new(42.,-5.),bevy::prelude::Vec2::new(42.,60.),bevy::prelude::Vec2::new(-42.,60.)];plan.imported_buildings.push((plan.imported_buildings[1].0.clone(),20.));t.audit.launch(plan,territory);orbit.distance=240.;}
+
+                        if t.pending.is_none() && t.actions.open && ui.button("Анализ территории · пространственные и нормативные проверки").clicked(){
+                            t.audit.launch(plan,territory); t.model.open=false;t.actions.open=false;t.error=None;chat.expanded=false;
+                        }
+                        if t.pending.is_none() && t.audit.open {
+                            let allow=t.data.len()+t.sources.len()<8||t.data.iter().any(|d|d.0==audit::TITLE);
+                            if let Some(item)=t.audit.ui(ui,plan,streets,territory,orbit,atlas,(free.height()*0.32).clamp(72.,250.),allow){
+                                t.data.retain(|d|d.0!=audit::TITLE);
+                                t.data.push(item);
+                                if t.draft.trim().is_empty(){t.draft="Разбери замечания по приоритету. Отдели пространственные конфликты от нормативных ориентиров. Какие данные нужно проверить и какие изменения предложишь?".into();}
+                                chat.focus=true;
+                            }
+                        }
                         if t.pending.is_none()
                             && t.actions.open
                             && ui.button("Моделирование · создать или изменить").clicked()
@@ -594,7 +610,7 @@ impl settings::Panel {
                                 chat.focus = true;
                             }
                         }
-                        if t.pending.is_none() && !t.actions.open {
+                        if t.pending.is_none() && !t.actions.open && !t.audit.open {
                             context_ui(
                                 ui,
                                 t,
@@ -607,6 +623,7 @@ impl settings::Panel {
                             );
                         }
                         if chat.expanded
+                            && !t.audit.open
                             && !t.picker
                             && !t.actions.open
                             && (!t.model.open || t.pending.is_some())
@@ -624,7 +641,7 @@ impl settings::Panel {
                                 .selectable_label(chat.expanded, RichText::new("ИИ").strong())
                                 .on_hover_text("Показать или скрыть диалог");
                             if more.clicked() {
-                                if t.model.open && !preview && !busy {
+                                if t.audit.open { t.audit.open=false;chat.expanded=true; } else if t.model.open && !preview && !busy {
                                     t.model.open = false;
                                     chat.expanded = true;
                                 } else {
@@ -638,7 +655,7 @@ impl settings::Panel {
                                 .clicked()
                             {
                                 t.actions.open = false;
-                                t.picker = !t.picker;
+                                t.audit.open=false; t.picker = !t.picker;
                                 t.search_focus = t.picker;
                             }
                             if ui
@@ -650,10 +667,10 @@ impl settings::Panel {
                                         "Действия"
                                     }),
                                 )
-                                .on_hover_text("Что я умею · границы и контекст OSM")
+                                .on_hover_text("Анализ территории · моделирование · контекст OSM")
                                 .clicked()
                             {
-                                t.actions.open = !t.actions.open;
+                                t.audit.open=false;t.actions.open = !t.actions.open;
                                 t.picker = false;
                             }
                             let entry = Id::new(("ai_text", project, &id, t.generation));
@@ -715,7 +732,7 @@ impl settings::Panel {
                                             {
                                                 t.draft.pop();
                                                 t.actions.open = false;
-                                                t.picker = true;
+                                                t.audit.open=false;t.picker = true;
                                                 t.search_focus = true;
                                             }
                                             if chat.focus && !busy {
@@ -802,7 +819,10 @@ impl settings::Panel {
                             }
                         });
                         if submit && !busy && !preview && !t.draft.trim().is_empty() {
-                            if matches!(
+                            t.audit.open=false;
+                            if audit::intent(&t.draft){
+                                t.audit.launch(plan,territory);t.picker=false;t.actions.open=false;t.model.open=false;t.error=None;t.draft.clear();t.generation+=1;chat.expanded=false;
+                            } else if matches!(
                                 t.draft.trim().to_lowercase().as_str(),
                                 "/модель" | "моделирование"
                             ) {
@@ -817,6 +837,8 @@ impl settings::Panel {
                                 t.draft.clear();
                                 t.generation += 1;
                                 chat.expanded = false;
+                            } else if t.data.iter().any(|d|d.0==audit::TITLE)&&t.audit.stale(plan,streets){
+                                t.error=Some("Модель изменилась. Уберите снимок анализа или пересчитайте и прикрепите его заново.");t.picker=false;t.actions.open=false;chat.expanded=true;
                             } else if let Some(p) = profile {
                                 t.actions.open = false;
                                 t.picker = false;
