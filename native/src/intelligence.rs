@@ -1,6 +1,6 @@
 //! Read-only, local project summaries. Only the displayed snippets can be attached.
 use super::*;
-use geo::Area as _;
+
 fn length(path:&[Vec2])->f64{
     path.windows(2).map(|p|p[0].distance(p[1]) as f64).sum()
 }
@@ -31,7 +31,7 @@ impl Item{
     }
 }
 impl Planning{
-    fn summary(&self,streets:&StreetEditor)->Vec<Item>{
+    fn ai_overview(&self,streets:&StreetEditor)->Vec<Item>{
         let mut uses=std::collections::BTreeMap::new();
         for d in self.districts.iter().filter(|d|matches!(d.kind,districts::Kind::District)){
             *uses.entry(d.spec.use_type.name()).or_insert(0.)+=poly(&d.points).unsigned_area()/10000.;
@@ -52,7 +52,7 @@ impl Planning{
     }
     pub(crate) fn ai_items(&self,streets:&StreetEditor,query:&str,territory:bool)->Vec<Item>{
         let q=query.trim().trim_start_matches('@').to_lowercase();
-        let mut rows=self.summary(streets);
+        let mut rows=self.ai_overview(streets);
         rows.retain(|i|i.title.to_lowercase().contains(&q));
         let ids=self.selected_ids(streets);
         let mut add=|selected:bool,item:Item|{
@@ -66,6 +66,12 @@ impl Planning{
         for(i,x)in self.districts.iter().enumerate(){
             let measure=if x.kind.area(){area(&x.points)}else if x.kind.point(){"точка".into()}else{format!("{:.1} м",length(&x.points))};
             let mut body=format!("{} · {}",x.legend_title(),measure);
+            if x.card.get().is_some(){
+                for (k,v) in [("Состояние",&x.card.status),("Значение",&x.card.level),("Этап",&x.card.term)]
+                    .into_iter().chain(x.card.values.iter().take(8).map(|(k,v)|(k.as_str(),v))){
+                    if !v.is_empty(){body.push_str(&format!(" · {}: {}",k.chars().take(48).collect::<String>(),v.chars().take(96).collect::<String>()));}
+                }
+            }
             if matches!(x.kind,districts::Kind::District){body.push_str(&format!(" · {}",spec(&x.spec)));}
             add(territory&&self.district_ui.selected==Some(i),Item::new(format!("ТП {} · {}",i+1,x.name),body,&x.points));
         }
@@ -103,4 +109,17 @@ fn project_units(){
     assert_eq!(area(&[Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.]),"1.00 га");
     assert_eq!(length(&[Vec2::ZERO,Vec2::new(3.,4.)]),5.);
     assert_eq!(area(&[]),"граница не задана");
+}
+
+#[test]
+fn live_summary_excludes_private_notes_and_uses_current_geometry(){
+    let mut plan=Planning::default();
+    let streets=StreetEditor::default();
+    plan.strategy.vision="private-note".into();
+    plan.boundary=vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.];
+    let row=plan.ai_items(&streets,"@территория",true).remove(0);
+    assert!(row.body.contains("1.00 га"));
+    assert!(!row.body.contains("private-note"));
+    plan.boundary.clear();
+    assert!(plan.ai_items(&streets,"территория",true)[0].body.contains("не задана"));
 }

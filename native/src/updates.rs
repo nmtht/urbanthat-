@@ -67,6 +67,12 @@ fn verify_and_prepare(dir:&Path,info:&Package)->Result<(),String>{
     for path in ["package.zip","UrbanThat.zip"]{
         if !Command::new("/usr/bin/ditto").current_dir(dir).args(["-x","-k",path,"."]).status().is_ok_and(|s|s.success()){return Err("Ошибка распаковки".into())}
     }
+    let build=Command::new("/usr/bin/plutil").current_dir(dir)
+        .args(["-extract","CFBundleVersion","raw","UrbanThat.app/Contents/Info.plist"])
+        .output().map_err(|e|e.to_string())?;
+    if !build.status.success() || String::from_utf8_lossy(&build.stdout).trim().parse::<u64>().ok()!=Some(info.build){
+        return Err("Номер сборки в пакете не совпадает с опубликованным".into());
+    }
     if !dir.join("UrbanThat.app/Contents/MacOS/urbanthat-native").is_file()||!Command::new("/usr/bin/codesign").current_dir(dir)
         .args(["--verify","--deep","--strict","UrbanThat.app"]).status().is_ok_and(|s|s.success()){return Err("Подпись пакета повреждена".into())}
     Ok(())
@@ -226,7 +232,7 @@ fn packaged_update_exchange(){
     let dir=root.join("stage");
     fs::create_dir_all(&dir).unwrap();
     fs::copy("test-update.zip",dir.join("package.zip")).unwrap();
-    let mut pkg=Package{build:1,id:1,size:1,sha:"0".repeat(64)};
+    let mut pkg=Package{build:version(),id:1,size:1,sha:"0".repeat(64)};
     assert!(verify_and_prepare(&dir,&pkg).is_err());
     pkg.sha=sha;
     verify_and_prepare(&dir,&pkg).unwrap();
@@ -235,9 +241,16 @@ fn packaged_update_exchange(){
     else{fs::write(&current,"old").unwrap();}
     #[cfg(target_os="macos")]
     {
-        let handle=fs::File::open(current.join("before")).unwrap();
+        let bin=current.join("Contents/MacOS");
+        fs::create_dir_all(&bin).unwrap();
+        let executable=bin.join("urbanthat-native");
+        fs::copy("/bin/sleep",&executable).unwrap();
+        let mut running=std::process::Command::new(&executable).arg("20").spawn().unwrap();
         swap_app(&current,&dir).unwrap();
-        assert_eq!(handle.metadata().unwrap().len(),3);
+        assert!(running.try_wait().unwrap().is_none());
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_eq!(fs::read_to_string(dir.join("Previous.app/before")).unwrap(),"old");
         assert!(std::process::Command::new("/usr/bin/codesign").args(["--verify","--deep","--strict"]).arg(&current).status().unwrap().success());
     }
     #[cfg(target_os="windows")]
