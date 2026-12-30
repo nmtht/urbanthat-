@@ -362,11 +362,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         project_ui(ctx,&mut project);
         return;
     }
-    vault.project_changed(&plan.strategy.vault_path);
+    vault.project_changed(&plan.strategy.vault_path,project.workspace_id());
     if vault.open {
         streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
-        vault.show(ctx,&mut plan);
+        vault.show(ctx,&mut plan,&mut crate::ai::Paste{clipboard:&mut clipboard,shortcut:crate::osm::paste_shortcut(&keys)});
         project.note_dirty=vault.dirty_note();
         return
     }
@@ -543,6 +543,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory{ui.spacing_mut().text_edit_width=ui.available_width()-16.;ui.spacing_mut().slider_width=104.;}
         if matches!(desk,Desk::Territory|Desk::Map){atlas.base.controls(ui,&mut state,&mut orbit);}
+        else {ui.collapsing("Подложка и территориальное планирование",|ui|{
+            ui.checkbox(&mut atlas.base.context,"Объекты территориального планирования");
+            atlas.base.controls(ui,&mut state,&mut orbit);
+        });}
         if desk==Desk::Territory {
             let current=if plan.district_ui.open{0}else if atlas.browser.editing(){2}else{1};
             let mut mode=current;
@@ -829,7 +833,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         } else {
             keys.any_pressed([KeyCode::ControlLeft,KeyCode::ControlRight])
         };
-        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &plan, &streets, &mut orbit, atlas.desk==Desk::Territory);
+        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &plan, &streets, &mut orbit, atlas.desk==Desk::Territory, &mut vault);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
