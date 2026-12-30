@@ -6,6 +6,7 @@ use uuid::Uuid;
 mod profiles;
 mod settings;
 mod chat;
+mod geography;
 mod paste;
 pub(crate) use paste::Paste;
 pub use settings::Panel;
@@ -155,6 +156,10 @@ impl Profile {
                 "messages",
                 json!({"model":model,"max_tokens":limit,"messages":messages}),
             ),
+            DeepSeek if model.starts_with("deepseek-v4") && model.contains("flash") => (
+                "chat/completions",
+                json!({"model":model,"messages":messages,"max_tokens":limit,"thinking":{"type":"disabled"}}),
+            ),
             _ => (
                 "chat/completions",
                 json!({"model":model,"messages":messages,"max_tokens":limit}),
@@ -215,7 +220,17 @@ fn extract(p: Provider, v: &Value) -> Result<String> {
             .to_string(),
     };
     if text.trim().is_empty() {
-        Err("Модель не вернула текст")
+        let choice=&v["choices"][0];
+        let msg=&choice["message"];
+        Err(match choice["finish_reason"].as_str(){
+            Some("length")=>"Лимит токенов исчерпан до ответа. Сократите контекст или выберите быструю модель.",
+            Some("content_filter")=>"Ответ заблокирован фильтром провайдера.",
+            Some("tool_calls")=>"Модель запросила внешний инструмент. Для работы с картой откройте «Действия».",
+            Some("insufficient_system_resource")=>"Провайдер прервал генерацию из-за нагрузки. Повторите позже.",
+            _ if msg["reasoning_content"].as_str().is_some_and(|s|!s.trim().is_empty())=>"Модель завершила рассуждение без итогового ответа. Попробуйте сократить вопрос или сменить режим.",
+            _ if !msg["refusal"].is_null()=>"Провайдер отклонил запрос.",
+            _=>"Нет итогового текста. Проверьте модель и формат API в подключениях.",
+        })
     } else {
         Ok(text)
     }
