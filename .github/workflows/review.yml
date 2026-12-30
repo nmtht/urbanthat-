@@ -1,0 +1,80 @@
+name: Workspace capture
+on:
+  push:
+    branches: [qa/ai14c-attachment]
+permissions:
+  contents: read
+env:
+  UT_BUILD: '72'
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool imagemagick mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: rustfmt --edition 2021 src/ai/chat.rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatted
+          path: native/src/ai/chat.rs
+      - run: cargo build --locked
+      - run: cargo test --locked ai::chat
+      - name: Capture the visible editor
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          timeout 420s xvfb-run -a -s "-screen 0 1600x1000x24" bash -eu <<'SH'
+          mkdir -p "$HOME/.urbanthat/ai"
+          echo '{"id":"16323333-0000-4000-8000-000000000001","name":"Тестовый сервер","provider":"Custom","model":"Local Demo","base":"http://127.0.0.1:19010/v1","folder":"","scope":"","saved_key":false}' > "$HOME/.urbanthat/ai/16323333-0000-4000-8000-000000000001.json"
+          python -u - <<'PY' &
+          import http.server,json
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  msg=json.loads(self.rfile.read(int(self.headers['content-length'])))['messages']
+                  print(msg)
+                  answer="Для анализа доступности понадобятся пешеходная сеть, входы в здания и расположение школ." if len(msg)==1 else "Далее задайте время в пути и скорость пешехода."
+                  self.send_response(200)
+                  self.end_headers()
+                  self.wfile.write(json.dumps(dict(choices=[dict(message=dict(content=answer))])).encode())
+          http.server.HTTPServer(('127.0.0.1',19010),Handler).serve_forever()
+          PY
+          ./target/debug/urbanthat-native   &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          id=$(xdotool search --sync --onlyvisible --name 'urban that' | head -1)
+          xdotool windowfocus "$id"
+          sleep 10
+          xdotool key F6
+          sleep 2
+          xdotool mousemove 393 812
+          sleep 1
+          xdotool click 1
+          sleep 2
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/context.png"
+          xdotool mousemove 390 535
+          sleep 1
+          xdotool click 1
+          sleep 2
+          import -window root -crop 1440x900+0+0 "$RUNNER_TEMP/preview.png"
+          xdotool mousemove 478 812
+          sleep 1
+          xdotool click 1
+          sleep 1
+          xdotool type --delay 100 'Length?'
+          sleep 1
+          xdotool key Return
+          sleep 3
+          SH
+      - run: mkdir samples && cp "$RUNNER_TEMP"/*.png samples/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dock-review
+          path: native/samples
