@@ -67,6 +67,7 @@ impl Thread {
         let key = match store.key(p) {
             Ok(key) => key,
             Err(e) => {
+                diagnostics::Trace::new("Подготовка запроса").done(e);
                 self.error = Some(e);
                 return;
             }
@@ -76,17 +77,18 @@ impl Thread {
         let body = match p.conversation(self.context(), &input) {
             Ok(b) => b,
             Err(e) => {
+                diagnostics::Trace::new("Подготовка запроса").done(e);
                 self.error = Some(e);
                 return;
             }
         };
         let p = p.clone();
         let (tx, rx) = mpsc::channel();
-        self.pending = Some((prompt, Mutex::new(rx)));
+        self.pending = Some((prompt.clone(), Mutex::new(rx)));
         self.draft.clear();
         self.generation += 1;
         std::thread::spawn(move || {
-            let _ = tx.send(exchange(&p, &key, Some(body)));
+            let _ = tx.send(exchange(&p, &key, Some(body),Some(&prompt)));
         });
     }
     fn stop(&mut self, why: &'static str) {
@@ -679,7 +681,7 @@ impl settings::Panel {
                                     .on_hover_text("Не ждать ответ. Запрос мог уже уйти провайдеру")
                                     .clicked()
                                 {
-                                    t.stop("Ожидание остановлено");
+                                    diagnostics::Trace::new("Чат").done("Ожидание остановлено");t.stop("Ожидание остановлено");
                                     chat.expanded = true;
                                 }
                             } else {

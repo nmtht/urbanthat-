@@ -2,7 +2,7 @@ use super::*;
 use std::{collections::HashMap, fs, io::Write, path::PathBuf};
 
 pub(super) const NATIVE: bool = cfg!(any(target_os = "windows", target_os = "macos"));
-fn dir() -> Result<PathBuf> {
+pub(super) fn dir() -> Result<PathBuf> {
     std::env::var_os(if cfg!(windows) {
         "LOCALAPPDATA"
     } else {

@@ -7,6 +7,7 @@ mod profiles;
 mod settings;
 mod chat;
 mod geography;
+mod diagnostics;
 mod paste;
 pub(crate) use paste::Paste;
 pub use settings::Panel;
@@ -240,9 +241,20 @@ enum Response {
     Text(String),
 }
 fn request(p: &Profile, key: &str, prompt: Option<&str>) -> Result<Response> {
-    exchange(p, key, prompt.map(|s| p.payload(s)).transpose()?)
+    let payload=prompt.map(|s| p.payload(s)).transpose()?;
+    exchange(p,key,payload,None)
 }
-fn exchange(p: &Profile, key: &str, payload: Option<(&str, Value)>) -> Result<Response> {
+fn exchange(p: &Profile, key: &str, payload: Option<(&str, Value)>,question:Option<&str>) -> Result<Response> {
+    let mut trace=diagnostics::Trace::new(if question.is_some(){"Чат"}else if payload.is_some(){"Проверка"}else{"Список моделей"});
+    trace.profile(p);
+    if let Some((_,body))=&payload{trace.request(body);}
+    let result=perform(p,key,payload,&mut trace);
+    let status=match &result{Ok(_)=>"Готово",Err(e)=>*e};
+    let answer=match &result{Ok(Response::Text(s))=>s.as_str(),_=>status};
+    trace.finish_visible(status,question.map(|q|(q,answer,key)));
+    result
+}
+fn perform(p:&Profile,key:&str,payload:Option<(&str,Value)>,trace:&mut diagnostics::Trace)->Result<Response>{
     p.validate()?;
     if key.is_empty() && !p.provider.optional_key() {
         return Err("Укажите ключ доступа");
@@ -258,14 +270,14 @@ fn exchange(p: &Profile, key: &str, payload: Option<(&str, Value)>) -> Result<Re
         .timeout(Duration::from_secs(60))
         .build();
     let token = if p.provider == Giga {
-        let result = http(
-            client
+        let auth = client
                 .post("https://ngw.devices.sberbank.ru:9443/api/v2/oauth")
                 .set("RqUID", &Uuid::new_v4().to_string())
                 .set("Authorization", &format!("Basic {key}"))
                 .set("Accept", "application/json")
-                .send_form(&[("scope", p.scope.as_str())]),
-        )?;
+                .send_form(&[("scope", p.scope.as_str())]);
+        trace.response(&auth);
+        let result=http(auth)?;
         result["access_token"]
             .as_str()
             .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()))
@@ -290,15 +302,17 @@ fn exchange(p: &Profile, key: &str, payload: Option<(&str, Value)>) -> Result<Re
         req = req.set("OpenAI-Project", &p.folder)
     }
     match payload {
-        Some((_, body)) => Ok(Response::Text(extract(
-            p.provider,
-            &http(
-                req.set("Content-Type", "application/json")
-                    .send_string(&body.to_string()),
-            )?,
-        )?)),
-        None => {
-            let r = http(req.call())?;
+        Some((_,body))=>{
+            let res=req.set("Content-Type","application/json").send_string(&body.to_string());
+            trace.response(&res);
+            let value=http(res)?;
+            trace.metadata(&value);
+            Ok(Response::Text(extract(p.provider,&value)?))
+        }
+        None=>{
+            let res=req.call();
+            trace.response(&res);
+            let r=http(res)?;
             let mut list: Vec<_> = r["data"]
                 .as_array()
                 .into_iter()
