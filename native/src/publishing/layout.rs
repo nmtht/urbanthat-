@@ -383,12 +383,7 @@ impl Editor {
                 return None;
             }
             let img = image::open(path).ok()?;
-            let img = if w.max(h) > 2048 {
-                img.thumbnail(2048, 2048)
-            } else {
-                img
-            }
-            .to_rgba8();
+            let img = super::preview_image(img, ui.input(|i| i.max_texture_side)).into_rgba8();
             let color = egui::ColorImage::from_rgba_unmultiplied(
                 [img.width() as usize, img.height() as usize],
                 img.as_raw(),

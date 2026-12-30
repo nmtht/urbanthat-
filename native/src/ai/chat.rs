@@ -5,7 +5,7 @@ use crate::knowledge::{
     rag::{Hit, Search},
     Vault,
 };
-use crate::planning::modeling;
+use crate::planning::{agent, audit, modeling};
 use bevy_egui::egui::*;
 use std::{
     collections::HashMap,
@@ -19,6 +19,8 @@ const MAX_TURNS: usize = 40;
 struct Thread {
     actions: geography::Actions,
     model: modeling::Composer,
+    audit: audit::Panel,
+    suggested_analysis: Option<String>,
     token_limit: Option<u32>,
     picker: bool,
     search_focus: bool,
@@ -77,7 +79,7 @@ impl Thread {
         };
         let prompt = self.draft.trim().to_owned();
         let design = geometry.is_some();
-        let input=geometry.unwrap_or_else(||format!("Ты консультант UrbanThat. В обычном диалоге ты не меняешь проект. Для создания и правок через эскиз предложи режим «Действия → Моделирование». Для анализа загруженных слоёв предложи «@ → Показатели по границе». Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, загрузить по границе здания, дороги, озеленение и воду, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt)));
+        let input=geometry.unwrap_or_else(||format!("Ты консультант UrbanThat. В обычном диалоге ты не меняешь проект. Для создания и правок через эскиз предложи режим «Действия → Моделирование». Для анализа предложи «Действия → Анализ территории». Если приложен снимок анализа, отделяй измеренные значения от предположений, местных требований и рекомендаций. Не выдавай предварительную проверку за заключение. Не придумывай номера пунктов, нарушения, население или нормативы. Радиусы по прямой не отражают пути по сети. Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, загрузить по границе здания, дороги, озеленение и воду, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt)));
         let mut body = match p.conversation(if design { &[] } else { self.context() }, &input) {
             Ok(b) => b,
             Err(e) => {
@@ -167,6 +169,12 @@ impl Thread {
 
 #[derive(Default)]
 pub(super) struct Chat {
+    live: Option<crate::live::Session>,
+    scenarios: bool,
+    copied: bool,
+    live_error: bool,
+    wizard: crate::planning::masterplan::Wizard,
+
     project: Option<u64>,
     selected: String,
     threads: HashMap<String, Thread>,
@@ -195,6 +203,11 @@ impl Chat {
     fn sync(&mut self, project: u64, profiles: &[Profile]) {
         if self.project != Some(project) {
             self.threads.clear();
+            self.wizard = Default::default();
+            self.live = None;
+            self.scenarios = false;
+            self.copied = false;
+            self.live_error = false;
             self.project = Some(project);
             self.expanded = false;
         }
@@ -478,6 +491,7 @@ impl settings::Panel {
         if !self.open && !self.chat.mini {
             if let Some(t) = self.chat.threads.get(&self.chat.selected) {
                 t.model.overlay(ctx, orbit);
+                t.audit.overlay(ctx, orbit);
             }
         }
     }
@@ -494,6 +508,8 @@ impl settings::Panel {
         territory: bool,
         vault: &mut Vault,
         atlas: &mut crate::Atlas,
+        book: &mut crate::publishing::Panel,
+        link: &crate::territory::Link,
     ) -> bool {
         self.load_profiles();
         let chat = &mut self.chat;
@@ -504,6 +520,35 @@ impl settings::Panel {
                 t.search = Default::default();
                 t.sources.clear();
                 t.revision = vault.revision;
+            }
+        }
+        if let Some(session) = chat.live.as_mut() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+            let t = chat.threads.entry(chat.selected.clone()).or_default();
+            let mut arrived = false;
+            session.poll(|params| {
+                let result = agent::call(
+                    params,
+                    plan,
+                    streets,
+                    orbit,
+                    territory,
+                    origin,
+                    &t.audit,
+                    &mut t.model,
+                    t.pending.is_some() || self.open,
+                );
+                arrived = result.is_ok() && params["name"] == "propose_geometry";
+                result
+            });
+            if arrived {
+                t.picker = false;
+                t.actions.open = false;
+                t.audit.open = false;
+                t.error = None;
+                chat.scenarios = false;
+                chat.mini = false;
+                chat.expanded = false;
             }
         }
         if self.open {
@@ -556,6 +601,96 @@ impl settings::Panel {
                         let id = chat.selected.clone();
                         let profile = self.store.items.iter().find(|p| p.id == id);
                         let t = chat.threads.entry(id.clone()).or_default();
+                        if t.pending.is_none()&&t.actions.open{
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.button("Мастер-план и альбом").clicked(){chat.wizard.active=true;chat.scenarios=true;}
+                                if ui.button("Сценарии · MCP").clicked(){chat.wizard.active=false;chat.scenarios=true;}
+                            });
+                        }
+                        if chat.scenarios{t.actions.open=false;t.model.cancel();t.model.open=false;t.picker=false;t.audit.open=false;}
+                        if chat.scenarios{
+                            ui.horizontal_wrapped(|ui|{
+                                ui.strong("Агентные сценарии");
+                                if ui.button("К диалогу").clicked(){chat.scenarios=false;}
+                            });
+                            ScrollArea::vertical().id_salt("workflow").min_scrolled_height((free.height()*0.57).clamp(92.,380.)).max_height((free.height()*0.57).clamp(92.,380.)).auto_shrink([false,true]).show(ui,|ui|{
+                                use crate::planning::masterplan::Action;
+                                match chat.wizard.ui(ui,plan,streets,orbit,territory,origin,&mut t.model){
+                                    Action::Preview=>{chat.scenarios=false;t.error=None;},
+                                    Action::Ask(site)=>{
+                                        t.model.instruct(site,plan);chat.scenarios=false;t.error=None;chat.focus=true;
+                                        if t.draft.trim().is_empty(){t.draft="Подбери вариант мастер-плана с учётом пешеходных связей, озеленения и разнообразия функций.".into();}
+                                    }
+                                    Action::Album=>{
+                                        let scope=chat.wizard.scope(plan);
+                                        let mut scene=plan.sheet_scope(streets,link,scope);
+                                        let audit=t.audit.album(plan,streets,scope);
+                                        if let Some((k,kp))=t.audit.ratios(plan,streets,scope){
+                                            scene.summary.retain(|q|!q.contains("КИТ")&&!q.contains("% застройки"));
+                                            scene.summary.push(format!("{k:.3} КЗ"));
+                                            scene.summary.push(format!("{kp:.3} КПЗ, оценка"));
+                                        }
+                                        book.prepare_plan(scene,chat.wizard.album,chat.wizard.paper,audit);
+                                        chat.scenarios=false;
+                                    }
+                                    Action::None=>{}
+                                }
+                                if chat.wizard.active{return}
+                                ui.small("1 · Локальная проверка   →   2 · Вопрос и данные   →   3 · Отправка по вашему решению");
+                                ui.horizontal_wrapped(|ui|{
+                                    for (title,prompt) in [
+                                        ("Разбор территории","Разбери приложенные показатели и конфликты. Составь перечень проверок по приоритету, с фактами, пробелами и следующими действиями."),
+                                        ("Сверка с документом","Сопоставь локальную проверку с приложенными фрагментами документов. Приведи источник каждого требования. Если фрагментов нет, укажи, что нужно приложить. Не ставь диагноз о соответствии."),
+                                        ("Задание на мастер-план","Подготовь задание на мастер-план. Раздели факты и допущения, предложи две стратегии развития, ожидаемые эффекты, риски, показатели и состав листов.")
+                                    ]{
+                                        if ui.add_enabled(audit::ready(plan,streets),Button::new(title)).clicked(){
+                                            if t.draft.trim().is_empty(){t.draft=prompt.into();}
+                                            else if !t.draft.contains(prompt)&&t.draft.chars().count()+prompt.chars().count()<MAX_INPUT{t.draft.push('\n');t.draft.push_str(prompt);}
+                                            t.audit.compute(plan,streets,territory);chat.scenarios=false;chat.expanded=false;t.error=None;
+                                        }
+                                    }
+                                });
+                                ui.small("Проверьте границу и профиль. «Обсудить с ИИ» приложит результат. Для сверки выберите документы через @ → База знаний.");
+                                ui.separator();
+                                ui.strong("MCP · открытый проект");
+                                if let Some(session)=chat.live.as_ref(){
+                                    ui.label(format!("Сеанс активен · запросов {} · {}",session.calls,session.last));
+                                    ui.small("Настройка содержит временный ключ. Вставьте только в доверенный MCP-клиент, затем очистите буфер обмена.");
+                                    let mut stop=false;
+                                    ui.horizontal_wrapped(|ui|{
+                                        if ui.button(if chat.copied{"Скопировано · ещё раз"}else{"Копировать конфигурацию"}).clicked(){
+                                            if let Ok(config)=session.config(){ui.output_mut(|o|o.copied_text=config);chat.copied=true;}else{chat.live_error=true;}
+                                        }
+                                        stop=ui.button("Отключить MCP").clicked();
+                                    });if stop{chat.live=None;chat.copied=false;chat.live_error=false;}
+                                }else{
+                                    ui.small("Доверенный клиент получит геометрию всей модели, выделение и последнюю актуальную проверку. Предложения открываются как эскизы. Заметки и ключи моделей недоступны.");
+                                    if ui.button("Включить MCP для этого проекта").clicked(){
+                                        chat.live=crate::live::Session::start().ok();chat.live_error=chat.live.is_none();chat.copied=false;
+                                    }
+                                }
+                                if chat.live_error{ui.colored_label(ui.visuals().error_fg_color,"Не удалось открыть сеанс или получить путь к приложению.");}
+                            });
+                            return;
+                        }
+                        if chat.live.is_some(){
+                            if t.model.preview()||t.pending.is_some(){
+                                if ui.small_button("Отключить MCP").clicked(){chat.live=None;chat.copied=false;}
+                            }else if ui.small_button("MCP включён · управление").clicked(){chat.wizard.active=false;chat.scenarios=true;}
+                        }
+                        if t.pending.is_none() && t.actions.open && ui.button("Анализ территории · пространственные и нормативные проверки").clicked(){
+                            t.audit.launch(plan,territory); t.model.cancel();t.model.open=false;t.actions.open=false;t.error=None;chat.expanded=false;
+                        }
+                        if t.pending.is_none() && t.audit.open {
+                            if t.suggested_analysis.as_ref()==Some(&t.draft){ui.small("Вопрос сохранён. Проверьте контур и нажмите «Обсудить с ИИ», чтобы приложить расчёт перед отправкой.");}
+                            let allow=t.data.len()+t.sources.len()<8||t.data.iter().any(|d|d.0==audit::TITLE);
+                            if let Some(item)=t.audit.ui(ui,plan,streets,territory,orbit,atlas,(free.height()*0.32).clamp(72.,250.),allow){
+                                t.data.retain(|d|d.0!=audit::TITLE);
+                                t.data.push(item);
+                                if t.draft.trim().is_empty(){t.draft="Разбери замечания по приоритету. Отдели пространственные конфликты от нормативных ориентиров. Какие данные нужно проверить и какие изменения предложишь?".into();}
+                                chat.focus=true;
+                            }
+                        }
                         if t.pending.is_none()
                             && t.actions.open
                             && ui.button("Моделирование · создать или изменить").clicked()
@@ -594,7 +729,7 @@ impl settings::Panel {
                                 chat.focus = true;
                             }
                         }
-                        if t.pending.is_none() && !t.actions.open {
+                        if t.pending.is_none() && !t.actions.open && !t.audit.open {
                             context_ui(
                                 ui,
                                 t,
@@ -607,6 +742,7 @@ impl settings::Panel {
                             );
                         }
                         if chat.expanded
+                            && !t.audit.open
                             && !t.picker
                             && !t.actions.open
                             && (!t.model.open || t.pending.is_some())
@@ -624,7 +760,7 @@ impl settings::Panel {
                                 .selectable_label(chat.expanded, RichText::new("ИИ").strong())
                                 .on_hover_text("Показать или скрыть диалог");
                             if more.clicked() {
-                                if t.model.open && !preview && !busy {
+                                if t.audit.open { t.audit.open=false;chat.expanded=true; } else if t.model.open && !preview && !busy {
                                     t.model.open = false;
                                     chat.expanded = true;
                                 } else {
@@ -638,7 +774,7 @@ impl settings::Panel {
                                 .clicked()
                             {
                                 t.actions.open = false;
-                                t.picker = !t.picker;
+                                t.audit.open=false; t.picker = !t.picker;
                                 t.search_focus = t.picker;
                             }
                             if ui
@@ -650,10 +786,10 @@ impl settings::Panel {
                                         "Действия"
                                     }),
                                 )
-                                .on_hover_text("Что я умею · границы и контекст OSM")
+                                .on_hover_text("Анализ территории · моделирование · контекст OSM")
                                 .clicked()
                             {
-                                t.actions.open = !t.actions.open;
+                                t.audit.open=false;t.actions.open = !t.actions.open;
                                 t.picker = false;
                             }
                             let entry = Id::new(("ai_text", project, &id, t.generation));
@@ -715,7 +851,7 @@ impl settings::Panel {
                                             {
                                                 t.draft.pop();
                                                 t.actions.open = false;
-                                                t.picker = true;
+                                                t.audit.open=false;t.picker = true;
                                                 t.search_focus = true;
                                             }
                                             if chat.focus && !busy {
@@ -802,7 +938,14 @@ impl settings::Panel {
                             }
                         });
                         if submit && !busy && !preview && !t.draft.trim().is_empty() {
-                            if matches!(
+                            t.audit.open=false;
+                            let local=audit::intent(&t.draft)&&(t.draft.trim().starts_with('/')||t.data.is_empty()&&t.sources.is_empty());
+                            if matches!(t.draft.trim().to_lowercase().as_str(),"/агент"|"/mcp"|"сценарии"|"/мастерплан"|"/альбом"|"создай мастер-план"|"собери альбом"){
+                                chat.wizard.active=matches!(t.draft.trim().to_lowercase().as_str(),"/мастерплан"|"/альбом"|"создай мастер-план"|"собери альбом");
+                                chat.scenarios=true;t.picker=false;t.model.open=false;t.actions.open=false;t.draft.clear();t.error=None;chat.expanded=false;
+                            } else if local || (!t.model.open && t.data.is_empty() && t.sources.is_empty() && t.suggested_analysis.as_ref()!=Some(&t.draft) && audit::question(&t.draft)){
+                                t.audit.launch(plan,territory);t.picker=false;t.actions.open=false;t.model.open=false;t.error=None;if local{t.draft.clear();}else{t.suggested_analysis=Some(t.draft.clone());}t.generation+=1;chat.expanded=false;
+                            } else if matches!(
                                 t.draft.trim().to_lowercase().as_str(),
                                 "/модель" | "моделирование"
                             ) {
@@ -817,9 +960,16 @@ impl settings::Panel {
                                 t.draft.clear();
                                 t.generation += 1;
                                 chat.expanded = false;
+                            } else if t.draft.contains("URBANTHAT_SESSION") || chat.live.as_ref().is_some_and(|v|v.contains_key(&t.with_project(&t.draft))){
+                                t.error=Some("Конфигурация MCP содержит ключ сеанса. Удалите её из вопроса и вложений.");t.actions.open=false;t.picker=false;chat.expanded=true;
+                            } else if t.model.open && t.model.expired_site(plan){
+                                t.error=Some("Модель изменилась. Выберите площадку заново.");t.model.cancel();t.picker=false;
+                            } else if t.data.iter().any(|d|d.0==audit::TITLE)&&t.audit.stale(plan,streets){
+                                t.error=Some("Модель изменилась. Уберите снимок анализа или пересчитайте и прикрепите его заново.");t.picker=false;t.actions.open=false;chat.expanded=true;
                             } else if let Some(p) = profile {
                                 t.actions.open = false;
                                 t.picker = false;
+                                t.suggested_analysis=None;
                                 let design = t.model.open || modeling::intent(&t.draft);
                                 let input = if design {
                                     let q = t.with_project(
