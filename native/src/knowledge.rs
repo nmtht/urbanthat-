@@ -1,6 +1,8 @@
 //! Explicitly attached Markdown folders. Project files never grant filesystem access.
 use bevy_egui::egui;
 use std::{path::{Path,PathBuf},collections::BTreeMap,io::{self,Write,},fs};
+pub(crate) mod rag;
+mod import;
 type Notes=BTreeMap<String,String>;
 fn invalid(s:&str)->io::Error{io::Error::other(s)}
 fn scan(root:&Path)->io::Result<Notes>{
@@ -57,6 +59,7 @@ fn replace(root:&Path,name:&str,old:&str,body:&str)->io::Result<()>{
 }
 #[derive(Default)]
 pub struct Vault{
+    pub(crate) revision:u64, session:u64, import:import::Import,
     pub open:bool, pub target:Option<usize>,pub jump:Option<usize>,
     hint:String, folder:String, root:Option<PathBuf>, notes:Notes, active:String,
     query:String, title:String, body:String, status:String, graph:bool,
@@ -73,7 +76,7 @@ impl Vault {
         if !p.is_absolute(){return Err(invalid("Укажите полный путь к существующей папке"))}
         let root=p.canonicalize()?;
         let notes=scan(&root)?;
-        self.root=Some(root); self.notes=notes;
+        self.import=Default::default();self.revision=crate::project::new_id();self.root=Some(root); self.notes=notes;
         let key=if self.notes.contains_key(&self.active){self.active.clone()}else{self.notes.keys().next().cloned().unwrap_or_default()};
         self.body.clear();self.active.clear();self.switch(&key);
         Ok(())
@@ -88,12 +91,12 @@ impl Vault {
         let body=format!("# {title}\n\n{template}");
         let mut f=fs::File::create_new(self.root.as_ref().unwrap().join(&key))?;
         f.write_all(body.as_bytes())?;f.sync_all()?;
-        self.notes.insert(key.clone(),body);self.title.clear();self.switch(&key);self.graph=false;
+        self.revision=crate::project::new_id();self.notes.insert(key.clone(),body);self.title.clear();self.switch(&key);self.graph=false;
         Ok(())
     }
     fn save(&mut self)->io::Result<()>{
         replace(self.root.as_ref().unwrap(),&self.active,&self.notes[&self.active],&self.body)?;
-        self.notes.insert(self.active.clone(),self.body.clone()); Ok(())
+        self.revision=crate::project::new_id();self.notes.insert(self.active.clone(),self.body.clone()); Ok(())
     }
     fn graph(&self,ui:&mut egui::Ui)->Option<String>{
         let mut keys=vec![self.active.as_str()];
@@ -133,9 +136,9 @@ impl Vault {
         }
         next
     }
-    pub fn project_changed(&mut self,hint:&str){
-        if self.hint!=hint && !self.dirty(){
-            *self=Self{folder:hint.into(),hint:hint.into(),..Default::default()};
+    pub fn project_changed(&mut self,hint:&str,session:u64){
+        if (self.hint!=hint||self.session!=session) && !self.dirty(){
+            *self=Self{session,folder:hint.into(),hint:hint.into(),..Default::default()};
         }
     }
     pub fn show(&mut self,ctx:&egui::Context,plan:&mut crate::planning::Planning){
@@ -144,7 +147,7 @@ impl Vault {
             self.status=self.save().map_or_else(|e|e.to_string(),|_|"Сохранено в Markdown".into());
         }
         let mut next=None;
-        egui::Window::new("Смыслы · база проекта").default_width(850.).open(&mut open).show(ctx,|ui|{
+        egui::Window::new("Смыслы · база проекта").default_width(850.).vscroll(true).open(&mut open).show(ctx,|ui|{
             ui.label("Папка Markdown или хранилище Obsidian");
             ui.horizontal(|ui|{
                 ui.add(egui::TextEdit::singleline(&mut self.folder).desired_width(470.).hint_text("Полный путь к папке"));
@@ -166,10 +169,11 @@ impl Vault {
             ui.small(format!("Активная база · {}",root.display()));
             if ui.button("Отсоединить папку от проекта").clicked(){
                 if self.dirty(){self.status="Сохраните изменения перед отключением.".into();}
-                else{plan.strategy.vault_path.clear();*self=Self{open:true,..Default::default()};}
+                else{plan.strategy.vault_path.clear();*self=Self{session:self.session,open:true,..Default::default()};}
                 return
             }
             ui.separator();
+            self.import_ui(ui);
             ui.horizontal_top(|ui|{
                 ui.vertical(|ui|{
                     ui.set_width(217.);
@@ -241,7 +245,7 @@ impl Vault {
             self.status="Сохраните изменения или отмените правки перед выходом.".into();
             self.jump=None;self.open=true;
         }else if !open{self.open=false;}
-        if !self.open{self.target=None;}
+        if !self.open{self.target=None;self.import=Default::default();}
     }
     pub fn dirty_note(&self)->bool{self.dirty()}
     pub fn object(&mut self,i:usize,x:&crate::planning::districts::Feature){
@@ -351,3 +355,10 @@ mod tests{
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+impl Vault {pub fn fixture(&mut self){
+self.folder=std::env::temp_dir().join("demo-notes").to_string_lossy().to_string();
+std::fs::create_dir_all(&self.folder).unwrap();
+std::fs::write(Path::new(&self.folder).join("Концепция.md"),"# Набережная\nПешеходная набережная свяжет парк с общественным центром.\n## Мобильность\nДо школы ведёт пешеходная аллея.").unwrap();
+self.attach().unwrap();
+}}
