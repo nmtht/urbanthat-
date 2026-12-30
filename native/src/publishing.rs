@@ -54,6 +54,10 @@ struct Page {
     facts: Option<assembly::Facts>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     drawing:Option<auto::Drawing>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    review:Vec<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    fixed_scope:Option<Vec<bevy::prelude::Vec2>>,
 }
 impl Page {
     fn new() -> Self {
@@ -72,7 +76,7 @@ impl Page {
             gap: 5.,
             frame: None,
             facts: None,
-            drawing:None,
+            drawing:None,review:vec![],fixed_scope:None,
         }
     }
     fn fit(&mut self) {
@@ -119,7 +123,7 @@ impl Album {
             page.cover = false;
             page.blocks.clear();
             page.frame = None;
-            page.facts = None;
+            page.facts = None;page.drawing=None;page.review.clear();page.fixed_scope=None;
         }
         self.pages.insert(i + 1, page);
         i + 1
@@ -140,7 +144,7 @@ impl Library {
             for p in &a.pages {
                 let mut q = p.clone();
                 q.fit();
-                if !layout::valid(p)
+                if p.review.len()>14||p.review.iter().any(|t|t.chars().count()>1024)||p.fixed_scope.as_ref().is_some_and(|v|v.iter().any(|x|!x.is_finite()))||!layout::valid(p)
                     || p.id == 0
                     || !ids.insert(p.id)
                     || (p.w, p.h, p.margin, p.bleed, p.columns, p.rows, p.gap)
@@ -175,6 +179,10 @@ pub struct Panel {
     textures: std::collections::HashMap<u64, (u32, egui::TextureHandle)>,
 }
 impl Panel {
+    pub(crate) fn prepare_plan(&mut self,scene:auto::Scene,kind:usize,paper:usize,report:Option<Vec<String>>){
+        self.draft=Some(assembly::Draft::plan(scene,kind,paper,report));
+        self.open=true;self.output.open=false;self.confirm=None;
+    }
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -543,7 +551,7 @@ impl Panel {
                             ui.small("Геометрия зафиксирована · масштаб по листу");
                             let kind=d.kind;
                             if ui.button("Обновить из проекта").clicked(){
-                                let scene=plan.sheet_scene(streets,&state.link);
+                                let scene=if let Some(scope)=&p.fixed_scope{plan.sheet_scope(streets,&state.link,scope)}else{plan.sheet_scene(streets,&state.link)};
                                 if scene.available()&&(kind!=auto::Kind::Analysis||!scene.overlay.is_empty()){
                                     if kind==auto::Kind::Analysis{p.title=scene.analysis.clone();}
                                     let next=scene.drawing(kind);
@@ -834,7 +842,7 @@ fn draw(
         }
         let mut font = if cover {
             unit * 0.14
-        } else if p.frame.is_some() || p.facts.is_some() || p.drawing.is_some() {
+        } else if p.frame.is_some() || p.facts.is_some() || p.drawing.is_some() || !p.review.is_empty() {
             unit * 0.06
         } else {
             unit * 0.108
@@ -846,7 +854,23 @@ fn draw(
         }
         ink.galley(egui::pos2(area.left(), title_y), text, GRAPHITE);
     }
-    if let Some(drawing)=&p.drawing{
+    if !p.review.is_empty(){
+        let top=area.top()+unit*0.19;
+        let step=(area.bottom()-top)/14.;
+        for (i,line) in p.review.iter().enumerate(){
+            let y=top+step*i as f32;
+            let col=if i==0{ACCENT}else{GRAPHITE};
+            ink.line_segment([egui::pos2(area.left(),y),egui::pos2(area.right(),y)],Stroke::new(unit*0.0015,Ink::from_gray(215)));
+            ink.text(egui::pos2(area.left(),y+step*0.5),Align2::LEFT_CENTER,format!("{:02}",i+1),FontId::monospace(unit*0.018),ACCENT);
+            let x=area.left()+unit*0.065;
+            let mut size=(step*0.41).min(unit*0.025);
+            let mut g=ink.layout(line.clone(),FontId::proportional(size),col,area.right()-x);
+            while g.size().y>step*0.93 && size>unit*0.008{
+                size*=0.90;g=ink.layout(line.clone(),FontId::proportional(size),col,area.right()-x);
+            }
+            ink.galley(egui::pos2(x,y+(step-g.size().y)*0.5),g,col);
+        }
+    }else if let Some(drawing)=&p.drawing{
         drawing.draw(&ink,area,z);
     } else if let Some(facts) = &p.facts {
         facts.draw(&ink, area);

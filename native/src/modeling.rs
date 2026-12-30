@@ -790,6 +790,8 @@ impl Proposal {
 }
 #[derive(Default)]
 pub(crate) struct Composer {
+    stamp:Option<u64>,
+    site:Option<masterplan::Site>,
     pub open: bool,
     waiting: Option<Seed>,
     proposal: Option<Proposal>,
@@ -850,6 +852,7 @@ impl Composer {
     }
     pub fn cancel(&mut self) {
         self.waiting = None;
+        self.stamp=None;self.site=None;
         self.proposal = None;
         self.status.clear();
     }
@@ -862,20 +865,27 @@ impl Composer {
         territory: bool,
         origin: Option<[f64; 2]>,
     ) -> String {
-        self.cancel();
+        let site=self.site.take();self.cancel();self.site=site;
         self.open = true;
         let seed = Seed {
             anchor: orbit.target.xz(),
             selection: selection(p, s, territory),
             origin,
         };
-        let result = seed.prompt(q);
+        let result = self.site.as_ref().map_or_else(||seed.prompt(q),|site|site.prompt(q));
+        self.stamp=Some(agent::stamp(p));
         self.waiting = Some(seed);
         result
     }
     pub fn receive(&mut self, text: &str, p: &Planning, s: &StreetEditor) -> Check<String> {
-        let seed = self.waiting.take().ok_or("Запрос завершён")?;
-        let batch = parse(text)?;
+        let mut seed = self.waiting.take().ok_or("Запрос завершён")?;
+        if self.stamp.is_some_and(|v|v!=agent::stamp(p)){return Err("Изменилась модель. Сформируйте эскиз заново.")}
+        let batch=if let Some(site)=self.site.take(){
+            let (anchor,raw,explanation)=site.response(text)?;
+            seed.anchor=anchor;
+            self.status=explanation;
+            parse(&raw)?
+        }else{parse(text)?};
         let items = prepare(&batch, &seed, p, s)?;
         let result = format!(
             "Эскиз · {}. Для изменения проекта требуется применение.",
@@ -886,8 +896,12 @@ impl Composer {
                 .join(", ")
         );
         self.proposal = Some(Proposal { seed, batch, items });
-        Ok(result)
+        Ok(if self.status.is_empty(){result}else{format!("{} · {result}",self.status)})
     }
+    pub fn instruct(&mut self,site:masterplan::Site,p:&Planning){
+        self.cancel();self.open=true;self.site=Some(site);self.stamp=Some(agent::stamp(p));
+    }
+    pub fn expired_site(&self,p:&Planning)->bool{self.site.is_some()&&self.stamp!=Some(agent::stamp(p))}
     pub fn overlay(&self, ctx: &egui::Context, orbit: &Orbit) {
         if !self.open {
             return;
@@ -977,6 +991,7 @@ impl Composer {
                 discard = ui.button("Отклонить").clicked();
             });
             if apply {
+                if !audit::ready(p,s)||self.stamp.is_some_and(|v|v!=agent::stamp(p)){self.status="Модель изменилась или выполняется пересчёт. Обновите эскиз.".into();return}
                 match prop.commit(p, s, origin, territory) {
                     Ok(()) => {
                         self.status = format!(
@@ -991,6 +1006,9 @@ impl Composer {
                 self.cancel();
                 self.status = "Эскиз отклонён. Проект не изменён.".into();
             }
+        } else if self.site.is_some(){
+            ui.label("Мастер-план · подбор с ИИ");
+            ui.small("Укажите приоритеты. Модель получит размеры площадки, предел высоты, задание и выбранные вложения. После ответа проверьте эскиз.");
         } else {
             let target =
                 selection(p, s, territory).map_or_else(|| "Нет выделения".to_string(), |x| x.label);
@@ -1115,4 +1133,20 @@ fn edit_keeps_building_identity_and_rejects_stale_geometry() {
     assert_eq!(p.building_ids[&key],id);
     assert!(next.commit(&mut p,&mut s,None,false).is_err());
     p.snapshot().validate().unwrap();
+}
+
+pub(crate) fn selected(p:&Planning,s:&StreetEditor,territory:bool)->Option<(String,Vec<Vec2>,Vec<u8>)>{
+    let x=selection(p,s,territory)?;Some((format!("{} · {}",x.label,x.dimensions),x.pts,x.stamp))
+}
+impl Composer{
+    pub(crate) fn stage(&mut self,raw:&str,label:&str,p:&Planning,s:&StreetEditor,anchor:Vec2,territory:bool,origin:Option<[f64;2]>)->Check<()>{
+        if self.preview()||self.pending(){return Err("Завершите предыдущий эскиз.")}
+        if !audit::ready(p,s){return Err("Идёт пересчёт модели.")}
+        let seed=Seed{anchor,selection:selection(p,s,territory),origin};
+        let batch=parse(raw)?;
+        let items=prepare(&batch,&seed,p,s)?;
+        self.site=None;self.proposal=Some(Proposal{seed,batch,items});self.stamp=Some(agent::stamp(p));self.open=true;
+        self.status=format!("{label} · изменения ещё не внесены.");
+        Ok(())
+    }
 }
