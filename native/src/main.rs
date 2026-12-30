@@ -78,7 +78,12 @@ fn window_brand(
     *done = true;
 }
 
+mod live;
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--mcp-live"){
+        if let Err(e)=live::serve(){eprintln!("{e}");std::process::exit(1);}
+        return;
+    }
     if std::env::args_os().nth(1).is_some_and(|s|s=="--mcp"){
         if let Err(e)=knowledge::serve(std::env::args_os().skip(2)){eprintln!("{e}");std::process::exit(1);}
         return;
