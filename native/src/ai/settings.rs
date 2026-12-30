@@ -109,6 +109,7 @@ impl Panel {
             .open(&mut visible)
             .vscroll(true)
             .show(ctx, |ui| {
+                diagnostics::ui(ui);
                 ui.add_enabled_ui(self.job.is_none(), |ui| self.form(ui, paste));
                 if !self.status.is_empty() {
                     ui.separator();

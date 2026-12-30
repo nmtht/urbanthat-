@@ -201,6 +201,12 @@ fn shape(e: &Value, origin: [f64; 2]) -> Option<Candidate> {
 }
 
 fn fetch(q: &str) -> Result<Value, String> {
+    let mut trace=super::diagnostics::Trace::new(if q.contains("[bbox:"){"OSM · слои"}else if q.contains("around:1000,"){"OSM · окружение"}else{"OSM · поиск границы"});
+    let result=fetch_inner(q,&mut trace);
+    trace.done(if result.is_ok(){"Данные получены"}else{"Ошибка загрузки"});
+    result
+}
+fn fetch_inner(q:&str,trace:&mut super::diagnostics::Trace)->Result<Value,String>{
     let mut err = "Сервис OSM недоступен. Повторите позже.";
     for host in ["overpass-api.de", "overpass.private.coffee"] {
         let request = ureq::post(&format!("https://{host}/api/interpreter"))
@@ -210,6 +216,7 @@ fn fetch(q: &str) -> Result<Value, String> {
                 "UrbanThat/0.14.6 (https://github.com/nmtht/urbanthat-)",
             )
             .send_form(&[("data", q)]);
+        trace.response(&request);
         match request {
             Ok(r) => {
                 let mut buf = Vec::new();
@@ -349,6 +356,7 @@ fn run(name: &str, origin: [f64; 2], center: [f64; 2], context: bool) -> Reply {
 impl Actions {
     pub fn route(&mut self, q: &str) -> bool {
         let Some(mode) = intent(q) else { return false };
+        super::diagnostics::Trace::new("Действия").done(match mode{Mode::Boundary=>"Открыт поиск границ",Mode::Area=>"Открыта загрузка слоёв",Mode::Help=>"Открыта справка",Mode::Context=>"Открыт поиск окружения"});
         *self = Self {
             open: true,
             mode,

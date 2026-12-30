@@ -556,6 +556,7 @@ impl Panel {
             ui.horizontal_wrapped(|ui|{
                 if ui.add_enabled((0..4).any(|i|enabled[i]&&n[i]>0),egui::Button::new("Добавить выбранные слои")).clicked(){
                     let added=data.apply(plan,streets,*enabled);
+                    crate::ai::diagnostics::Trace::new("OSM · импорт").done(if added==[0;4]{"Совпадения пропущены"}else{"Слои добавлены"});
                     p.status=if added==[0;4]{"Все выбранные объекты уже в проекте".into()}else{format!("Добавлено · {}",summary(added))};
                 }
                 if ui.add_enabled(allow,egui::Button::new("Прикрепить сводку")).clicked(){
