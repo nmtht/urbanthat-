@@ -39,14 +39,14 @@ impl Planning{
         let mix=uses.iter().map(|(k,v)|format!("{k} {v:.2} га")).collect::<Vec<_>>().join(", ");
         let mut rows=vec![Item::new("Территория".into(),format!("Площадь по границе: {}. Объектов территориального планирования: {}. Функциональные зоны (сумма контуров без исключения пересечений): {}. Зон застройки: {}.",
             area(&self.boundary),self.districts.len(),if mix.is_empty(){"нет".into()}else{mix},self.zones.len()),&self.boundary)];
-        let total:f64=streets.streets.iter().map(|s|length(&s.points)).sum();
+        let total:f64=streets.streets.iter().map(|s|length(&s.points)).sum::<f64>().abs();
         rows.push(Item::new("Транспорт".into(),format!("Дорожных объектов: {}, сумма длин осей {:.1} м. Остановок: {}, отдельных сооружений: {}, парковочных площадок: {}.",
             streets.streets.len(),total,self.stops.len(),self.structures.len(),self.parking.len()),&[]));
         if !self.dirty && !streets.dirty && self.metrics.zones.len()==self.zones.len(){
             let z=&self.metrics.zones;
             rows.push(Item::new("ТЭП".into(),format!("По расчётным зонам застройки: зданий {}, площадь застройки {:.0} м², поэтажная площадь {:.0} м², озеленение {:.0} м². Машино-мест в проекте {}, из них доступных {}. Зон с ошибками {}.",
-            z.iter().map(|m|m.buildings).sum::<usize>(),z.iter().map(|m|m.footprint).sum::<f64>(),z.iter().map(|m|m.floor).sum::<f64>(),
-            z.iter().map(|m|m.green).sum::<f64>(),self.metrics.stalls,self.metrics.accessible_stalls,z.iter().filter(|m|m.invalid).count()),&[]));
+            z.iter().map(|m|m.buildings).sum::<usize>(),z.iter().map(|m|m.footprint).sum::<f64>().abs(),z.iter().map(|m|m.floor).sum::<f64>().abs(),
+            z.iter().map(|m|m.green).sum::<f64>().abs(),self.metrics.stalls,self.metrics.accessible_stalls,z.iter().filter(|m|m.invalid).count()),&[]));
         }
         rows
     }
@@ -122,4 +122,5 @@ fn live_summary_excludes_private_notes_and_uses_current_geometry(){
     assert!(!row.body.contains("private-note"));
     plan.boundary.clear();
     assert!(plan.ai_items(&streets,"территория",true)[0].body.contains("не задана"));
+    assert!(!plan.ai_items(&streets,"транспорт",true)[0].body.contains("-0.0"));
 }
