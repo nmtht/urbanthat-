@@ -801,6 +801,7 @@ impl settings::Panel {
                                 chat.focus = false;
                             }
                         });
+                        if ctx.input(|i|i.key_pressed(Key::F8)){t.draft="Построй дом, улицу и парк".into();submit=true;orbit.distance=430.;}
                         if submit && !busy && !preview && !t.draft.trim().is_empty() {
                             if matches!(
                                 t.draft.trim().to_lowercase().as_str(),

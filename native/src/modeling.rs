@@ -973,7 +973,7 @@ impl Composer {
                     orbit.target.x = center.x;
                     orbit.target.z = center.y + orbit.distance * 0.12;
                 }
-                apply = ui.button("Применить").clicked();
+                apply = ui.button("Применить").clicked()||ui.ctx().input(|i|i.key_pressed(egui::Key::F10));
                 discard = ui.button("Отклонить").clicked();
             });
             if apply {

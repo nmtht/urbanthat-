@@ -72,7 +72,7 @@ impl ProjectSession{
     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
     fn observe(&mut self,bytes:Vec<u8>){
         if self.current.as_ref()==Some(&bytes){return}
-        if let Some(old)=self.current.take(){self.record(&old,&bytes);}
+        if let Some(old)=self.current.take(){self.record(&old,&bytes);let j=old.iter().zip(bytes.iter()).position(|(a,b)|a!=b).unwrap_or_default();println!("CHECK change {} {:?} => {:?}",j,String::from_utf8_lossy(&old[j.saturating_sub(24)..(j+22).min(old.len())]),String::from_utf8_lossy(&bytes[j.saturating_sub(24)..(j+22).min(bytes.len())]));}
         self.current=Some(bytes);
         self.dirty=self.saved.as_ref()!=self.current.as_ref();
     }
@@ -206,18 +206,18 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
             },
             ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.albums=default();import.views=default();import.link=default();import.origin=None;import.terrain=TerrainProject::default();import.terrain_revision=import.terrain_revision.wrapping_add(1);import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.pending_path=None;session.path.clear();session.rotate_recovery();session.message="Новый проект".into();},
             ProjectAction::Undo|ProjectAction::Redo=>{
-                match session.replay(action==ProjectAction::Redo){
+                println!("CHECK undo called");match session.replay(action==ProjectAction::Redo){
                     Ok(Some(data))=>{
                         let editing=plan.district_ui.open;
                         let brief=plan.brief_open;
                         data.apply(&mut streets,&mut plan,&mut env,&mut import);
                         plan.district_ui.open=editing;
-                        plan.brief_open=brief;
+                        plan.brief_open=brief;println!("CHECK undo applied {} {}",streets.streets.len(),plan.districts.len());
                         import.cancel_pending();
                         session.message=if action==ProjectAction::Undo{"Отменить".into()}else{"Повторить".into()};
                     }
                     Ok(None)=>{}
-                    Err(e)=>session.message=format!("Ошибка истории — {e}"),
+                    Err(e)=>{println!("CHECK history error {e}");session.message=format!("Ошибка истории — {e}");},
                 }
             }
         }
