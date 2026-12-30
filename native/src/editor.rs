@@ -543,7 +543,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory{ui.spacing_mut().text_edit_width=ui.available_width()-16.;ui.spacing_mut().slider_width=104.;}
         if matches!(desk,Desk::Territory|Desk::Map){atlas.base.controls(ui,&mut state,&mut orbit);}
-        else {ui.collapsing("Подложка и территориальное планирование",|ui|{
+        else {ui.collapsing("Подложка и объекты ТП",|ui|{
             ui.checkbox(&mut atlas.base.context,"Объекты территориального планирования");
             atlas.base.controls(ui,&mut state,&mut orbit);
         });}
