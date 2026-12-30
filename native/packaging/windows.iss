@@ -4,7 +4,7 @@ UninstallDisplayIcon={app}\urbanthat-native.exe
 AppId=UrbanThatPreview
 AppName=Urban That Preview
 #ifndef UTVersion
-#define UTVersion "0.14.3"
+#define UTVersion "0.14.4"
 #endif
 AppVersion={#UTVersion}
 DefaultDirName={localappdata}\Programs\UrbanThat

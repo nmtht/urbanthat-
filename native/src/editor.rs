@@ -347,7 +347,7 @@ impl Performance {
 }
 pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>)){
     let ctx=contexts.ctx_mut();
-    perf.tick();
+    perf.tick();if keys.just_pressed(KeyCode::F8){plan.qa();atlas.desk=Desk::Streets;atlas.locked=Some(Scale::District);orbit.distance=2800.;orbit.pitch=0.8;orbit.top=false;}if keys.just_pressed(KeyCode::F9){atlas.locked=Some(Scale::Street);orbit.distance=380.;orbit.target.z=900.;}if keys.just_pressed(KeyCode::F6){vault.fixture();ai.demo(&vault,&plan);}if keys.just_pressed(KeyCode::F7){vault.open=true;}
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     let shortcut = |key: &str| format!("{modifier}{key}");
     let narrow = ctx.screen_rect().width() < 1540.;
@@ -362,11 +362,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         project_ui(ctx,&mut project);
         return;
     }
-    vault.project_changed(&plan.strategy.vault_path);
+    vault.project_changed(&plan.strategy.vault_path,project.workspace_id());
     if vault.open {
         streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
-        vault.show(ctx,&mut plan);
+        vault.show(ctx,&mut plan,&mut crate::ai::Paste{clipboard:&mut clipboard,shortcut:crate::osm::paste_shortcut(&keys)});
         project.note_dirty=vault.dirty_note();
         return
     }
@@ -543,6 +543,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory{ui.spacing_mut().text_edit_width=ui.available_width()-16.;ui.spacing_mut().slider_width=104.;}
         if matches!(desk,Desk::Territory|Desk::Map){atlas.base.controls(ui,&mut state,&mut orbit);}
+        else {ui.collapsing("Подложка и территориальное планирование",|ui|{
+            ui.checkbox(&mut atlas.base.context,"Объекты территориального планирования");
+            atlas.base.controls(ui,&mut state,&mut orbit);
+        });}
         if desk==Desk::Territory {
             let current=if plan.district_ui.open{0}else if atlas.browser.editing(){2}else{1};
             let mut mode=current;
@@ -829,7 +833,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         } else {
             keys.any_pressed([KeyCode::ControlLeft,KeyCode::ControlRight])
         };
-        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &plan, &streets, &mut orbit, atlas.desk==Desk::Territory);
+        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &plan, &streets, &mut orbit, atlas.desk==Desk::Territory, &mut vault);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
