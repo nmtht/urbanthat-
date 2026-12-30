@@ -790,6 +790,7 @@ impl Proposal {
 }
 #[derive(Default)]
 pub(crate) struct Composer {
+    stamp:Option<u64>,
     pub open: bool,
     waiting: Option<Seed>,
     proposal: Option<Proposal>,
@@ -850,6 +851,7 @@ impl Composer {
     }
     pub fn cancel(&mut self) {
         self.waiting = None;
+        self.stamp=None;
         self.proposal = None;
         self.status.clear();
     }
@@ -870,11 +872,13 @@ impl Composer {
             origin,
         };
         let result = seed.prompt(q);
+        self.stamp=Some(agent::stamp(p));
         self.waiting = Some(seed);
         result
     }
     pub fn receive(&mut self, text: &str, p: &Planning, s: &StreetEditor) -> Check<String> {
         let seed = self.waiting.take().ok_or("Запрос завершён")?;
+        if self.stamp.is_some_and(|v|v!=agent::stamp(p)){return Err("Изменилась модель. Сформируйте эскиз заново.")}
         let batch = parse(text)?;
         let items = prepare(&batch, &seed, p, s)?;
         let result = format!(
@@ -977,6 +981,7 @@ impl Composer {
                 discard = ui.button("Отклонить").clicked();
             });
             if apply {
+                if !audit::ready(p,s)||self.stamp.is_some_and(|v|v!=agent::stamp(p)){self.status="Модель изменилась или выполняется пересчёт. Обновите эскиз.".into();return}
                 match prop.commit(p, s, origin, territory) {
                     Ok(()) => {
                         self.status = format!(
@@ -1115,4 +1120,20 @@ fn edit_keeps_building_identity_and_rejects_stale_geometry() {
     assert_eq!(p.building_ids[&key],id);
     assert!(next.commit(&mut p,&mut s,None,false).is_err());
     p.snapshot().validate().unwrap();
+}
+
+pub(crate) fn selected(p:&Planning,s:&StreetEditor,territory:bool)->Option<(String,Vec<Vec2>,Vec<u8>)>{
+    let x=selection(p,s,territory)?;Some((format!("{} · {}",x.label,x.dimensions),x.pts,x.stamp))
+}
+impl Composer{
+    pub(crate) fn stage(&mut self,raw:&str,label:&str,p:&Planning,s:&StreetEditor,anchor:Vec2,territory:bool,origin:Option<[f64;2]>)->Check<()>{
+        if self.preview()||self.pending(){return Err("Завершите предыдущий эскиз.")}
+        if !audit::ready(p,s){return Err("Идёт пересчёт модели.")}
+        let seed=Seed{anchor,selection:selection(p,s,territory),origin};
+        let batch=parse(raw)?;
+        let items=prepare(&batch,&seed,p,s)?;
+        self.proposal=Some(Proposal{seed,batch,items});self.stamp=Some(agent::stamp(p));self.open=true;
+        self.status=format!("{label} · изменения ещё не внесены.");
+        Ok(())
+    }
 }
