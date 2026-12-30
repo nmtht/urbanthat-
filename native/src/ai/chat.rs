@@ -72,7 +72,7 @@ impl Thread {
             }
         };
         let prompt = self.draft.trim().to_owned();
-        let input=format!("Ты консультант UrbanThat. Сам ты не меняешь проект и не загружаешь карту. Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt));
+        let input=format!("Ты консультант UrbanThat. Сам ты не меняешь проект и не загружаешь карту. Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, загрузить по границе здания, дороги, озеленение и воду, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt));
         let body = match p.conversation(self.context(), &input) {
             Ok(b) => b,
             Err(e) => {
@@ -420,7 +420,7 @@ impl settings::Panel {
         paste: &mut paste::Paste<'_>,
         plan: &mut crate::planning::Planning,
         origin: Option<[f64; 2]>,
-        streets: &crate::StreetEditor,
+        streets: &mut crate::StreetEditor,
         orbit: &mut crate::Orbit,
         territory: bool,
         vault: &mut Vault,
@@ -492,6 +492,7 @@ impl settings::Panel {
                                 origin,
                                 orbit,
                                 plan,
+                                streets,
                                 t.data.len() + t.sources.len() < 8,
                             ) {
                                 t.data.push(item);

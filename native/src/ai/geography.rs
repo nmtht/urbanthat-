@@ -1,4 +1,5 @@
 //! User-invoked, bounded OSM actions. No LLM output is evaluated as a command.
+mod area;
 use crate::{
     planning::districts::{self, Feature},
     Orbit, Planning,
@@ -17,6 +18,7 @@ enum Mode {
     Help,
     Boundary,
     Context,
+    Area,
 }
 
 struct Candidate {
@@ -32,6 +34,7 @@ type Reply = Result<Output, String>;
 #[derive(Default)]
 pub(super) struct Actions {
     pub open: bool,
+    area: area::Panel,
     mode: Mode,
     name: String,
     origin: Option<[f64; 2]>,
@@ -47,6 +50,9 @@ fn intent(question: &str) -> Option<Mode> {
         "что ты умеешь" | "что ты умеешь?" | "/help" | "/помощь" | "действия"
     ) {
         return Some(Mode::Help);
+    }
+    if s == "/слои" {
+        return Some(Mode::Area);
     }
     if s == "/osm" {
         return Some(Mode::Boundary);
@@ -70,6 +76,24 @@ fn intent(question: &str) -> Option<Mode> {
     .any(|w| s.starts_with(w))
     {
         return None;
+    }
+    if (s.contains("границ") || s.contains("osm") || s.contains("осм") || s.contains("контур"))
+        && [
+            "здани",
+            "дом",
+            "дорог",
+            "озелен",
+            "вод",
+            "слои",
+            "застрой",
+            "по границ",
+            "в границ",
+            "внутри границ",
+        ]
+        .iter()
+        .any(|k| s.contains(k))
+    {
+        return Some(Mode::Area);
     }
     if s.contains("границ")
         && (s.contains("osm")
@@ -183,17 +207,17 @@ fn fetch(q: &str) -> Result<Value, String> {
             .timeout(Duration::from_secs(32))
             .set(
                 "User-Agent",
-                "UrbanThat/0.14.5 (https://github.com/nmtht/urbanthat-)",
+                "UrbanThat/0.14.6 (https://github.com/nmtht/urbanthat-)",
             )
             .send_form(&[("data", q)]);
         match request {
             Ok(r) => {
                 let mut buf = Vec::new();
                 r.into_reader()
-                    .take(8_388_609)
+                    .take(25_165_825)
                     .read_to_end(&mut buf)
                     .map_err(|_| "Не удалось загрузить ответ OSM")?;
-                if buf.len() > 8_388_608 {
+                if buf.len() > 25_165_824 {
                     return Err("Слишком большой ответ OSM".into());
                 }
                 if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
@@ -341,6 +365,7 @@ impl Actions {
         origin: Option<[f64; 2]>,
         orbit: &mut Orbit,
         plan: &mut Planning,
+        streets: &mut crate::StreetEditor,
         allow: bool,
     ) -> Option<(String, String)> {
         if self.origin != origin {
@@ -354,6 +379,7 @@ impl Actions {
             ui.selectable_value(&mut self.mode, Mode::Help, "Что я умею");
             ui.selectable_value(&mut self.mode, Mode::Boundary, "Границы OSM");
             ui.selectable_value(&mut self.mode, Mode::Context, "Контекст 1 км");
+            ui.selectable_value(&mut self.mode, Mode::Area, "По границе");
             if ui.button("Закрыть").clicked() {
                 self.open = false;
             }
@@ -367,13 +393,20 @@ impl Actions {
             ui.label("«Добавь границы Николаевки из OSM» — поиск, проверка и добавление контура в проект.");
             ui.label("«Собери контекст территории» — улицы, остановки, парки и услуги рядом с центром карты.");
             ui.label("@ → Объекты или База знаний — выберите данные и попросите ИИ сравнить показатели, найти пробелы или подготовить пояснительную записку.");
-            ui.small("Карта работает без ключа. Модель получает прикреплённые данные при отправке вопроса. Автоматического создания дорог и зданий нет.");
+            ui.small("Карта работает без ключа. Модель получает прикреплённые данные при отправке вопроса. «Загрузи слои OSM по границе» — здания, дороги, озеленение и вода.");
             return None;
         }
         let Some(o) = origin else {
             ui.label("Сначала задайте начало координат в настройках подложки.");
             return None;
         };
+        if self.mode == Mode::Area {
+            let item = self.area.ui(ui, o, plan, streets, allow);
+            if item.is_some() {
+                self.open = false;
+            }
+            return item;
+        }
         let center = [
             o[0] - orbit.target.z as f64 / 111132.,
             o[1] + orbit.target.x as f64 / (111320. * o[0].to_radians().cos()),
@@ -410,12 +443,12 @@ impl Actions {
                 self.status.clear();
             }
             if ui
-                    .button(if context {
-                        "Загрузить сводку"
-                    } else {
-                        "Найти в радиусе 20 км"
-                    })
-                    .clicked()
+                .button(if context {
+                    "Загрузить сводку"
+                } else {
+                    "Найти в радиусе 20 км"
+                })
+                .clicked()
             {
                 let name = self.name.trim().to_owned();
                 let (tx, rx) = mpsc::channel();
@@ -519,6 +552,11 @@ mod tests {
         assert_eq!(x.card.status, "Существующий");
         assert_eq!(x.kind, districts::Kind::Facility);
         assert!(x.valid());
+    }
+    #[test]
+    fn area_command(){
+        assert!(intent("Загрузи слои OSM по границе")==Some(Mode::Area));
+        assert!(intent("Добавь границы Николаевки из OSM данных")==Some(Mode::Boundary));
     }
     #[test]
     fn russian_commands() {

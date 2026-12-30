@@ -90,7 +90,7 @@ pub struct Feature{
     #[serde(default)] pub limits:String,
 }
 impl Feature{
-    fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
+    pub(crate) fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
         Self{kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
