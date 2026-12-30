@@ -1,0 +1,30 @@
+name: Workspace capture
+on:
+  push:
+    branches: [qa/14g-geometry]
+permissions:
+  contents: read
+env:
+  UT_BUILD: '79'
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool imagemagick mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: rustfmt --edition 2021 src/audit.rs src/ai/chat.rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatted
+          path: |
+            native/src/audit.rs
+            native/src/ai/chat.rs
+      - run: cargo test --locked planning::audit -- --nocapture
