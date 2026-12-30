@@ -89,6 +89,18 @@ pub struct Feature{
     #[serde(default)] pub location:String,
     #[serde(default)] pub limits:String,
 }
+// Tessellating each skinny triangle as a stroked path creates unbounded
+// antialiasing miters at acute corners. Share the original vertices instead.
+pub(crate) fn fill_ring(p:&egui::Painter,pts:&[egui::Pos2],ink:Ink){
+    if pts.len()<3||!pts.iter().all(|v|v.is_finite()){return}
+    let xy:Vec<_>=pts.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
+    if let Ok(ix)=earcutr::earcut(&xy,&[],2){
+        let mut mesh=egui::Mesh::default();
+        for &v in pts{mesh.colored_vertex(v,ink);}
+        mesh.indices.extend(ix.into_iter().map(|i|i as u32));
+        p.add(egui::Shape::mesh(mesh));
+    }
+}
 impl Feature{
     pub(crate) fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
         Self{kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
@@ -163,10 +175,7 @@ impl Feature{
             stroke(1.8*unit,color,g.dashed);
         }else if self.kind.area(){
             let alpha=(g.opacity.min(100) as f32)*0.01;
-            let xy:Vec<_>=pts.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
-            if let Ok(ix)=earcutr::earcut(&xy,&[],2){
-                for t in ix.chunks_exact(3){p.add(egui::Shape::convex_polygon(t.iter().map(|&i|pts[i]).collect(),Ink::from_rgba_unmultiplied(color.r(),color.g(),color.b(),(255.*alpha) as u8),egui::Stroke::NONE));}
-            }
+            fill_ring(p,&pts,Ink::from_rgba_unmultiplied(color.r(),color.g(),color.b(),(255.*alpha) as u8));
             if g.hatch{hatch(p,&pts,unit,color);}
             stroke(1.4*unit,color,g.dashed);
         }else if self.kind.point(){
@@ -230,7 +239,9 @@ impl Feature{
                 p.circle_filled(q,2.8*unit,Ink::WHITE);
             }
         }
-        if !g.hidden&&!self.name.is_empty(){
+        let osm=self.details.starts_with("© OpenStreetMap contributors");
+        let generic=osm&&matches!(self.name.as_str(),"Озеленение"|"Водоток"|"Водоём");
+        if !g.hidden&&!self.name.is_empty()&&(selected||g.leader||!generic){
             let base=egui::Rect::from_points(&pts).center();
             let q=if g.leader{
                 let target=base+egui::vec2(g.shift[0] as f32,g.shift[1] as f32)*unit;
@@ -872,12 +883,7 @@ impl Planning{
             }
             if kind.area() && pts.len()>=3{
                 if pts.len()<600{
-                    let data:Vec<_>=pts.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
-                    if let Ok(ix)=earcutr::earcut(&data,&[],2){
-                        for face in ix.chunks_exact(3){
-                            p.add(egui::Shape::convex_polygon(face.iter().map(|&i|pts[i]).collect(),c.gamma_multiply(0.18),egui::Stroke::NONE));
-                        }
-                    }
+                    fill_ring(p,&pts,c.gamma_multiply(0.18));
                 }
                 pts.push(pts[0]);
             }

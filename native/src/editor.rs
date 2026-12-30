@@ -833,11 +833,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         } else {
             keys.any_pressed([KeyCode::ControlLeft,KeyCode::ControlRight])
         };
-        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &mut plan, state.origin, &mut streets, &mut orbit, atlas.desk==Desk::Territory, &mut vault);
+        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &mut plan, state.origin, &mut streets, &mut orbit, atlas.desk==Desk::Territory, &mut vault, &mut atlas);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
+    if atlas.map()&&!state.publishing&&!state.map_open&&!project.open{ai.sketch_overlay(ctx,&orbit);}
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     updater.tick(ctx);

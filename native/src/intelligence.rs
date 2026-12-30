@@ -124,3 +124,49 @@ fn live_summary_excludes_private_notes_and_uses_current_geometry(){
     assert!(plan.ai_items(&streets,"территория",true)[0].body.contains("не задана"));
     assert!(!plan.ai_items(&streets,"транспорт",true)[0].body.contains("-0.0"));
 }
+
+impl Planning{
+    fn summary_mask(&self)->Option<(&str,&[Vec2])>{
+        if let Some(x)=self.district_ui.selected.and_then(|i|self.districts.get(i)).filter(|x|x.kind.area()){
+            return Some((&x.name,&x.points));
+        }
+        if !self.boundary.is_empty(){return Some(("Граница проекта",&self.boundary))}
+        let mut places=self.districts.iter().filter(|d|d.kind==districts::Kind::Settlement);
+        let x=places.next()?;
+        places.next().is_none().then_some((x.name.as_str(),x.points.as_slice()))
+    }
+    pub(crate) fn scope_label(&self)->Option<&str>{self.summary_mask().map(|(name,_)|name)}
+    pub(crate) fn scoped_numbers(&self,s:&StreetEditor)->Option<(String,String)>{
+        let (name,ring)=self.summary_mask()?;
+        let mask=poly(ring);
+        let overlap=|fp:&Polygon<f64>|if mask.intersects(fp){mask.intersection(fp).unsigned_area()}else{0.};
+        let mut n=0;
+        let mut footprint=0.;
+        let mut green=0.;
+        let mut water=0.;
+        for b in &self.buildings{
+            let area=overlap(&b.footprint);
+            if area>0.01{n+=1;footprint+=area;}
+        }
+        for f in &self.districts{
+            match f.kind{
+                districts::Kind::Park=>green+=overlap(&poly(&f.points)),
+                districts::Kind::Water=>water+=overlap(&poly(&f.points)),
+                _=>{}
+            }
+        }
+        let length:f64=s.streets.iter().flat_map(|x|x.points.windows(2)).map(|w|clipped_length(w[0],w[1],Some(&mask)) as f64).sum();
+        let title=format!("Показатели по границе · {name}");
+        let body=format!("Снимок текущей модели. Площадь {:.2} га. Зданий с пятном в контуре {n}, сумма пятен внутри {:.0} м². Длина осей улиц и путей {:.2} км. Полигоны озеленения {:.2} га, водоёмов {:.2} га. Перекрытия суммируются. Нули могут означать незагруженные слои. Население и жилищный фонд не определены.",
+            mask.unsigned_area()/10000.,footprint,length/1000.,green/10000.,water/10000.);
+        Some((title,body))
+    }
+}
+#[test]
+fn scoped_stats_use_local_boundary(){
+    let mut p=Planning::default();let mut s=StreetEditor::default();
+    p.boundary=vec![Vec2::ZERO,Vec2::new(100.,0.),Vec2::splat(100.),Vec2::new(0.,100.)];
+    s.add(vec![Vec2::new(-100.,50.),Vec2::new(200.,50.)]);
+    let (_,body)=p.scoped_numbers(&s).unwrap();
+    assert!(body.contains("1.00 га")&&body.contains("0.10 км"));
+}
