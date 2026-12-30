@@ -348,3 +348,4 @@ mod tests {
         assert_eq!(text, s);
     }
 }
+impl Search{pub fn demo(&mut self,v:&Vault,p:&crate::planning::Planning){self.query="набережная".into();self.start(v,p);}}

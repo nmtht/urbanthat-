@@ -49,9 +49,10 @@ fn surface(tile: Tile, origin: [f64; 2], state: &ImportState) -> Mesh {
     for row in 0..=n {
         for col in 0..=n {
             let t = Vec2::new(col as f32, row as f32) / n as f32;
-            let p = a + (b - a) * t;
+            // Use identical endpoints on both sides of each tile seam.
+            let p = a * (Vec2::ONE - t) + b * t;
             let h = if n == 1 {
-                -0.15
+                -0.02
             } else {
                 state.elevation(p) + 0.012
             };
@@ -187,7 +188,6 @@ pub fn sync(
             screen.height() / (2. * (l.fov * 0.5).tan() * depth.max(near))
         }
         Projection::Orthographic(l) => screen.height() / l.scale,
-        _ => 1.,
     };
     for layer in 0..3 {
         for x in &plan.districts {
@@ -266,6 +266,6 @@ fn adjacent_tiles_share_world_edge_and_clear_flat_ground(){
     let b=edge(1);
     assert_eq!(a[1],b[0]);
     assert_eq!(a[3],b[2]);
-    assert!(a[0][1] > -0.25 && a[0][1]<0.);
+    assert!(a[0][1] > -0.05 && a[0][1]<0.);
     assert!(a[0][0]<=0. && a[3][0]>=0. && a[0][2]<=0. && a[3][2]>=0.);
 }

@@ -779,3 +779,9 @@ fn only_selected_sources_enter_prompt() {
     t.sources.clear();
     assert_eq!(t.with_project("Вопрос"), "Вопрос");
 }
+
+impl settings::Panel{pub fn demo(&mut self,v:&Vault,plan:&crate::planning::Planning){
+let t=self.chat.threads.entry(self.chat.selected.clone()).or_default();
+t.knowledge=true;t.picker=true;t.revision=v.revision;t.draft="Как набережная связана с парком?".into();
+t.search.demo(v,plan);
+}}

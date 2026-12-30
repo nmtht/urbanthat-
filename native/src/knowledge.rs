@@ -355,3 +355,10 @@ mod tests{
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+impl Vault {pub fn fixture(&mut self){
+self.folder=std::env::temp_dir().join("demo-notes").to_string_lossy().to_string();
+std::fs::create_dir_all(&self.folder).unwrap();
+std::fs::write(Path::new(&self.folder).join("Концепция.md"),"# Набережная\nПешеходная набережная свяжет парк с общественным центром.\n## Мобильность\nДо школы ведёт пешеходная аллея.").unwrap();
+self.attach().unwrap();
+}}
