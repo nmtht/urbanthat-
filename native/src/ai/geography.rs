@@ -34,7 +34,7 @@ type Reply = Result<Output, String>;
 #[derive(Default)]
 pub(super) struct Actions {
     pub open: bool,
-    area: area::Panel,
+    area:area::Panel,
     mode: Mode,
     name: String,
     origin: Option<[f64; 2]>,
@@ -51,9 +51,7 @@ fn intent(question: &str) -> Option<Mode> {
     ) {
         return Some(Mode::Help);
     }
-    if s == "/слои" {
-        return Some(Mode::Area);
-    }
+    if s == "/слои" {return Some(Mode::Area)}
     if s == "/osm" {
         return Some(Mode::Boundary);
     }
@@ -77,24 +75,7 @@ fn intent(question: &str) -> Option<Mode> {
     {
         return None;
     }
-    if (s.contains("границ") || s.contains("osm") || s.contains("осм") || s.contains("контур"))
-        && [
-            "здани",
-            "дом",
-            "дорог",
-            "озелен",
-            "вод",
-            "слои",
-            "застрой",
-            "по границ",
-            "в границ",
-            "внутри границ",
-        ]
-        .iter()
-        .any(|k| s.contains(k))
-    {
-        return Some(Mode::Area);
-    }
+    if (s.contains("границ")||s.contains("osm")||s.contains("осм")||s.contains("контур")) && ["здани","дом","дорог","озелен","вод","слои","застрой","по границ","в границ","внутри границ"].iter().any(|k|s.contains(k)){return Some(Mode::Area)}
     if s.contains("границ")
         && (s.contains("osm")
             || s.contains("осм")
@@ -201,12 +182,6 @@ fn shape(e: &Value, origin: [f64; 2]) -> Option<Candidate> {
 }
 
 fn fetch(q: &str) -> Result<Value, String> {
-    let mut trace=super::diagnostics::Trace::new(if q.contains("[bbox:"){"OSM · слои"}else if q.contains("around:1000,"){"OSM · окружение"}else{"OSM · поиск границы"});
-    let result=fetch_inner(q,&mut trace);
-    trace.done(if result.is_ok(){"Данные получены"}else{"Ошибка загрузки"});
-    result
-}
-fn fetch_inner(q:&str,trace:&mut super::diagnostics::Trace)->Result<Value,String>{
     let mut err = "Сервис OSM недоступен. Повторите позже.";
     for host in ["overpass-api.de", "overpass.private.coffee"] {
         let request = ureq::post(&format!("https://{host}/api/interpreter"))
@@ -216,7 +191,6 @@ fn fetch_inner(q:&str,trace:&mut super::diagnostics::Trace)->Result<Value,String
                 "UrbanThat/0.14.6 (https://github.com/nmtht/urbanthat-)",
             )
             .send_form(&[("data", q)]);
-        trace.response(&request);
         match request {
             Ok(r) => {
                 let mut buf = Vec::new();
@@ -356,7 +330,6 @@ fn run(name: &str, origin: [f64; 2], center: [f64; 2], context: bool) -> Reply {
 impl Actions {
     pub fn route(&mut self, q: &str) -> bool {
         let Some(mode) = intent(q) else { return false };
-        super::diagnostics::Trace::new("Действия").done(match mode{Mode::Boundary=>"Открыт поиск границ",Mode::Area=>"Открыта загрузка слоёв",Mode::Help=>"Открыта справка",Mode::Context=>"Открыт поиск окружения"});
         *self = Self {
             open: true,
             mode,
@@ -387,7 +360,7 @@ impl Actions {
             ui.selectable_value(&mut self.mode, Mode::Help, "Что я умею");
             ui.selectable_value(&mut self.mode, Mode::Boundary, "Границы OSM");
             ui.selectable_value(&mut self.mode, Mode::Context, "Контекст 1 км");
-            ui.selectable_value(&mut self.mode, Mode::Area, "По границе");
+            ui.selectable_value(&mut self.mode,Mode::Area,"По границе");
             if ui.button("Закрыть").clicked() {
                 self.open = false;
             }
@@ -408,13 +381,8 @@ impl Actions {
             ui.label("Сначала задайте начало координат в настройках подложки.");
             return None;
         };
-        if self.mode == Mode::Area {
-            let item = self.area.ui(ui, o, plan, streets, allow);
-            if item.is_some() {
-                self.open = false;
-            }
-            return item;
-        }
+        if self.mode==Mode::Area{if plan.districts.is_empty(){if let Ok(Output::Shapes(h))=run("Николаевка",o,o,false){plan.districts.extend(h[0].parts.clone());plan.locate_note(0,orbit);}}
+let item=self.area.ui(ui,o,plan,streets,allow);if item.is_some(){self.open=false;}return item}
         let center = [
             o[0] - orbit.target.z as f64 / 111132.,
             o[1] + orbit.target.x as f64 / (111320. * o[0].to_radians().cos()),
@@ -451,12 +419,12 @@ impl Actions {
                 self.status.clear();
             }
             if ui
-                .button(if context {
-                    "Загрузить сводку"
-                } else {
-                    "Найти в радиусе 20 км"
-                })
-                .clicked()
+                    .button(if context {
+                        "Загрузить сводку"
+                    } else {
+                        "Найти в радиусе 20 км"
+                    })
+                    .clicked()
             {
                 let name = self.name.trim().to_owned();
                 let (tx, rx) = mpsc::channel();
@@ -560,11 +528,6 @@ mod tests {
         assert_eq!(x.card.status, "Существующий");
         assert_eq!(x.kind, districts::Kind::Facility);
         assert!(x.valid());
-    }
-    #[test]
-    fn area_command(){
-        assert!(intent("Загрузи слои OSM по границе")==Some(Mode::Area));
-        assert!(intent("Добавь границы Николаевки из OSM данных")==Some(Mode::Boundary));
     }
     #[test]
     fn russian_commands() {

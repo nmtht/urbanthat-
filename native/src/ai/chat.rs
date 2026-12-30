@@ -67,7 +67,6 @@ impl Thread {
         let key = match store.key(p) {
             Ok(key) => key,
             Err(e) => {
-                diagnostics::Trace::new("Подготовка запроса").done(e);
                 self.error = Some(e);
                 return;
             }
@@ -77,18 +76,17 @@ impl Thread {
         let body = match p.conversation(self.context(), &input) {
             Ok(b) => b,
             Err(e) => {
-                diagnostics::Trace::new("Подготовка запроса").done(e);
                 self.error = Some(e);
                 return;
             }
         };
         let p = p.clone();
         let (tx, rx) = mpsc::channel();
-        self.pending = Some((prompt.clone(), Mutex::new(rx)));
+        self.pending = Some((prompt, Mutex::new(rx)));
         self.draft.clear();
         self.generation += 1;
         std::thread::spawn(move || {
-            let _ = tx.send(exchange(&p, &key, Some(body),Some(&prompt)));
+            let _ = tx.send(exchange(&p, &key, Some(body),None));
         });
     }
     fn stop(&mut self, why: &'static str) {
@@ -488,13 +486,13 @@ impl settings::Panel {
                         let id = chat.selected.clone();
                         let profile = self.store.items.iter().find(|p| p.id == id);
                         let t = chat.threads.entry(id.clone()).or_default();
-                        if t.pending.is_none() && t.actions.open {
+                        if ctx.input(|i|i.key_pressed(Key::F8)){t.actions.route("Загрузи слои OSM по границе");}
+                        if ctx.input(|i|i.key_pressed(Key::F11)){t.actions.open=false;orbit.distance*=1.6;}if t.pending.is_none() && t.actions.open {
                             if let Some(item) = t.actions.ui(
                                 ui,
                                 origin,
                                 orbit,
-                                plan,
-                                streets,
+                                plan, streets,
                                 t.data.len() + t.sources.len() < 8,
                             ) {
                                 t.data.push(item);
@@ -681,7 +679,7 @@ impl settings::Panel {
                                     .on_hover_text("Не ждать ответ. Запрос мог уже уйти провайдеру")
                                     .clicked()
                                 {
-                                    diagnostics::Trace::new("Чат").done("Ожидание остановлено");t.stop("Ожидание остановлено");
+                                    t.stop("Ожидание остановлено");
                                     chat.expanded = true;
                                 }
                             } else {
