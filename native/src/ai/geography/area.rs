@@ -629,3 +629,15 @@ mod tests {
         assert_eq!(paths.len(), 2);
     }
 }
+
+#[test]
+#[ignore]
+fn live_audit(){
+let o=crate::basemap::SITE;
+let Ok(super::Output::Shapes(hits))=super::run("Николаевка",o,o,false) else{panic!("pilot boundary")};
+let result=download(&hits[0].parts[0].points,o,[true;4]).unwrap();
+let mut p=Planning::default();let mut s=StreetEditor::default();
+p.boundary=hits[0].parts[0].points.clone();
+println!("PILOT added {:?}",result.apply(&mut p,&mut s,[true;4]));
+crate::planning::audit::pilot(&mut p,&mut s);
+}
