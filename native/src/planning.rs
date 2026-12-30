@@ -19,6 +19,7 @@ mod flows;
 #[path="access.rs"]
 mod access;
 #[path="analytics.rs"] mod analytics;
+#[path="modeling.rs"] pub(crate) mod modeling;
 #[path="districts.rs"] pub(crate) mod districts;
 pub use access::Tool as WalkTool;
 #[path="massing.rs"]
