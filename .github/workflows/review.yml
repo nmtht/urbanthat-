@@ -1,7 +1,7 @@
 name: Workspace capture
 on:
   push:
-    branches: [qa/14f-history]
+    branches: [qa/14f-click]
 permissions:
   contents: read
 env:
@@ -62,12 +62,12 @@ jobs:
           import -window root "$RUNNER_TEMP/applied.png"
           xdotool mousemove 185 18
           sleep 1
-          xdotool mousedown 1
-          sleep 1
-          xdotool mouseup 1
+          xdotool click 1
           sleep 6
           import -window root "$RUNNER_TEMP/undo.png"
-          xdotool key F9
+          xdotool mousemove 265 18
+          sleep 2
+          xdotool click 1
           sleep 5
           import -window root "$RUNNER_TEMP/direct.png"
           kill -0 "$pid"
