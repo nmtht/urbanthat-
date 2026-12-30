@@ -455,6 +455,10 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         });
     });
     egui::TopBottomPanel::bottom("status").show(ctx,|ui|{
+        ui.horizontal_top(|ui|{
+        let width=(ui.available_width()-166.).max(60.);
+        ui.allocate_ui(egui::vec2(width,18.),|ui|{
+        ui.set_max_width(width);
         ui.horizontal_wrapped(|ui|{
             if env.visual.drawing()==Style::Diagram{
                 ui.label(if atlas.map(){"Первый этаж"}else{"Функции этажей"});
@@ -479,6 +483,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
             if state.status!="Пустой проект"{ui.small(&state.status);}ui.separator();ui.small(&project.message);
             ui.small("© OpenStreetMap contributors");
+        });
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+            if ui.small_button(crate::updates::label()).on_hover_text("Проверить обновления").clicked(){updater.open=true;}
+        });
         });
     });
     if atlas.desk==Desk::Territory{atlas.browser.update_wizard(ctx,&mut state,&mut orbit);}
@@ -820,7 +829,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         } else {
             keys.any_pressed([KeyCode::ControlLeft,KeyCode::ControlRight])
         };
-        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste);
+        searching |= ai.workspace(ctx, project.workspace_id(), chat_shortcut, &mut ai_paste, &plan, &streets, &mut orbit, atlas.desk==Desk::Territory);
     }
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}

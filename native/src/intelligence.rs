@@ -1,0 +1,106 @@
+//! Read-only, local project summaries. Only the displayed snippets can be attached.
+use super::*;
+use geo::Area as _;
+fn length(path:&[Vec2])->f64{
+    path.windows(2).map(|p|p[0].distance(p[1]) as f64).sum()
+}
+fn area(path:&[Vec2])->String{
+    if path.len()<3 {return "граница не задана".into()}
+    format!("{:.2} га",poly(path).unsigned_area()/10000.)
+}
+fn bounds(path:&[Vec2])->Option<(Vec2,Vec2)>{
+    Some((path.iter().copied().reduce(Vec2::min)?,path.iter().copied().reduce(Vec2::max)?))
+}
+fn spec(s:&ZoneSpec)->String{
+    format!("{} · заданные параметры: высота {:.1} м, FAR {:.2}, озеленение {:.0} %, застройка {:.0} %",
+        s.use_type.name(),s.height,s.far,s.green*100.,s.coverage*100.)
+}
+pub(crate) struct Item{
+    pub title:String,pub body:String,pub extent:Option<(Vec2,Vec2)>,
+}
+impl Item{
+    fn new(title:String,body:String,path:&[Vec2])->Self{
+        Self{title:title.chars().take(144).collect(),body,extent:bounds(path)}
+    }
+    pub fn locate(&self,orbit:&mut Orbit){
+        if let Some((lo,hi))=self.extent{
+            orbit.target.x=(lo.x+hi.x)*0.5;
+            orbit.target.z=(lo.y+hi.y)*0.5;
+            orbit.distance=((hi-lo).max_element()*2.2).max(180.);
+        }
+    }
+}
+impl Planning{
+    fn summary(&self,streets:&StreetEditor)->Vec<Item>{
+        let mut uses=std::collections::BTreeMap::new();
+        for d in self.districts.iter().filter(|d|matches!(d.kind,districts::Kind::District)){
+            *uses.entry(d.spec.use_type.name()).or_insert(0.)+=poly(&d.points).unsigned_area()/10000.;
+        }
+        let mix=uses.iter().map(|(k,v)|format!("{k} {v:.2} га")).collect::<Vec<_>>().join(", ");
+        let mut rows=vec![Item::new("Территория".into(),format!("Площадь по границе: {}. Объектов территориального планирования: {}. Функциональные зоны (сумма контуров без исключения пересечений): {}. Зон застройки: {}.",
+            area(&self.boundary),self.districts.len(),if mix.is_empty(){"нет".into()}else{mix},self.zones.len()),&self.boundary)];
+        let total:f64=streets.streets.iter().map(|s|length(&s.points)).sum();
+        rows.push(Item::new("Транспорт".into(),format!("Дорожных объектов: {}, сумма длин осей {:.1} м. Остановок: {}, отдельных сооружений: {}, парковочных площадок: {}.",
+            streets.streets.len(),total,self.stops.len(),self.structures.len(),self.parking.len()),&[]));
+        if !self.dirty && !streets.dirty && self.metrics.zones.len()==self.zones.len(){
+            let z=&self.metrics.zones;
+            rows.push(Item::new("ТЭП".into(),format!("По расчётным зонам застройки: зданий {}, площадь застройки {:.0} м², поэтажная площадь {:.0} м², озеленение {:.0} м². Машино-мест в проекте {}, из них доступных {}. Зон с ошибками {}.",
+            z.iter().map(|m|m.buildings).sum::<usize>(),z.iter().map(|m|m.footprint).sum::<f64>(),z.iter().map(|m|m.floor).sum::<f64>(),
+            z.iter().map(|m|m.green).sum::<f64>(),self.metrics.stalls,self.metrics.accessible_stalls,z.iter().filter(|m|m.invalid).count()),&[]));
+        }
+        rows
+    }
+    pub(crate) fn ai_items(&self,streets:&StreetEditor,query:&str,territory:bool)->Vec<Item>{
+        let q=query.trim().trim_start_matches('@').to_lowercase();
+        let mut rows=self.summary(streets);
+        rows.retain(|i|i.title.to_lowercase().contains(&q));
+        let ids=self.selected_ids(streets);
+        let mut add=|selected:bool,item:Item|{
+            if !item.title.to_lowercase().contains(&q)&&!item.body.to_lowercase().contains(&q){return}
+            if selected{
+                let mut item=item;
+                item.title=format!("Выбрано · {}",item.title);
+                rows.insert(0,item);
+            }else if rows.len()<48{rows.push(item);}
+        };
+        for(i,x)in self.districts.iter().enumerate(){
+            let measure=if x.kind.area(){area(&x.points)}else if x.kind.point(){"точка".into()}else{format!("{:.1} м",length(&x.points))};
+            let mut body=format!("{} · {}",x.legend_title(),measure);
+            if matches!(x.kind,districts::Kind::District){body.push_str(&format!(" · {}",spec(&x.spec)));}
+            add(territory&&self.district_ui.selected==Some(i),Item::new(format!("ТП {} · {}",i+1,x.name),body,&x.points));
+        }
+        for(i,z)in self.zones.iter().enumerate(){
+            add(!territory&&ids.contains(&z.id),Item::new(format!("Зона {} · {}",i+1,z.spec.caption),format!("{} · {}",area(&z.poly),spec(&z.spec)),&z.poly));
+        }
+        for(i,s)in streets.streets.iter().enumerate(){
+            let p=&s.profile;
+            let speed=p.speed_limit_kph.map_or("не задана".into(),|v|format!("{v} км/ч"));
+            add(!territory&&(ids.contains(&s.id)||streets.selected==Some(i)),Item::new(format!("Дорога {} · {}",i+1,s.name),
+                format!("Ось {:.1} м, полос {}, ширина полосы {:.2} м, скорость {}, тротуар {:.1} м",length(&s.points),p.lanes,p.lane_width,speed,p.sidewalk),&s.points));
+        }
+        for(i,s)in self.structures.iter().enumerate(){
+            let kind=match s.kind{PlanTool::Tunnel=>"Тоннель",PlanTool::Viaduct=>"Виадук",_=>"Мост"};
+            add(!territory&&ids.contains(&s.id),Item::new(format!("{kind} {}",i+1),format!("Длина {:.1} м, отметка {:.1} м",s.a.distance(s.b),s.height),&[s.a,s.b]));
+        }
+        for(i,s)in self.stops.iter().enumerate(){
+            add(!territory&&ids.contains(&s.id),Item::new(format!("Остановка {}",i+1),if s.shelter{"С павильоном"}else{"Без павильона"}.into(),&[s.p]));
+        }
+        for(i,p)in self.parking.iter().enumerate(){
+            add(!territory&&self.parking_ids.get(i).is_some_and(|id|ids.contains(id)),Item::new(format!("Парковка {}",i+1),area(p),p));
+        }
+        for b in &self.buildings{
+            let Some(id)=self.building_ids.get(&b.key) else{continue};
+            if !ids.contains(id)&&q.is_empty(){continue}
+            let mut item=Item::new(format!("Здание {id}"),format!("Этажей {}, высота {:.1} м, пятно {:.1} м²",b.count,b.height,b.footprint.unsigned_area()),&[]);
+            item.extent=b.footprint.bounding_rect().map(|r|(Vec2::new(r.min().x as f32,r.min().y as f32),Vec2::new(r.max().x as f32,r.max().y as f32)));
+            add(!territory&&ids.contains(id),item);
+        }
+        rows
+    }
+}
+#[test]
+fn project_units(){
+    assert_eq!(area(&[Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.]),"1.00 га");
+    assert_eq!(length(&[Vec2::ZERO,Vec2::new(3.,4.)]),5.);
+    assert_eq!(area(&[]),"граница не задана");
+}

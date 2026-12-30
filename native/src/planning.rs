@@ -1,3 +1,4 @@
+#[path="intelligence.rs"] mod intelligence;
 #[path="generator.rs"] mod generator;
 #[path="architecture.rs"] pub mod architecture;
 pub use generator::demo as generator_demo;

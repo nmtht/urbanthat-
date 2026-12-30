@@ -56,7 +56,8 @@ jobs:
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path ./target/release/urbanthat-native.exe).Path)
           if (!$icon) { throw 'Application icon missing' }
           $icon.Dispose()
-          & $compiler packaging/windows.iss
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & $compiler "/DUTVersion=$v.$env:UT_BUILD" packaging/windows.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
           $process = Start-Process ./dist/UrbanThat-Setup.exe -ArgumentList '/VERYSILENT','/NORESTART' -Wait -PassThru
           if ($process.ExitCode -ne 0 -or !(Test-Path "$env:LOCALAPPDATA\Programs\UrbanThat\urbanthat-native.exe")) { throw 'Installation failed' }
@@ -69,9 +70,12 @@ jobs:
           iconutil -c iconset -o "$RUNNER_TEMP/ut.iconset" packaging/ut.icns
           test -s "$RUNNER_TEMP/ut.iconset/icon_512x512@2x.png"
           cp packaging/Info.plist app/UrbanThat.app/Contents/
+          v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          plutil -replace CFBundleShortVersionString -string "$v" app/UrbanThat.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string "$UT_BUILD" app/UrbanThat.app/Contents/Info.plist
           plutil -lint app/UrbanThat.app/Contents/Info.plist
           codesign --force --sign - app/UrbanThat.app
-          pkgbuild --root app --identifier com.urbanthat.editor --version 0.1.0 --install-location /Applications dist/UrbanThat.pkg
+          pkgbuild --root app --identifier com.urbanthat.editor --version "$v.$UT_BUILD" --install-location /Applications dist/UrbanThat.pkg
       - name: Prepare in-app update
         shell: bash
         run: |

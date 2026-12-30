@@ -3,7 +3,10 @@ SetupIconFile=ut.ico
 UninstallDisplayIcon={app}\urbanthat-native.exe
 AppId=UrbanThatPreview
 AppName=Urban That Preview
-AppVersion=0.1.0
+#ifndef UTVersion
+#define UTVersion "0.14.3"
+#endif
+AppVersion={#UTVersion}
 DefaultDirName={localappdata}\Programs\UrbanThat
 PrivilegesRequired=lowest
 OutputDir=..\dist

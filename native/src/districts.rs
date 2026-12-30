@@ -261,7 +261,7 @@ enum Edit { #[default] New, Add, Cut }
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
-    kind: Kind, draw: bool, draft: Vec<Vec2>, selected: Option<usize>,
+    kind: Kind, draw: bool, draft: Vec<Vec2>, pub(super) selected: Option<usize>,
     path: String, local: bool, message: String, as_zone: bool,
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
     class:&'static str,query:String,filter_kind:usize,

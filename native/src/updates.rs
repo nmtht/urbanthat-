@@ -8,6 +8,10 @@ const BRANCH:&str="feature/13b-mobility";
 const MAC:bool=cfg!(target_os="macos");
 const NAME:&str=if MAC{"Update-macOS-ARM64"}else{"Update-Windows-X64"};
 fn version()->u64{option_env!("UT_BUILD").unwrap_or("0").parse().unwrap_or(0)}
+pub fn label()->String{
+    let n=version();
+    format!("v{} · {}",env!("CARGO_PKG_VERSION"),if n==0{"локальная".into()}else{format!("сборка №{n}")})
+}
 fn supported()->bool{cfg!(any(all(target_os="macos",target_arch="aarch64"),all(target_os="windows",target_arch="x86_64")))}
 #[derive(Clone,Debug)]
 struct Package{build:u64,id:u64,sha:String,size:u64}
@@ -100,16 +104,33 @@ fn apply(info:&Package)->Result<(),String>{
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let current=if MAC{exe.ancestors().nth(3).filter(|p|p.extension().and_then(|s|s.to_str())==Some("app")).ok_or("Откройте UrbanThat.app")?}else{exe.as_path()};
     let dir=stage(current.parent().ok_or("Каталог не найден")?,info)?;
+    #[cfg(target_os="macos")]
+    return swap_app(current,&dir);
+    #[cfg(not(target_os="macos"))]
     schedule(current,dir,std::process::id().to_string()).map(|_|())
 }
+
+// Complete the swap while errors can still be displayed. The running process
+// keeps its original executable mapping even if the user subsequently presses Cmd+Q.
+#[cfg(target_os="macos")]
+fn swap_app(current:&Path,dir:&Path)->Result<(),String>{
+    use std::{ffi::CString,os::unix::ffi::OsStrExt};
+    let backup=dir.join("Previous.app");
+    let path=|p:&Path| CString::new(p.as_os_str().as_bytes()).map_err(|e|e.to_string());
+    let a=path(current)?;
+    let b=path(&backup)?;
+    fs::rename(dir.join("UrbanThat.app"),&backup).map_err(|e|e.to_string())?;
+    // SAFETY: both C strings stay alive for the synchronous Darwin syscall.
+    if unsafe{libc::renamex_np(a.as_ptr(),b.as_ptr(),libc::RENAME_SWAP)}!=0{
+        let error=std::io::Error::last_os_error();
+        let _=fs::remove_dir_all(dir);
+        return Err(format!("Не удалось заменить приложение ({error}). Старая версия сохранена. Проверьте права на папку и UrbanThat.app либо перенесите его в ~/Applications."));
+    }
+    for file in ["package.zip","UrbanThat.zip"]{let _=fs::remove_file(dir.join(file));}
+    Ok(())
+}
+#[cfg(not(target_os="macos"))]
 fn schedule(current:&Path,dir:PathBuf,pid:String)->Result<std::process::Child,String>{
-    #[cfg(target_os="macos")]
-    let command=std::process::Command::new("/bin/sh").arg("-c").arg(r#"
-        while kill -0 "$1" 2>/dev/null; do sleep 1; done
-        /bin/mv "$2" "$3/Previous.app" || exit 1
-        /bin/mv "$3/UrbanThat.app" "$2" || { /bin/mv "$3/Previous.app" "$2"; exit 1; }
-        /bin/rm -f "$3/package.zip" "$3/UrbanThat.zip"
-    "#).arg("update").arg(pid).arg(current).arg(&dir).spawn();
     #[cfg(target_os="windows")]
     let command=ps().env("UT_PID",pid).env("UT_CURRENT",current).env("UT_DIR",&dir).arg(r#"
         $ErrorActionPreference='Stop'
@@ -155,7 +176,7 @@ impl Updates{
                     else{self.status="Установлена актуальная сборка".into();}
                 }
                 ResultMsg::Check(Err(e))|ResultMsg::Install(Err(e))=>self.status=e,
-                ResultMsg::Install(Ok(()))=>{self.ready=true;self.status="Пакет проверен. Сохраните проект и закройте редактор. Через несколько секунд можно открыть его снова.".into();}
+                ResultMsg::Install(Ok(()))=>{self.ready=true;self.status=if MAC{format!("Сборка №{} установлена. Сохраните проект, нажмите ⌘Q и откройте UrbanThat снова.",self.next.as_ref().unwrap().build)}else{"Пакет проверен. Сохраните проект и закройте редактор. Через несколько секунд можно открыть его снова.".into()};}
             }
         }
         if self.job.is_some(){ctx.request_repaint_after(Duration::from_millis(300));}
@@ -163,15 +184,15 @@ impl Updates{
         let mut visible=true;
         egui::Window::new("Обновления Urban That").open(&mut visible).resizable(false).show(ctx,|ui|{
             ui.set_max_width(360.);
-            ui.small(format!("Канал предварительных сборок · №{}",version()));
+            ui.small(format!("Канал предварительных сборок · {}",label()));
             if !supported()||version()==0{ui.label("Обновление доступно в сборках Windows x64 и macOS ARM64 из GitHub Actions.");return}
             ui.label(&self.status);
             if self.ready{return}
             if self.job.is_some(){ui.spinner();return}
             if let Some(info)=self.next.clone(){
                 ui.small("Загрузка с nightly.link. Контрольная сумма SHA-256 сверяется с GitHub. Предыдущая версия останется рядом с приложением.");
-                if ui.button("Обновить при выходе").clicked(){
-                    self.status="Загрузка и проверка пакета…".into();
+                if ui.button(if MAC{"Установить и применить при следующем запуске"}else{"Обновить при выходе"}).clicked(){
+                    self.status="Загрузка и проверка пакета… Не закрывайте редактор до подтверждения.".into();
                     self.work(move||ResultMsg::Install(apply(&info)));
                 }
             }
@@ -212,8 +233,15 @@ fn packaged_update_exchange(){
     let current=root.join(if MAC{"UrbanThat.app"}else{"urbanthat-native.exe"});
     if MAC{fs::create_dir(&current).unwrap();fs::write(current.join("before"),"old").unwrap();}
     else{fs::write(&current,"old").unwrap();}
-    let mut child=schedule(&current,dir.clone(),"2147483646".to_owned()).unwrap();
-    assert!(child.wait().unwrap().success());
+    #[cfg(target_os="macos")]
+    {
+        let handle=fs::File::open(current.join("before")).unwrap();
+        swap_app(&current,&dir).unwrap();
+        assert_eq!(handle.metadata().unwrap().len(),3);
+        assert!(std::process::Command::new("/usr/bin/codesign").args(["--verify","--deep","--strict"]).arg(&current).status().unwrap().success());
+    }
+    #[cfg(target_os="windows")]
+    assert!(schedule(&current,dir.clone(),"2147483646".to_owned()).unwrap().wait().unwrap().success());
     let saved=dir.join(if MAC{"Previous.app/before"}else{"previous.exe"});
     assert_eq!(fs::read_to_string(saved).unwrap(),"old");
     let new=if MAC{current.join("Contents/MacOS/urbanthat-native")}else{current};
