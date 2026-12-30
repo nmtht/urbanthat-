@@ -56,7 +56,9 @@ fn fetch(t:Tile,key:&str)->Result<egui::ColorImage,String>{
     Ok(img)
 }
 type Reply=(Tile,u64,Result<egui::ColorImage,String>);
+#[path="map_scene.rs"] pub mod scene;
 pub struct Base{
+    pub context:bool, pixels:HashMap<Tile,egui::ColorImage>,active:Vec<Tile>,
     source:u8,keys:[String;4],edit:[String;4], address:String, message:String,
     generation:u64,last:Instant, jobs:usize, tx:mpsc::Sender<Reply>, rx:Mutex<mpsc::Receiver<Reply>>,
     loading:Vec<Tile>, failed:HashMap<Tile,Instant>, cache:HashMap<Tile,(egui::TextureHandle,Instant)>,
@@ -68,7 +70,7 @@ impl Default for Base{
         let keys=[String::new(),String::new(),std::env::var("URBANTHAT_YANDEX_KEY").unwrap_or_default(),std::env::var("URBANTHAT_MAPTILER_KEY").unwrap_or_default()];
         Self{source:0,edit:keys.clone(),keys,address:format!("{:.7}, {:.7}",SITE[0],SITE[1]),message:String::new(),
             generation:0,last:Instant::now(),jobs:0,tx,rx:Mutex::new(rx),loading:vec![],failed:HashMap::new(),
-            cache:HashMap::new(),logo:None,visible:false,ready:0,total:0}
+            context:true,pixels:HashMap::new(),active:Vec::new(),cache:HashMap::new(),logo:None,visible:false,ready:0,total:0}
     }
 }
 impl Base{
@@ -115,13 +117,17 @@ impl Base{
         ui.separator();
     }
     pub fn draw(&mut self,p:&egui::Painter,o:Option<[f64;2]>,px:f32,project:impl Fn(Vec2)->egui::Pos2){
+        self.render(p,o,px,project,false);
+    }
+    fn render(&mut self,p:&egui::Painter,o:Option<[f64;2]>,px:f32,project:impl Fn(Vec2)->egui::Pos2,scene:bool){
+        self.active.clear();
         let now=Instant::now();
         self.visible=false;
         while let Ok((tile,gen,result))=self.rx.lock().unwrap().try_recv(){
             self.jobs=self.jobs.saturating_sub(1);self.loading.retain(|t|*t!=tile);
             if gen!=self.generation{continue}
             match result{
-                Ok(img)=>{self.cache.insert(tile,(p.ctx().load_texture(format!("map-{tile:?}"),img,egui::TextureOptions::LINEAR),now));}
+                Ok(img)=>{self.pixels.insert(tile,img.clone());self.cache.insert(tile,(p.ctx().load_texture(format!("map-{tile:?}"),img,egui::TextureOptions::LINEAR),now));}
                 Err(e)=>{self.failed.insert(tile,now);if tile.0==self.source{self.message=e;}}
             }
         }
@@ -154,13 +160,13 @@ impl Base{
             if let Some((texture,time))=self.cache.get_mut(&tile){
                 *time=now;
                 let dst=egui::Rect::from_two_pos(project(local(origin,x,y,z)),project(local(origin,x+1,y+1,z)));
-                p.image(texture.id(),dst.expand(0.35),egui::Rect::from_min_max(egui::Pos2::ZERO,egui::pos2(1.,1.)),egui::Color32::WHITE);
+                if scene{self.active.push(tile);}else{p.image(texture.id(),dst.expand(0.35),egui::Rect::from_min_max(egui::Pos2::ZERO,egui::pos2(1.,1.)),egui::Color32::WHITE);}
                 self.ready+=1;
             }else if request.is_none()&&!self.loading.contains(&tile)&&!self.failed.contains_key(&tile){request=Some(tile);}
         }
         self.visible=self.ready>0;
         if self.ready==self.total&&self.ready>0{self.message.clear();}
-        if self.ready==0&&origin==SITE{
+        if !scene&&self.ready==0&&origin==SITE{
             let center=project(Vec2::ZERO);
             p.circle_filled(center,4.,egui::Color32::from_rgb(73,78,211));
             p.text(center+egui::vec2(0.,10.),egui::Align2::CENTER_TOP,"Николаевка · Ульяновская область",egui::FontId::proportional(14.),egui::Color32::DARK_GRAY);
@@ -172,6 +178,7 @@ impl Base{
         }
         if request.is_some()||self.jobs>0{p.ctx().request_repaint_after(Duration::from_millis(70));}
         if self.cache.len()>128.max(self.total){self.cache.retain(|_,(_,t)|*t==now);}
+        self.pixels.retain(|t,_|self.cache.contains_key(t));
     }
     pub fn credit(&mut self,ctx:&egui::Context,rect:egui::Rect){
         if !self.visible{return}

@@ -261,7 +261,7 @@ enum Edit { #[default] New, Add, Cut }
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
-    kind: Kind, draw: bool, draft: Vec<Vec2>, pub(super) selected: Option<usize>,
+    kind: Kind, draw: bool, draft: Vec<Vec2>, pub(crate) selected: Option<usize>,
     path: String, local: bool, message: String, as_zone: bool,
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
     class:&'static str,query:String,filter_kind:usize,
@@ -970,4 +970,21 @@ fn sketch_stamp_cut_and_style_roundtrip(){
     assert!(list[1].graphic.hatch);assert_eq!(list[1].note,"Сквер.md");
     assert!(valid(&ellipse(Vec2::ZERO,Vec2::splat(35.))));
     assert!(valid(&smooth(&items[0].points,true)));
+}
+
+impl Planning{
+ pub fn qa(&mut self){
+    for (id,a,b) in [("school",-900.,-220.),("station",0.,-675.),("sub",1090.,320.),("rail",0.,0.),("water",0.,0.)]{
+        let class=catalog::LIST.iter().find(|x|x.id==id).unwrap();
+        let kind=if class.line{Linear}else{Facility};
+        let pts=match id{
+            "rail"=>vec![Vec2::new(-2000.,900.),Vec2::new(0.,900.),Vec2::new(590.,1280.),Vec2::new(1700.,1280.)],
+            "water"=>vec![Vec2::new(-2000.,-1110.),Vec2::new(-660.,-1110.),Vec2::new(120.,-1410.),Vec2::new(2000.,-1410.)],
+            _=>vec![Vec2::new(a,b)]
+        };
+        let mut x=Feature::new(kind,pts,class.title.into());
+        class.assign(&mut x);self.districts.push(x);
+    }
+    self.district_ui.selected=Some(3);
+ }
 }

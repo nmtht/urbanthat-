@@ -6,7 +6,7 @@
   <key>CFBundleIdentifier</key><string>com.urbanthat.editor</string>
   <key>CFBundleName</key><string>Urban That</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>0.14.3</string>
+  <key>CFBundleShortVersionString</key><string>0.14.4</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

@@ -261,6 +261,7 @@ impl Atlas {
         overlays: &[egui::Rect],
     ) {
         if !self.map() {
+            if !import.publishing { self.base.scene(ctx,import.origin,orbit.target.xz(),orbit.distance); }
             if import.link.attached() {
                 self.transition.show(ctx, self.browser.geometry_pending());
             } else {
@@ -607,7 +608,7 @@ impl Atlas {
         if self.desk==Desk::Territory && plan.district_ui.open && plan.district_ui.wash>0{
             paint.rect_filled(clip,0.,egui::Color32::from_white_alpha((plan.district_ui.wash as f32*2.55) as u8));
         }
-        if self.desk==Desk::Territory || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){plan.draw_districts(&paint,project,px);}
+        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){plan.draw_districts(&paint,project,px);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();
