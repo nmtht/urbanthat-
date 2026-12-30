@@ -16,6 +16,7 @@ const MAX_TURNS: usize = 40;
 
 #[derive(Default)]
 struct Thread {
+    actions: geography::Actions,
     picker: bool,
     search_focus: bool,
     query: String,
@@ -71,7 +72,8 @@ impl Thread {
             }
         };
         let prompt = self.draft.trim().to_owned();
-        let body = match p.conversation(self.context(), &self.with_project(&prompt)) {
+        let input=format!("Ты консультант UrbanThat. Сам ты не меняешь проект и не загружаешь карту. Не утверждай, что выполнил действие. В меню «Действия» пользователь может проверить и добавить границу OSM, получить контекст в радиусе 1 км и добавить отдельные объекты. Через @ можно приложить показатели и заметки. Анализируй только представленные данные.\n{}",self.with_project(&prompt));
+        let body = match p.conversation(self.context(), &input) {
             Ok(b) => b,
             Err(e) => {
                 self.error = Some(e);
@@ -336,7 +338,9 @@ fn history(ui: &mut Ui, t: &mut Thread, id: &str, h: f32, vault: &mut Vault) {
         .show(ui, |ui| {
             ui.set_min_height(44.);
             if t.turns.is_empty() && t.pending.is_none() && t.error.is_none() {
-                ui.label("Введите вопрос. Для новой строки нажмите Shift + Enter.");
+                ui.label(
+                    "Откройте «Действия» для работы с OSM или добавьте данные проекта через @.",
+                );
             }
             for (idx, (q, a)) in t.turns.iter().enumerate() {
                 message(ui, "Вы", q, true);
@@ -414,7 +418,8 @@ impl settings::Panel {
         project: u64,
         hotkey: bool,
         paste: &mut paste::Paste<'_>,
-        plan: &crate::planning::Planning,
+        plan: &mut crate::planning::Planning,
+        origin: Option<[f64; 2]>,
         streets: &crate::StreetEditor,
         orbit: &mut crate::Orbit,
         territory: bool,
@@ -481,7 +486,19 @@ impl settings::Panel {
                         let id = chat.selected.clone();
                         let profile = self.store.items.iter().find(|p| p.id == id);
                         let t = chat.threads.entry(id.clone()).or_default();
-                        if t.pending.is_none() {
+                        if t.pending.is_none() && t.actions.open {
+                            if let Some(item) = t.actions.ui(
+                                ui,
+                                origin,
+                                orbit,
+                                plan,
+                                t.data.len() + t.sources.len() < 8,
+                            ) {
+                                t.data.push(item);
+                                chat.focus = true;
+                            }
+                        }
+                        if t.pending.is_none() && !t.actions.open {
                             context_ui(
                                 ui,
                                 t,
@@ -493,7 +510,7 @@ impl settings::Panel {
                                 vault,
                             );
                         }
-                        if chat.expanded && !t.picker {
+                        if chat.expanded && !t.picker && !t.actions.open {
                             history(ui, t, &id, (free.height() * 0.43).clamp(55., 345.), vault);
                         }
                         let mut switch = None;
@@ -514,8 +531,24 @@ impl settings::Panel {
                                 .on_hover_text("Добавить данные проекта или найти на карте")
                                 .clicked()
                             {
+                                t.actions.open = false;
                                 t.picker = !t.picker;
                                 t.search_focus = t.picker;
+                            }
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    Button::new(if width < 530. {
+                                        "⋯"
+                                    } else {
+                                        "Действия"
+                                    }),
+                                )
+                                .on_hover_text("Что я умею · границы и контекст OSM")
+                                .clicked()
+                            {
+                                t.actions.open = !t.actions.open;
+                                t.picker = false;
                             }
                             let entry = Id::new(("ai_text", project, &id, t.generation));
                             let had = ctx.memory(|m| m.has_focus(entry));
@@ -535,7 +568,9 @@ impl settings::Panel {
                             } else {
                                 width.min(630.) * 0.23
                             };
-                            let text_w = (width - model_w - 172.).max(60.);
+                            let text_w =
+                                (width - model_w - (if width < 530. { 203. } else { 249. }))
+                                    .max(60.);
                             ui.allocate_ui_with_layout(
                                 vec2(text_w, 30.),
                                 Layout::top_down(Align::Min),
@@ -569,6 +604,7 @@ impl settings::Panel {
                                                 && t.draft.ends_with('@')
                                             {
                                                 t.draft.pop();
+                                                t.actions.open = false;
                                                 t.picker = true;
                                                 t.search_focus = true;
                                             }
@@ -655,7 +691,14 @@ impl settings::Panel {
                             }
                         });
                         if submit && !busy && !t.draft.trim().is_empty() {
-                            if let Some(p) = profile {
+                            if t.actions.route(&t.draft) {
+                                t.picker = false;
+                                t.error = None;
+                                t.draft.clear();
+                                t.generation += 1;
+                                chat.expanded = false;
+                            } else if let Some(p) = profile {
+                                t.actions.open = false;
                                 t.picker = false;
                                 t.send(&self.store, p);
                                 chat.expanded = true;
