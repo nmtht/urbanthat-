@@ -1,0 +1,30 @@
+name: Check area import
+on:
+  push:
+    branches: [qa/14e2-import]
+permissions:
+  contents: read
+env:
+  UT_BUILD: '76'
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-x11-0 libxkbcommon-dev libxi-dev libx11-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: rustfmt --edition 2021 src/ai/geography.rs src/ai/chat.rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatted
+          path: |
+            native/src/ai/geography.rs
+            native/src/ai/geography/area.rs
+            native/src/ai/chat.rs
+      - run: 'cargo test --locked ai:: -- --nocapture'
