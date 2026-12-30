@@ -79,12 +79,7 @@ fn polygon(p:&egui::Painter,points:&[egui::Pos2],ink:Ink){
         if sign<0.{ring.reverse();}
         p.add(egui::Shape::convex_polygon(ring,ink,Stroke::NONE));return
     }
-    let xy:Vec<_>=points.iter().flat_map(|q|[q.x as f64,q.y as f64]).collect();
-    if let Ok(ids)=earcutr::earcut(&xy,&[],2){
-        for t in ids.chunks_exact(3){
-            p.add(egui::Shape::convex_polygon(vec![points[t[0]],points[t[1]],points[t[2]]],ink,Stroke::NONE));
-        }
-    }
+    crate::planning::districts::fill_ring(p,points,ink);
 }
 impl Drawing{
     pub(super) fn camera(&self)->Option<(Vec2,Vec2,f32)>{

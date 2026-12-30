@@ -237,6 +237,24 @@ fn svg(album: &Album, index: usize, views: &Book, report: &mut String) -> Result
                     }
                 }
             }
+            // Territory fills are triangulated, untextured meshes. Emit a single
+            // vector path to keep adjacent triangles seamless and preserve opacity.
+            Shape::Mesh(mesh) if mesh.texture_id==TextureId::default() => {
+                if let Some(first)=mesh.vertices.first(){
+                    let ink=first.color;
+                    if mesh.vertices.iter().any(|v|v.color!=ink)||!mesh.is_valid(){return Err("Проверьте заливку на листе".into())}
+                    write!(out,"<path fill='{}' fill-opacity='{}' d='",rgb(ink),ink.a() as f32/255.).unwrap();
+                    for t in mesh.indices.chunks_exact(3){
+                        let point=|i:usize|mesh.vertices[t[i] as usize].pos;
+                        let (a,b,c)=(point(0),point(1),point(2));
+                        write!(out,"M {} {} L {} {} {} {} Z ",a.x,a.y,b.x,b.y,c.x,c.y).unwrap();
+                    }
+                    out.push_str("'/>");
+                }
+            }
+            Shape::Circle(c)=>{
+                write!(out,"<circle cx='{}' cy='{}' r='{}' fill='{}' fill-opacity='{}' stroke='{}' stroke-width='{}' stroke-opacity='{}'/>",c.center.x,c.center.y,c.radius,rgb(c.fill),c.fill.a() as f32/255.,rgb(c.stroke.color),c.stroke.width,c.stroke.color.a() as f32/255.).unwrap();
+            }
             Shape::Mesh(mesh) => {
                 let img = images.get(&mesh.texture_id).ok_or("Изображение не зарегистрировано")?;
                 let r = mesh.calc_bounds();
@@ -694,6 +712,7 @@ mod atlas_test{
         }}
         scene.roads.push((vec![Vec2::new(-40.,60.),Vec2::new(260.,60.)],12.,0));
         scene.stops.push(Vec2::new(120.,60.));
+        scene.districts.push(crate::planning::districts::Feature::new(crate::planning::districts::Kind::Park,vec![Vec2::new(0.,0.),Vec2::new(50.,0.),Vec2::new(35.,15.),Vec2::new(45.,45.),Vec2::new(0.,45.)],"Парк".into()));
         scene.summary.push("12 зданий".into());
         scene.summary.push("1 остановка".into());
         scene.summary.push("1 компонента".into());
@@ -714,4 +733,11 @@ mod atlas_test{
         assert!(fs::read_to_string(dir.join("sheet-002.svg")).unwrap().contains("<polygon"));
         if std::env::var_os("UT_QA_ATLAS").is_none(){fs::remove_dir_all(dir).unwrap();}
     }
+}
+
+pub(super) fn proof(a:&Album){
+    let dir=std::path::Path::new("samples");
+    let settings=Settings{pdf:true,svg:false,png:false,dpi:72,selected:a.pages.iter().map(|p|p.id).collect(),folder:dir.to_string_lossy().into_owned()};
+    settings.write(a,&Book::default(),dir).unwrap();
+    println!("PILOT pages {}",a.pages.len());
 }
