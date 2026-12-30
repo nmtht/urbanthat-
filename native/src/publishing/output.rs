@@ -715,3 +715,10 @@ mod atlas_test{
         if std::env::var_os("UT_QA_ATLAS").is_none(){fs::remove_dir_all(dir).unwrap();}
     }
 }
+
+pub(super) fn proof(a:&Album){
+    let dir=std::path::Path::new("samples");
+    let settings=Settings{pdf:true,svg:false,png:false,dpi:72,selected:a.pages.iter().map(|p|p.id).collect(),folder:dir.to_string_lossy().into_owned()};
+    settings.write(a,&Book::default(),dir).unwrap();
+    println!("PILOT pages {}",a.pages.len());
+}

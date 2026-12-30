@@ -216,6 +216,7 @@ pub(super) struct Draft {
     selected: Vec<Sheet>,
     picks: HashMap<Sheet, Option<u64>>,
     skip: bool,
+    master:bool,checks:Vec<String>,omit_checks:bool,
     manual_only:bool,
     omit_analysis:bool,
     scene:Option<auto::Scene>,
@@ -228,6 +229,19 @@ pub(super) enum Result {
     Create(Album),
 }
 impl Draft {
+    pub(super) fn plan(scene:auto::Scene,kind:usize,paper:usize,report:Option<Vec<String>>)->Self{
+        let (title,mut selected)=match kind{
+            1=>("Мастер-план · краткий альбом",vec![Cover,Master,Perspective,Metrics]),
+            2=>("Стратегия территории",vec![Cover,Context,Zones,Green,Roads,Transit,Master,Metrics]),
+            _=>("Мастер-план территории",vec![Cover,Context,Site,Master,Zones,Roads,Transit,Green,Massing,Perspective,Metrics])
+        };
+        let mut d=Self{master:true,path:Path::Library,name:title.into(),scene:Some(scene),skip:true,paper:Some(paper.min(4)),checks:report.unwrap_or_default(),..Default::default()};
+        selected.retain(|&s|s==Cover||d.generated(s).is_some());
+        d.selected=selected;d
+    }
+    fn check_pages(&self)->usize{
+        if self.omit_checks||self.path==Path::Blank||self.manual_only||!self.scenario.is_empty(){0}else{self.checks.len().div_ceil(14)}
+    }
     fn list(&self) -> &[Sheet] {
         match self.path {
             Path::Preset => PRESETS[self.preset].1,
@@ -255,6 +269,7 @@ impl Draft {
                 }
             }
         }
+        if self.master&&self.scenario.is_empty()&&!self.manual_only{return found}
         // Reserve explicitly named frames before considering workspace fallbacks.
         for exact in [true, false] {
             for &s in self.list() {
@@ -323,7 +338,9 @@ impl Draft {
                 };
                 p.frame = links.get(&s).copied();
                 if let Some(kind)=self.generated(s).filter(|_|p.frame.is_none()){
-                    p.drawing=Some(self.scene.as_ref().unwrap().drawing(kind));
+                    let scene=self.scene.as_ref().unwrap();
+                    p.drawing=Some(scene.drawing(kind));
+                    if self.master{p.fixed_scope=Some(scene.boundary.clone());}
                 }else if s == Metrics {
                     p.facts = Facts::read(m)
                 }
@@ -338,10 +355,16 @@ impl Draft {
                 let mut p=Page::new();
                 let (_,w,h)=ISO[self.paper.unwrap_or(3)];
                 (p.w,p.h)=if self.portrait{(w,h)}else{(h,w)};
-                p.title=scene.analysis.clone();
+                p.title=scene.analysis.clone();if self.master{p.fixed_scope=Some(scene.boundary.clone());}
                 p.drawing=Some(scene.drawing(auto::Kind::Analysis));
                 album.pages.push(p);
             }
+        }
+        for (i,chunk) in self.checks.chunks(14).take(self.check_pages()).enumerate(){
+            let mut page=Page::new();let (_,w,h)=ISO[self.paper.unwrap_or(3)];
+            (page.w,page.h)=if self.portrait{(w,h)}else{(h,w)};
+            page.title=format!("Предварительная проверка · {} / {}",i+1,self.check_pages());
+            page.review=chunk.to_vec();album.pages.push(page);
         }
         (!album.pages.is_empty()).then_some(album)
     }
@@ -435,7 +458,11 @@ impl Draft {
             ui.checkbox(&mut self.manual_only,"Только сохранённые виды");
             let analysis=!self.manual_only&&self.scenario.is_empty()&&self.scene.as_ref().is_some_and(|s|!s.overlay.is_empty());
             if analysis{ui.checkbox(&mut self.omit_analysis,"Без последнего транспортного расчёта");}
-            let extra=usize::from(analysis&&!self.omit_analysis);
+            if self.master&&self.scenario.is_empty()&&!self.manual_only{
+                if self.checks.is_empty(){ui.small("Для листов проверки нужен актуальный анализ той же территории.");}
+                else{ui.checkbox(&mut self.omit_checks,"Без листов пространственной и нормативной проверки");}
+            }
+            let extra=usize::from(analysis&&!self.omit_analysis)+self.check_pages();
             let missing=list.iter().filter(|s|self.generated(**s).is_none()&&match s{Cover=>false,Metrics=>m.zones.is_empty(),_=>!links.contains_key(s)}).count();
             ui.small("При отсутствии вида используется геометрия проекта. Именованные сценарии используют сохранённые виды.");
             ui.small("Планы по границе или всей геометрии. Виды 3D из детализированной сцены.");
@@ -444,13 +471,14 @@ impl Draft {
                 ui.strong(format!("Готово {} · отсутствует {}",list.len()+extra-missing,missing));
                 ui.checkbox(&mut self.skip,"Пропустить пустые листы");
                 let n=list.len()+extra-if self.skip{missing}else{0};
-                if ui.add_enabled(n>0,egui::Button::new(format!("Создать альбом · {n}"))).clicked(){
+                if ctx.input(|i|i.key_pressed(egui::Key::F3))||ui.add_enabled(n>0,egui::Button::new(format!("Создать альбом · {n}"))).clicked(){
                     if let Some(a)=self.build(&frames,m){result=Result::Create(a);}
                 }
             });
             if missing>0&&!self.skip{ui.small("На пустых листах останутся только заголовки.");}
             ui.separator();
             egui::ScrollArea::vertical().show(ui,|ui|{
+                if self.check_pages()>0{ui.strong(format!("В конце альбома · предварительная проверка · листов {}",self.check_pages()));}
                 if list.is_empty(){ui.label("Выберите листы из библиотеки.");}
                 for (i,&s) in list.iter().enumerate(){
                     ui.horizontal_wrapped(|ui|{
@@ -573,4 +601,17 @@ fn atlas_without_saved_views(){
     assert!(album.pages.iter().skip(1).all(|p|p.drawing.is_some()));
     assert_eq!(album.pages.last().unwrap().title,"Доступность");
     assert!(album.pages.iter().any(|p|p.title=="Перспектива"));
+}
+
+#[test]
+fn scoped_master_draft_uses_available_layers_and_paginates(){
+    let mut scene=auto::Scene::default();
+    scene.boundary=vec![crate::Vec2::ZERO,crate::Vec2::X*200.,crate::Vec2::Y*200.];
+    let d=Draft::plan(scene,0,2,Some(vec!["Проверка".into();17]));
+    let a=d.build(&[],&PlanMetrics::default()).unwrap();
+    assert_eq!(a.pages.iter().filter(|p|!p.review.is_empty()).count(),2);
+    assert_eq!(a.pages.last().unwrap().review.len(),3);
+    assert!(a.pages.iter().any(|p|p.title=="Мастер-план"&&p.fixed_scope.is_some()));
+    assert!(a.pages.iter().all(|p|p.title!="Общественный транспорт"&&p.format()=="A2"));
+    assert!(Library(vec![a]).validate().is_ok());
 }
