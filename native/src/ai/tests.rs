@@ -163,3 +163,17 @@ fn payment_is_not_overload() {
         assert!(status_message(code).contains(&code.to_string()));
     }
 }
+
+#[test]
+fn flash_and_empty_response_diagnostics(){
+    let mut p=Profile::new(DeepSeek);
+    p.model="deepseek-v4-flash".into();
+    assert_eq!(p.payload("test").unwrap().1["thinking"]["type"],"disabled");
+    p.provider=Router;
+    assert!(p.payload("test").unwrap().1.get("thinking").is_none());
+    for (reason,label) in [("length","Лимит"),("stop","рассуждение"),("content_filter","фильтром")] {
+        let v=json!({"choices":[{"finish_reason":reason,"message":{"content":"","reasoning_content":"private"}}]});
+        let e=extract(DeepSeek,&v).unwrap_err();
+        assert!(e.contains(label)&&!e.contains("private"));
+    }
+}
