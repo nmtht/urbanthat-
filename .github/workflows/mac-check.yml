@@ -1,0 +1,102 @@
+name: Mac package check
+on:
+  push:
+    branches: [qa/14f-mac]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stability-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UT_BUILD: '78'
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo +stable check --locked
+      - run: cargo +stable test --locked
+      - run: cargo +stable clippy --locked --all-targets
+      - name: Report formatting debt across the native editor
+        continue-on-error: true
+        run: cargo +stable fmt --all -- --check > formatting.diff
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatting-${{ runner.os }}
+          path: native/formatting.diff
+      - run: cargo +stable build --release --locked
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path ./target/release/urbanthat-native.exe).Path)
+          if (!$icon) { throw 'Application icon missing' }
+          $icon.Dispose()
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & $compiler "/DUTVersion=$v.$env:UT_BUILD" packaging/windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          $process = Start-Process ./dist/UrbanThat-Setup.exe -ArgumentList '/VERYSILENT','/NORESTART' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$env:LOCALAPPDATA\Programs\UrbanThat\urbanthat-native.exe")) { throw 'Installation failed' }
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist app/UrbanThat.app/Contents/MacOS app/UrbanThat.app/Contents/Resources
+          cp target/release/urbanthat-native app/UrbanThat.app/Contents/MacOS/
+          cp README.md app/UrbanThat.app/Contents/Resources/
+          cp packaging/ut.icns app/UrbanThat.app/Contents/Resources/
+          iconutil -c iconset -o "$RUNNER_TEMP/ut.iconset" packaging/ut.icns
+          test -s "$RUNNER_TEMP/ut.iconset/icon_512x512@2x.png"
+          cp packaging/Info.plist app/UrbanThat.app/Contents/
+          v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          plutil -replace CFBundleShortVersionString -string "$v" app/UrbanThat.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string "$UT_BUILD" app/UrbanThat.app/Contents/Info.plist
+          plutil -lint app/UrbanThat.app/Contents/Info.plist
+          codesign --force --sign - app/UrbanThat.app
+          pkgbuild --root app --identifier com.urbanthat.editor --version "$v.$UT_BUILD" --install-location /Applications dist/UrbanThat.pkg
+      - name: Prepare in-app update
+        shell: bash
+        run: |
+          mkdir -p update
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            /usr/bin/ditto -c -k --keepParent app/UrbanThat.app update/UrbanThat.zip
+            /usr/bin/ditto -x -k update/UrbanThat.zip verify
+            codesign --verify --deep --strict verify/UrbanThat.app
+          else
+            cp target/release/urbanthat-native.exe update/
+          fi
+      - name: Test checksum, exchange and backup in a temporary directory
+        shell: pwsh
+        run: |
+          Compress-Archive -Path update/* -DestinationPath test-update.zip
+          $env:UT_VERIFY_UPDATE = (Get-FileHash test-update.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          cargo +stable test --locked packaged_update_exchange
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Update-${{ runner.os }}-${{ runner.arch }}
+          path: native/update/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UrbanThat-${{ runner.os }}-${{ runner.arch }}
+          path: native/dist/
+          if-no-files-found: error
