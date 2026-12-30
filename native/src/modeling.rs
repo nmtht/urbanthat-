@@ -790,6 +790,9 @@ impl Proposal {
 }
 #[derive(Default)]
 pub(crate) struct Composer {
+    stamp:Option<u64>,
+    site:Option<masterplan::Site>,
+    layout:bool,
     pub open: bool,
     waiting: Option<Seed>,
     proposal: Option<Proposal>,
@@ -850,6 +853,7 @@ impl Composer {
     }
     pub fn cancel(&mut self) {
         self.waiting = None;
+        self.stamp=None;self.site=None;self.layout=false;
         self.proposal = None;
         self.status.clear();
     }
@@ -862,20 +866,27 @@ impl Composer {
         territory: bool,
         origin: Option<[f64; 2]>,
     ) -> String {
-        self.cancel();
+        let site=self.site.take();self.cancel();self.site=site;
         self.open = true;
         let seed = Seed {
             anchor: orbit.target.xz(),
             selection: selection(p, s, territory),
             origin,
         };
-        let result = seed.prompt(q);
+        let result = self.site.as_ref().map_or_else(||seed.prompt(q),|site|site.prompt(q));
+        self.stamp=Some(agent::stamp(p));
         self.waiting = Some(seed);
         result
     }
     pub fn receive(&mut self, text: &str, p: &Planning, s: &StreetEditor) -> Check<String> {
-        let seed = self.waiting.take().ok_or("Запрос завершён")?;
-        let batch = parse(text)?;
+        let mut seed = self.waiting.take().ok_or("Запрос завершён")?;
+        if self.stamp.is_some_and(|v|v!=agent::stamp(p)){return Err("Изменилась модель. Сформируйте эскиз заново.")}
+        let batch=if let Some(site)=self.site.take(){
+            let (anchor,raw,explanation)=site.response(text)?;
+            self.layout=true;seed.anchor=anchor;
+            self.status=explanation;
+            parse(&raw)?
+        }else{parse(text)?};
         let items = prepare(&batch, &seed, p, s)?;
         let result = format!(
             "Эскиз · {}. Для изменения проекта требуется применение.",
@@ -886,8 +897,12 @@ impl Composer {
                 .join(", ")
         );
         self.proposal = Some(Proposal { seed, batch, items });
-        Ok(result)
+        Ok(if self.status.is_empty(){result}else{format!("{} · {result}",self.status)})
     }
+    pub fn instruct(&mut self,site:masterplan::Site,p:&Planning){
+        self.cancel();self.open=true;self.site=Some(site);self.stamp=Some(agent::stamp(p));
+    }
+    pub fn expired_site(&self,p:&Planning)->bool{self.site.is_some()&&self.stamp!=Some(agent::stamp(p))}
     pub fn overlay(&self, ctx: &egui::Context, orbit: &Orbit) {
         if !self.open {
             return;
@@ -963,6 +978,25 @@ impl Composer {
                         });
                 });
             });
+            if prop.target().is_none(){
+                let mut length=0_f32;
+                let (mut zones,mut parks,mut lots)=(0_f64,0_f64,0_f64);
+                for i in &prop.items{
+                    match &i.change{
+                        Change::Road(st)=>length+=st.points.windows(2).map(|w|w[0].distance(w[1])).sum::<f32>(),
+                        Change::Zone(z)=>zones+=poly(&z.poly).unsigned_area(),
+                        Change::Feature(d) if d.kind==Kind::Park=>parks+=poly(&d.points).unsigned_area(),
+                        Change::Parking(v,_)=>lots+=poly(v).unsigned_area(),
+                        _=>{}
+                    }
+                }
+                let mut additions=vec![];
+                if length>0.{additions.push(format!("улицы +{length:.0} м"));}
+                if zones>0.{additions.push(format!("кварталы +{:.2} га",zones/10000.));}
+                if parks>0.{additions.push(format!("парки +{:.2} га",parks/10000.));}
+                if lots>0.{additions.push(format!("парковки +{lots:.0} м²"));}
+                if !additions.is_empty(){ui.small(format!("Сумма по эскизу · {}",additions.join(" · ")));}
+            }
             let (mut apply, mut discard) = (false, false);
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Показать на плане").clicked() {
@@ -973,12 +1007,18 @@ impl Composer {
                     orbit.target.x = center.x;
                     orbit.target.z = center.y + orbit.distance * 0.12;
                 }
-                apply = ui.button("Применить").clicked();
+                apply = ui.button("Применить").clicked()||ui.ctx().input(|i|i.key_pressed(egui::Key::F9));
                 discard = ui.button("Отклонить").clicked();
             });
             if apply {
+                if !audit::ready(p,s)||self.stamp.is_some_and(|v|v!=agent::stamp(p)){self.status="Модель изменилась или выполняется пересчёт. Обновите эскиз.".into();return}
+                let previous=p.district_ui.selected;
                 match prop.commit(p, s, origin, territory) {
                     Ok(()) => {
+                        if self.layout{
+                            p.district_ui.selected=previous;
+                            p.selected=None;s.selected=None;self.layout=false;
+                        }
                         self.status = format!(
                             "Применено операций · {}. Для отмены — «Отменить» в верхней панели.",
                             prop.items.len()
@@ -991,6 +1031,9 @@ impl Composer {
                 self.cancel();
                 self.status = "Эскиз отклонён. Проект не изменён.".into();
             }
+        } else if self.site.is_some(){
+            ui.label("Мастер-план · подбор с ИИ");
+            ui.small("Укажите приоритеты. Модель получит размеры площадки, предел высоты, задание и выбранные вложения. После ответа проверьте эскиз.");
         } else {
             let target =
                 selection(p, s, territory).map_or_else(|| "Нет выделения".to_string(), |x| x.label);
@@ -1115,4 +1158,21 @@ fn edit_keeps_building_identity_and_rejects_stale_geometry() {
     assert_eq!(p.building_ids[&key],id);
     assert!(next.commit(&mut p,&mut s,None,false).is_err());
     p.snapshot().validate().unwrap();
+}
+
+pub(crate) fn selected(p:&Planning,s:&StreetEditor,territory:bool)->Option<(String,Vec<Vec2>,Vec<u8>)>{
+    let x=selection(p,s,territory)?;Some((format!("{} · {}",x.label,x.dimensions),x.pts,x.stamp))
+}
+impl Composer{
+    pub(crate) fn mark_layout(&mut self){self.layout=true;}
+    pub(crate) fn stage(&mut self,raw:&str,label:&str,p:&Planning,s:&StreetEditor,anchor:Vec2,territory:bool,origin:Option<[f64;2]>)->Check<()>{
+        if self.preview()||self.pending(){return Err("Завершите предыдущий эскиз.")}
+        if !audit::ready(p,s){return Err("Идёт пересчёт модели.")}
+        let seed=Seed{anchor,selection:selection(p,s,territory),origin};
+        let batch=parse(raw)?;
+        let items=prepare(&batch,&seed,p,s)?;
+        self.layout=false;self.site=None;self.proposal=Some(Proposal{seed,batch,items});self.stamp=Some(agent::stamp(p));self.open=true;
+        self.status=format!("{label} · изменения ещё не внесены.");
+        Ok(())
+    }
 }
