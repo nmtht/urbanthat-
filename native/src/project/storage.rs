@@ -5,6 +5,8 @@ pub(super) const LIMIT: usize = 256 * 1024 * 1024;
 
 pub(super) fn load(path: &Path) -> Result<(ProjectData, Vec<u8>), String> {
     use std::io::Read;
+    if atlas_path(path){return Err(ATLAS_OPEN_HINT.into())}
+    if path.is_dir(){return Err("Выбрана папка. Укажите файл проекта .urbanthat.".into())}
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))

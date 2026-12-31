@@ -78,6 +78,14 @@ impl ProjectSession{
     }
     fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;}
 }
+const ATLAS_OPEN_HINT:&str="Пакет .utproject — папка автономного атласа. Откройте: Территориальное планирование → ГИС → Автономный атлас → Открыть пакет.";
+fn open_path(input:&str)->&str{
+    let input=input.trim();
+    input.strip_prefix('"').and_then(|v|v.strip_suffix('"')).or_else(||input.strip_prefix('\'').and_then(|v|v.strip_suffix('\''))).unwrap_or(input)
+}
+fn atlas_path(path:&Path)->bool{
+    path.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("utproject"))||path.is_dir()&&path.join("manifest.json").is_file()
+}
 pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
     if !p.open{if p.history_open{p.history_ui(ctx);}return}
     let mut open=p.open;let mut close=false;
@@ -110,8 +118,16 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
             }
             ui.label("Файл проекта (.urbanthat)");
             ui.add(egui::TextEdit::singleline(&mut p.dialog_path).desired_width(470.));
-            ui.small(&p.message);
-            ui.horizontal(|ui|{if ui.button(if p.dialog_action==ProjectAction::Save{"Сохранить"}else{"Открыть"}).clicked(){p.pending_path=Some(p.dialog_path.trim().to_owned());p.request=Some(p.dialog_action);close=true;}if ui.button("Отмена").clicked(){p.cancel();close=true;}});
+            let is_atlas=p.dialog_action==ProjectAction::Open&&atlas_path(Path::new(open_path(&p.dialog_path)));
+            if p.dialog_action==ProjectAction::Open{ui.small("Открывает сохранённый файл .urbanthat. Для папки .utproject используйте ГИС.");}
+            if is_atlas{ui.colored_label(ui.visuals().warn_fg_color,ATLAS_OPEN_HINT);}else{ui.small(&p.message);}
+            ui.horizontal(|ui|{
+                if ui.add_enabled(!is_atlas,egui::Button::new(if p.dialog_action==ProjectAction::Save{"Сохранить"}else{"Открыть"})).clicked(){
+                    let path=if p.dialog_action==ProjectAction::Save{p.dialog_path.trim()}else{open_path(&p.dialog_path)};
+                    p.pending_path=Some(path.to_owned());p.request=Some(p.dialog_action);close=true;
+                }
+                if ui.button("Отмена").clicked(){p.cancel();close=true;}
+            });
         }
     });if !open{p.cancel();}else{p.open=!close;}
 }
@@ -243,6 +259,12 @@ fn cached_snapshot_detects_terrain_and_model_edits() {
     assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
     import.terrain=TerrainProject::demo();
     assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
+}
+#[test]fn atlas_is_not_a_native_project_file(){
+    assert!(atlas_path(Path::new(open_path(r#""C:\Maps\Nikolaevsky.utproject""#))));
+    assert!(atlas_path(Path::new(open_path(" '/tmp/Atlas.UTPROJECT' "))));
+    assert!(!atlas_path(Path::new(open_path("project.urbanthat"))));
+    assert!(storage::load(Path::new("missing.utproject")).err().unwrap().contains("Автономный атлас"));
 }
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
 #[test]fn mcp_batch_is_one_history_change(){
