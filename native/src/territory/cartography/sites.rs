@@ -51,7 +51,7 @@ impl Object {
         }
         let tag = |k: &str| self.attrs.get(k).map(String::as_str);
         let hw = tag("highway");
-        let profile = Profile {
+        let mut profile = Profile {
             road_class: RoadClass::from_highway(hw),
             direction: Direction::from_osm(
                 tag("oneway"),
@@ -66,6 +66,15 @@ impl Object {
                 .filter(|x| (1..=200).contains(x)),
             ..default()
         };
+        use crate::object_source::{transport_way,TransportWay};
+        if hw.is_some()||tag("railway").is_some()||tag("public_transport").is_some(){
+            match transport_way(hw,tag("railway"),tag("public_transport")){
+                TransportWay::Object=>return None,
+                TransportWay::Path(cycle)=>profile=crate::object_source::nonmotor_profile(cycle,tag("width").and_then(|v|v.parse().ok()).unwrap_or(2.)),
+                TransportWay::Track(rail)=>profile=Profile{rail,lanes:0,sidewalk:0.,lamps:false,..Default::default()},
+                TransportWay::Road=>{},
+            }
+        }
         let layer = tag("layer")
             .and_then(|s| s.parse().ok())
             .unwrap_or_else(|| {

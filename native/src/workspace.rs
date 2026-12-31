@@ -109,14 +109,20 @@ impl Planning {
         }
     }
     pub fn browse(&mut self, ui: &mut egui::Ui, d: Desk, streets: &StreetEditor) {
+        let filtered=if d==Architecture {
+            ui.add(egui::TextEdit::singleline(&mut self.building_query).hint_text("Найти по названию, ID или источнику"));
+            let q=self.building_query.trim().to_lowercase();
+            self.buildings.iter().enumerate().filter(|(_,b)|q.is_empty()||format!("{:06x}",b.key&0xffffff).contains(&q)||self.building_ids.get(&b.key).is_some_and(|id|id.to_string().contains(&q))||b.source.as_ref().is_some_and(|s|s.reference.to_lowercase().contains(&q)||s.attributes.get("name").is_some_and(|n|n.to_lowercase().contains(&q)))).map(|(i,_)|i).collect::<Vec<_>>()
+        }else{vec![]};
         let count = match d {
-            Architecture => self.buildings.len(),
+            Architecture => filtered.len(),
             Zones => self.zones.len(),
             Streets => streets.streets.len()+self.structures.len(),
             _ => return,
         };
         if count == 0 {
             ui.label(match d {
+                Architecture if !self.building_query.trim().is_empty()=>"Нет зданий по запросу.",
                 Architecture => "Начертите независимое здание или импортируйте существующие.",
                 Streets => "Начертите улицу для настройки профиля.",
                 _ => "Начертите зону для генерации квартала.",
@@ -131,12 +137,12 @@ impl Planning {
                 for i in range {
                     let (p, label) = match d {
                         Architecture => {
-                            let b = &self.buildings[i];
+                            let b = &self.buildings[filtered[i]];
                             (
                                 Pick::Building(b.key),
                                 format!(
-                                    "{} {:06x} / этажей {}",
-                                    if b.imported { "Существующие" } else { "Здание" },
+                                    "{} {:06x} / модель: {} эт.",
+                                    b.source.as_ref().and_then(|s|s.attributes.get("name")).map(String::as_str).filter(|n|!n.is_empty()).unwrap_or(if b.imported { "Существующая архитектура" } else { "Проектное здание" }),
                                     b.key & 0xffffff,
                                     b.count
                                 ),

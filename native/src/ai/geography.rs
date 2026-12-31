@@ -491,7 +491,7 @@ impl Actions {
                             ui.horizontal_wrapped(|ui|{
                                 let exists=plan.districts.iter().any(|d|d.details==x.details);
                                 if ui.add_enabled(!exists,egui::Button::new(if exists{"В проекте"}else{"+ На карту"})).clicked(){
-                                    let mut x=x.clone();x.id=new_id();plan.districts.push(x);plan.dirty=true;
+                                    let mut added=x.clone();added.id=new_id();plan.districts.push(added);plan.dirty=true;
                                     plan.district_ui.selected=Some(plan.districts.len()-1);
                                     self.status=format!("Добавлено · {}",x.name);
                                 }

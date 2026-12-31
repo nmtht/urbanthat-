@@ -783,7 +783,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if plan.tool!=PlanTool::None{
                 if matches!(plan.tool,PlanTool::Select|PlanTool::Vertex){plan.road_terrain(ui,&mut state,&mut streets);
                     plan.portal_report(ui,&state,&streets);}
-                inspector_ui(ui,&mut plan,&mut streets,desk);return}
+                inspector_ui(ui,&mut plan,&mut streets,desk,&mut orbit,&state);return}
             let selected=if matches!(streets.tool,Tool::Select|Tool::Vertex){streets.selected}else{None};
             if streets.tool==Tool::Ramp {
                 ui.heading("Наземный съезд");
@@ -884,7 +884,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
         match result{
             Err(e)=>state.status=format!("Ошибка импорта — {e}"),
             Ok((lat,lon,data))=>{
-                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut imported_buildings=Vec::new();
+                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut imported_buildings=Vec::new();let mut imported_features=Vec::new();
 
 
 
@@ -899,18 +899,29 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                         let (h,basis)=if let Some(h)=number("height"){(h,"OSM height")}else if let Some(n)=number("building:levels"){(n*3.2,"OSM building:levels × model 3.2 m")}else{(3.2,"Схематический объём; фактическая высота и этажность неизвестны")};source.height_basis=basis.into();
                         if prism(&poly,h.clamp(2.,300.)).is_some(){imported_buildings.push((poly,h.clamp(2.,300.),source));buildings+=1;}
                     }else if let Some(kind)=tags.get("highway").or_else(||tags.get("railway")){
+                        let role=crate::object_source::transport_way(tags.get("highway").map(String::as_str),tags.get("railway").map(String::as_str),tags.get("public_transport").map(String::as_str));
+                        if role==crate::object_source::TransportWay::Object{
+                            use crate::planning::districts::{Feature,Kind};
+                            let closed=poly.first()==poly.last()&&poly.len()>3;
+                            if closed{poly.pop();}poly.dedup();
+                            let k=if closed{Kind::TransportArea}else{Kind::TransportLine};
+                            let mut f=Feature::new(k,poly.clone(),tags.get("name").cloned().unwrap_or_else(||kind.clone()));f.source=Some(source.clone());
+                            if !f.valid()&&closed{let mut line=poly;line.push(line[0]);f=Feature::new(Kind::TransportLine,line,tags.get("name").cloned().unwrap_or_else(||kind.clone()));f.source=Some(source);}
+                            if f.valid(){imported_features.push(f);}continue
+                        }
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
                         if poly.len()<2{continue} let road_class = RoadClass::from_highway(tags.get("highway").map(String::as_str));
                         let direction = Direction::from_osm(tags.get("oneway").map(String::as_str), tags.get("junction").is_some_and(|tag| tag == "roundabout") || kind == "motorway");
                         let speed_limit_kph = tags.get("maxspeed").and_then(|value| parse_speed_limit(value));
-                        let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{source:Some(source),id:new_id(),points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{road_class,direction,speed_limit_kph,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
+                        let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{source:Some(source),id:new_id(),points:poly,profile:match role{crate::object_source::TransportWay::Track(rail)=>Profile{rail,lanes:0,sidewalk:0.,lamps:false,..default()},crate::object_source::TransportWay::Path(cycle)=>crate::object_source::nonmotor_profile(cycle,tags.get("width").and_then(|v|v.parse().ok()).unwrap_or(2.)),_=>Profile{road_class,direction,speed_limit_kph,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
                         roads+=1;
                     }
                 }
-                if buildings+roads>0{
+                if buildings+roads+imported_features.len()>0{
                     for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();buildings=0;for (ring,height,source) in imported_buildings{if plan.import_native_building(ring,height,Some(source)).is_some(){buildings+=1;}}
+                    let thematic=imported_features.len();plan.districts=imported_features;
                     state.origin=Some([lat,lon]);orbit.target=Vec3::ZERO;orbit.distance=650.;
-                    state.status=format!("Загружено зданий {buildings}, дорог {roads}");
+                    state.status=format!("Загружено зданий {buildings}, коридоров {roads}, транспортных объектов {thematic}");
                 }else{state.status="Нет подходящей геометрии OSM. Сцена сохранена.".into();}
             }
         }
