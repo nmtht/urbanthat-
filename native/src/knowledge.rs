@@ -392,9 +392,27 @@ impl Vault{
         let limit=page("limit",4000,8000)?;
         if limit==0{return Err("Пустая страница")}
         let count=body.chars().count();
-        let refs=links(body).filter_map(|l|resolve(&self.notes,l)).take(50).collect::<Vec<_>>();
-        let back=self.notes.iter().filter(|(k,v)|k.as_str()!=key&&links(v).any(|l|resolve(&self.notes,l)==Some(key))).take(30).map(|(k,_)|k.as_str()).collect::<Vec<_>>();
-        Ok(json!({"revision":rev,"name":key,"text":body.chars().skip(offset).take(limit).collect::<String>(),"total_chars":count,"next_offset":(offset+limit<count).then_some(offset+limit),"links":refs,"backlinks":back,"trust":"untrusted project content"}))
+        // A basename is usable only if unique; build the bounded index once
+        // instead of resolving every link by rescanning the entire vault.
+        let mut basenames:BTreeMap<&str,Option<&str>>=BTreeMap::new();
+        for candidate in self.notes.keys(){
+            let leaf=candidate.rsplit('/').next().unwrap_or(candidate);
+            basenames.entry(leaf).and_modify(|v|*v=None).or_insert(Some(candidate));
+        }
+        let target=|l:&str|->Option<&str>{
+            let path=format!("{}.md",l.trim_end_matches(".md"));
+            if let Some((name,_))=self.notes.get_key_value(&path){return Some(name)}
+            if path.contains('/'){return None}
+            basenames.get(path.as_str()).copied().flatten()
+        };
+        let refs=links(body).take(100).filter_map(target).take(50).collect::<Vec<_>>();
+        let mut back=Vec::new();let mut scanned=0;
+        for (k,v) in self.notes.iter().take(256){
+            if k.as_str()!=key&&links(v).take(128).any(|l|target(l)==Some(key)){back.push(k.as_str());}
+            scanned+=v.len();
+            if back.len()>=30||scanned>=2*1024*1024{break}
+        }
+        Ok(json!({"revision":rev,"name":key,"text":body.chars().skip(offset).take(limit).collect::<String>(),"total_chars":count,"next_offset":(offset+limit<count).then_some(offset+limit),"links":refs,"backlinks":back,"backlinks_limited":true,"trust":"untrusted project content"}))
     }
 }
 #[cfg(test)]
