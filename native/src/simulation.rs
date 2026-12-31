@@ -9,6 +9,7 @@ use std::{
 };
 use urbanthat_sim as sim;
 mod residents;
+mod traffic;
 pub(crate) fn resident_place_candidate(d: &planning::districts::Feature) -> bool {
     residents::place_candidate(d)
 }
@@ -788,6 +789,8 @@ pub(crate) struct Panel {
     prior: Option<Config>,
     residents_tab: bool,
     residents: residents::Panel,
+    traffic_tab: bool,
+    traffic: traffic::Panel,
 }
 impl Panel {
     fn poll(&mut self, ctx: &egui::Context, key: (u64, u64, u64)) {
@@ -839,10 +842,49 @@ impl Panel {
         if std::env::args().any(|a| a == "--residents-ui-smoke") {
             self.residents_tab = true;
         }
+        if std::env::args().any(|a| a == "--traffic-ui-smoke") {
+            self.traffic_tab = true;
+            self.residents_tab = false;
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.residents_tab, false, "Доступность · S0–S2");
-            ui.selectable_value(&mut self.residents_tab, true, "Жители · S3");
+            if ui
+                .selectable_label(
+                    !self.residents_tab && !self.traffic_tab,
+                    "Доступность · S0–S2",
+                )
+                .clicked()
+            {
+                self.residents_tab = false;
+                self.traffic_tab = false;
+            }
+            if ui
+                .selectable_label(self.residents_tab, "Жители · S3")
+                .clicked()
+            {
+                self.residents_tab = true;
+                self.traffic_tab = false;
+            }
+            if ui
+                .selectable_label(self.traffic_tab, "Транспорт · S4")
+                .clicked()
+            {
+                self.residents_tab = false;
+                self.traffic_tab = true;
+            }
         });
+        if self.traffic_tab {
+            self.traffic.show(
+                ui,
+                plan,
+                streets,
+                (project, streets.revision, plan.residents_stamp()),
+                orbit,
+                parent,
+                self.residents.settings(),
+            );
+            return;
+        }
+
         if self.residents_tab {
             self.residents.show(
                 ui,
@@ -1094,6 +1136,11 @@ impl Panel {
         key: (u64, u64, u64),
         plan: &Planning,
     ) {
+        if self.traffic_tab {
+            self.traffic
+                .draw(ctx, orbit, (key.0, key.1, plan.residents_stamp()));
+            return;
+        }
         if self.residents_tab {
             self.residents
                 .draw(ctx, orbit, (key.0, key.1, plan.residents_stamp()));
@@ -1449,6 +1496,14 @@ fn fixture_input() -> Input {
         places,
         district: true,
     }
+}
+pub(crate) fn traffic_check(input: Input) -> Result<serde_json::Value, String> {
+    traffic::check(input)
+}
+pub(crate) fn traffic_fixture_check() -> Result<serde_json::Value, String> {
+    let mut r = traffic::check(fixture_input())?;
+    r["fixture"] = serde_json::json!("synthetic_grid_not_actual_geography");
+    Ok(r)
 }
 pub(crate) fn residents_check(input: Input) -> Result<serde_json::Value, String> {
     residents::check(input)

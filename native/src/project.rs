@@ -144,6 +144,15 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     Ok(serde_json::json!({"model":summary,"streets":roads,"load_ms":load_ms,"rebuild_ms":rebuild_ms,"edit_rebuild_ms":edit_ms,"picked_architecture":true,"edit_roundtrip":true,"storage_save_reopen":true,"undo_redo":true,"source_preserved":true,"legal_diagnostic":legal.map(|e|serde_json::json!({"checks":e.report,"visibility_and_geometry_reopened":true,"undo_redo":true}))}))
 }
 /// Same scenario adapter as the native Simulation workspace; no writes to the model.
+pub(crate) fn check_traffic_project(path:&Path)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
+    let (data,_)=storage::load(path)?;
+    let (mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    data.apply(&mut streets,&mut plan,&mut env,&mut import);
+    let mut result=crate::simulation::traffic_check(plan.residents_input(&streets))?;
+    if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Исходный файл изменился".into())}
+    result["source_unchanged"]=serde_json::json!(true);Ok(result)
+}
 pub(crate) fn check_residents_project(path:&Path)->Result<serde_json::Value,String>{
     let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
     let (data,_)=storage::load(path)?;

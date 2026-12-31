@@ -6,8 +6,8 @@ const BASIS: &str = "Все жители, семьи, цели, места ра�
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-struct Settings {
-    population: r::Config,
+pub(super) struct Settings {
+    pub(super) population: r::Config,
     source: Config,
     work_capacity: u32,
     school_capacity: u32,
@@ -243,6 +243,26 @@ fn closures(id: u64) -> BTreeSet<u64> {
 fn run(input: Input, s: Settings) -> Result<Snapshot, String> {
     run_timed(input, s, &mut [0; 4])
 }
+pub(super) fn traffic_demand(
+    input: &Input,
+    s: &Settings,
+) -> Result<(sim::Baseline, Vec<sim::Place>, r::Report), String> {
+    let (baseline, _, _, _, _) = pilot(input, &s.source)?;
+    let destinations = candidate_destinations(input, &baseline, s)?;
+    let report = r::run(&baseline, &destinations, &s.population, &BTreeSet::new())?;
+    report.validate()?;
+    let mut places = baseline
+        .origins
+        .iter()
+        .map(|o| o.place.clone())
+        .chain(destinations.iter().map(|d| d.place.clone()))
+        .collect::<Vec<_>>();
+    places.sort_by_key(|p| p.id);
+    if places.windows(2).any(|w| w[0].id == w[1].id) {
+        return Err("S4: duplicate place ID".into());
+    }
+    Ok((baseline, places, report))
+}
 fn run_timed(input: Input, s: Settings, timings: &mut [u128; 4]) -> Result<Snapshot, String> {
     let adapter_t = std::time::Instant::now();
     let (baseline, target, _, mut notes, _) = pilot(&input, &s.source)?;
@@ -412,6 +432,9 @@ pub(super) struct Panel {
     smoke_frames: u8,
 }
 impl Panel {
+    pub(super) fn settings(&self) -> Settings {
+        self.settings.clone()
+    }
     fn start(&mut self, input: Input, key: Key, settings: Settings, expected: Option<String>) {
         let (tx, rx) = mpsc::channel();
         self.job = Some((key, Mutex::new(rx)));
