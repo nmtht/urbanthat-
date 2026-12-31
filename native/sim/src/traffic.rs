@@ -4,7 +4,8 @@ use super::residents::Trip;
 use super::*;
 use std::collections::VecDeque;
 pub mod transit;
-pub const VERSION: &str = "s4/1";
+pub const VERSION: &str = "s4/2";
+pub const REPLAY_SEGMENT_LIMIT: usize = 500_000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -21,6 +22,7 @@ pub struct Config {
     pub storage_cycle_per_km: u32,
     pub sample_every_minutes: u32,
     pub max_samples: u32,
+    pub replay_units: u32,
     pub provenance: Vec<Provenance>,
 }
 impl Default for Config {
@@ -28,7 +30,7 @@ impl Default for Config {
         Self{step_seconds:5,assignment_passes:1,horizon_minutes:1560,connector_m:1500,car_occupancy:2,
     car_capacity_per_hour:600,walk_capacity_per_hour:1200,cycle_capacity_per_hour:900,
     storage_car_per_km:100,storage_walk_per_km:1000,storage_cycle_per_km:300,
-    sample_every_minutes:15,max_samples:2000,provenance:vec![Provenance{source:"S4 hypothetical link capacities".into(),vintage:"scenario, not measured".into(),basis:"Per-directed-link modal throughput/storage, identical OD and departure passenger pooling, no calibrated traffic capacities or real occupancy.".into(),conditional:true}]}
+    sample_every_minutes:15,max_samples:2000,replay_units:1200,provenance:vec![Provenance{source:"S4 hypothetical link capacities".into(),vintage:"scenario, not measured".into(),basis:"Per-directed-link modal throughput/storage, identical OD and departure passenger pooling, no calibrated traffic capacities or real occupancy.".into(),conditional:true}]}
     }
 }
 impl Config {
@@ -40,7 +42,8 @@ impl Config {
                 && (1..=5000).contains(&self.connector_m)
                 && (1..=8).contains(&self.car_occupancy)
                 && (1..=1440).contains(&self.sample_every_minutes)
-                && self.max_samples <= 100_000,
+                && self.max_samples <= 100_000
+                && self.replay_units <= 10_000,
             "invalid S4 config",
         )?;
         check(
@@ -175,6 +178,391 @@ pub struct Report {
     pub link_times: Vec<LinkTime>,
     pub link_times_truncated: bool,
     pub prior_assignment: Option<AssignmentSummary>,
+    #[serde(default)]
+    pub replay: ReplayTrace,
+}
+/// Replay is a visualization of actual mesoscopic events, not microscopic trajectories.
+/// Every recorded unit retains its ID/mode for the entire simulated day.
+/// Connector states are abstract: the road model does not locate a real path there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplayState {
+    Approach,
+    SourceWaiting,
+    Link,
+    Egress,
+    Completed,
+    Unreachable,
+    Cancelled,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplaySpan {
+    pub start_tick: u32,
+    pub end_tick: u32,
+    pub state: ReplayState,
+    pub edge_id: Option<u64>,
+    pub ready_tick: Option<u32>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayUnit {
+    pub id: u64,
+    pub mode: Mode,
+    pub people: u32,
+    pub from_place: u64,
+    pub to_place: u64,
+    pub depart_tick: u32,
+    pub spans: Vec<ReplaySpan>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayMarker {
+    pub id: u64,
+    pub mode: Mode,
+    pub people: u32,
+    pub from_place: u64,
+    pub to_place: u64,
+    pub state: ReplayState,
+    pub edge_id: Option<u64>,
+    pub progress_permille: u32,
+    pub queued: bool,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayTrace {
+    pub step_seconds: u32,
+    pub horizon_tick: u32,
+    pub eligible_units: u32,
+    pub selected_units: u32,
+    pub omitted_units: u32,
+    pub segment_limit: usize,
+    pub segments_total: usize,
+    pub units: Vec<ReplayUnit>,
+}
+impl ReplayTrace {
+    /// Fractional tick selects actual occupied link, with progress only up to
+    /// its recorded ready tick. Queued markers stay at the true directed exit.
+    /// No marker exists before a sampled unit's actual requested departure.
+    pub fn at(&self, tick: f64) -> Vec<ReplayMarker> {
+        if !tick.is_finite() {
+            return vec![];
+        }
+        let t = tick.clamp(0., f64::from(self.horizon_tick));
+        self.units
+            .iter()
+            .filter_map(|u| {
+                let i = u.spans.partition_point(|s| f64::from(s.end_tick) <= t);
+                let s = u.spans.get(i)?;
+                if t < f64::from(s.start_tick) {
+                    return None;
+                }
+                let (progress_permille, queued) = match s.state {
+                    ReplayState::Link => {
+                        let ready = s.ready_tick?;
+                        let phase = ((t - f64::from(s.start_tick))
+                            / f64::from(ready.saturating_sub(s.start_tick).max(1)))
+                        .clamp(0., 1.);
+                        ((phase * 1000.).floor() as u32, t >= f64::from(ready))
+                    }
+                    ReplayState::SourceWaiting => (0, true),
+                    _ => (0, false),
+                };
+                Some(ReplayMarker {
+                    id: u.id,
+                    mode: u.mode,
+                    people: u.people,
+                    from_place: u.from_place,
+                    to_place: u.to_place,
+                    state: s.state,
+                    edge_id: s.edge_id,
+                    progress_permille,
+                    queued,
+                })
+            })
+            .collect()
+    }
+}
+impl ReplayTrace {
+    fn validate(
+        &self,
+        config: &Config,
+        totals: &Metrics,
+        links: &[LinkSummary],
+    ) -> Result<(), String> {
+        check(
+            self.step_seconds == config.step_seconds
+                && self.horizon_tick == config.horizon_minutes * 60 / config.step_seconds
+                && self.segment_limit == REPLAY_SEGMENT_LIMIT
+                && self.segments_total <= self.segment_limit
+                && self.eligible_units as u64 <= totals.attempted_units
+                && self.selected_units <= config.replay_units
+                && self.selected_units as usize == self.units.len()
+                && self.selected_units.checked_add(self.omitted_units) == Some(self.eligible_units)
+                && self.units.windows(2).all(|w| w[0].id < w[1].id),
+            "invalid replay LOD bounds",
+        )?;
+        let map = links
+            .iter()
+            .map(|l| ((l.edge_id, l.mode), l))
+            .collect::<BTreeMap<_, _>>();
+        let mut observed = BTreeMap::<(u64, Mode), (u64, u64)>::new();
+        let mut count = 0usize;
+        let mut final_people = [0u64; 5];
+        let mut final_units = [0u64; 5];
+        for u in &self.units {
+            check(
+                u.id > 0
+                    && u.id <= totals.attempted_units
+                    && u.people > 0
+                    && u.people
+                        <= if u.mode == Mode::Car {
+                            config.car_occupancy
+                        } else {
+                            1
+                        }
+                    && u.from_place > 0
+                    && u.to_place > 0
+                    && u.depart_tick <= self.horizon_tick
+                    && u.spans
+                        .first()
+                        .is_some_and(|s| s.start_tick == u.depart_tick)
+                    && u.spans
+                        .last()
+                        .is_some_and(|s| s.end_tick == self.horizon_tick + 1),
+                "invalid replay unit",
+            )?;
+            for (i, s) in u.spans.iter().enumerate() {
+                count = count.checked_add(1).ok_or("replay span overflow")?;
+                check(
+                    count <= REPLAY_SEGMENT_LIMIT
+                        && s.start_tick < s.end_tick
+                        && s.end_tick <= self.horizon_tick + 1,
+                    "invalid replay span time",
+                )?;
+                let link = if let Some(id) = s.edge_id {
+                    Some(*map.get(&(id, u.mode)).ok_or("unknown replay link")?)
+                } else {
+                    None
+                };
+                let terminal = matches!(
+                    s.state,
+                    ReplayState::Completed | ReplayState::Unreachable | ReplayState::Cancelled
+                );
+                check(
+                    if s.state == ReplayState::Link {
+                        link.is_some()
+                            && s.ready_tick.is_some_and(|r| {
+                                r > s.start_tick
+                                    && (s.end_tick == self.horizon_tick + 1 || r <= s.end_tick)
+                            })
+                    } else if s.state == ReplayState::SourceWaiting {
+                        link.is_some() && s.ready_tick.is_none()
+                    } else {
+                        link.is_none() && s.ready_tick.is_none()
+                    },
+                    "invalid replay link/state",
+                )?;
+                if s.state == ReplayState::Link {
+                    let entry = observed.entry((s.edge_id.unwrap(), u.mode)).or_default();
+                    entry.0 += 1;
+                    if s.end_tick <= self.horizon_tick {
+                        entry.1 += 1;
+                    }
+                }
+                if let Some(next) = u.spans.get(i + 1) {
+                    check(
+                        !terminal && s.end_tick == next.start_tick,
+                        "replay span discontinuity",
+                    )?;
+                    let allowed = match s.state {
+                        ReplayState::Approach => matches!(
+                            next.state,
+                            ReplayState::SourceWaiting
+                                | ReplayState::Link
+                                | ReplayState::Egress
+                                | ReplayState::Completed
+                        ),
+                        ReplayState::SourceWaiting => {
+                            next.state == ReplayState::Link && s.edge_id == next.edge_id
+                        }
+                        ReplayState::Link => match next.state {
+                            ReplayState::Link => link
+                                .zip(next.edge_id.and_then(|id| map.get(&(id, u.mode)).copied()))
+                                .is_some_and(|(a, b)| a.to == b.from),
+                            ReplayState::Egress | ReplayState::Completed => true,
+                            _ => false,
+                        },
+                        ReplayState::Egress => next.state == ReplayState::Completed,
+                        _ => false,
+                    };
+                    check(allowed, "invalid replay state transition")?;
+                }
+            }
+            let s = u.spans.last().unwrap();
+            let cat = match s.state {
+                ReplayState::Completed => 0,
+                ReplayState::SourceWaiting => 1,
+                ReplayState::Link if s.ready_tick.unwrap() <= self.horizon_tick => 1,
+                ReplayState::Approach | ReplayState::Egress | ReplayState::Link => 2,
+                ReplayState::Unreachable => 3,
+                ReplayState::Cancelled => 4,
+            };
+            final_people[cat] += u64::from(u.people);
+            final_units[cat] += 1;
+        }
+        check(
+            count == self.segments_total
+                && observed.iter().all(|(key, (entry, exit))| {
+                    map.get(key)
+                        .is_some_and(|l| *entry <= l.entered_units && *exit <= l.exited_units)
+                }),
+            "replay link conservation",
+        )?;
+        check(
+            final_people
+                .into_iter()
+                .zip([
+                    totals.completed_people,
+                    totals.queued_people,
+                    totals.in_path_people,
+                    totals.unreachable_people,
+                    totals.cancelled_people,
+                ])
+                .all(|(n, max)| n <= max)
+                && final_units
+                    .into_iter()
+                    .zip([
+                        totals.completed_units,
+                        totals.queued_units,
+                        totals.in_path_units,
+                        totals.unreachable_units,
+                        totals.cancelled_units,
+                    ])
+                    .all(|(n, max)| n <= max),
+            "replay horizon conservation",
+        )
+    }
+}
+struct Recorder {
+    trace: ReplayTrace,
+    slots: Vec<Option<usize>>,
+    open: Vec<Option<ReplaySpan>>,
+}
+fn replay_hash(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e3779b97f4a7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+impl Recorder {
+    fn new(
+        units: &[Unit],
+        places: &[(u64, u64)],
+        step_seconds: u32,
+        horizon_tick: u32,
+        limit: u32,
+    ) -> Self {
+        let mut eligible = units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.depart <= horizon_tick)
+            .map(|(i, u)| (replay_hash(u.id), i))
+            .collect::<Vec<_>>();
+        let eligible_units = eligible.len() as u32;
+        eligible.sort_unstable();
+        let mut trace = ReplayTrace {
+            step_seconds,
+            horizon_tick,
+            eligible_units,
+            selected_units: 0,
+            omitted_units: eligible_units,
+            segment_limit: REPLAY_SEGMENT_LIMIT,
+            segments_total: 0,
+            units: vec![],
+        };
+        let mut total_budget = 0usize;
+        let mut slots = vec![None; units.len()];
+        // Reserve an upper bound for each whole trace before recording (one
+        // span per actual route edge plus approach/source/egress/terminal).
+        // Never cut a trace mid-journey or manufacture missing positions.
+        for (_, i) in eligible {
+            if trace.units.len() >= limit as usize {
+                break;
+            }
+            let u = &units[i];
+            let budget = u
+                .route
+                .as_ref()
+                .map_or(1, |r| r.edges.len().saturating_add(4));
+            if total_budget.saturating_add(budget) > REPLAY_SEGMENT_LIMIT {
+                continue;
+            }
+            total_budget += budget;
+            slots[i] = Some(trace.units.len());
+            trace.units.push(ReplayUnit {
+                id: u.id,
+                mode: u.mode,
+                people: u.people,
+                from_place: places[i].0,
+                to_place: places[i].1,
+                depart_tick: u.depart,
+                spans: vec![],
+            });
+        }
+        trace.selected_units = trace.units.len() as u32;
+        trace.omitted_units = eligible_units - trace.selected_units;
+        let open = vec![None; trace.units.len()];
+        let mut r = Self { trace, slots, open };
+        for (i, u) in units.iter().enumerate() {
+            if r.slots[i].is_none() {
+                continue;
+            }
+            let state = match u.state {
+                State::Before => ReplayState::Approach,
+                State::Unreachable => ReplayState::Unreachable,
+                State::Cancelled => ReplayState::Cancelled,
+                _ => unreachable!(),
+            };
+            r.transition(i, u.depart, state, None, None);
+        }
+        r
+    }
+    fn transition(
+        &mut self,
+        idx: usize,
+        t: u32,
+        state: ReplayState,
+        edge_id: Option<u64>,
+        ready_tick: Option<u32>,
+    ) {
+        let Some(slot) = self.slots[idx] else {
+            return;
+        };
+        if let Some(mut old) = self.open[slot].take() {
+            old.end_tick = t;
+            if old.end_tick > old.start_tick {
+                self.trace.units[slot].spans.push(old);
+                self.trace.segments_total += 1;
+            }
+        }
+        self.open[slot] = Some(ReplaySpan {
+            start_tick: t,
+            end_tick: t,
+            state,
+            edge_id,
+            ready_tick,
+        });
+    }
+    fn finish(mut self) -> ReplayTrace {
+        let end = self.trace.horizon_tick + 1;
+        for (slot, open) in self.open.into_iter().enumerate() {
+            if let Some(mut span) = open {
+                span.end_tick = end;
+                if span.end_tick > span.start_tick {
+                    self.trace.units[slot].spans.push(span);
+                    self.trace.segments_total += 1;
+                }
+            }
+        }
+        self.trace.units.sort_by_key(|u| u.id);
+        self.trace
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -424,6 +812,7 @@ pub fn run(
         closed,
         overrides,
         &BTreeMap::new(),
+        config.assignment_passes == 1,
     )?;
     if config.assignment_passes == 1 {
         return Ok(first);
@@ -440,7 +829,9 @@ pub fn run(
             (ms > 0).then_some(((l.edge_id, l.mode), ms.min(7_200_000)))
         })
         .collect::<BTreeMap<_, _>>();
-    let mut report = run_pass(graph, places, legs, config, closed, overrides, &penalties)?;
+    let mut report = run_pass(
+        graph, places, legs, config, closed, overrides, &penalties, true,
+    )?;
     report.prior_assignment = Some(AssignmentSummary {
         totals: first.totals,
         links: first.links,
@@ -456,6 +847,7 @@ fn run_pass(
     closed: &BTreeSet<u64>,
     overrides: &[LinkOverride],
     penalties: &BTreeMap<(u64, Mode), u64>,
+    record_replay: bool,
 ) -> Result<Report, String> {
     graph.validate()?;
     config.validate()?;
@@ -575,6 +967,7 @@ fn run_pass(
     }
     let horizon = config.horizon_minutes * 60 / config.step_seconds;
     let mut units = Vec::new();
+    let mut unit_places = Vec::new();
     let mut weighted = graph.clone();
     for e in &mut weighted.edges {
         for mode in Mode::ALL {
@@ -693,11 +1086,24 @@ fn run_pass(
                 release.entry(at).or_default().push(idx);
             }
             units.push(u);
+            unit_places.push((from, to));
         }
     }
     drop(router);
     drop(cache);
     drop(paths);
+    let mut recorder = Recorder::new(
+        &units,
+        &unit_places,
+        config.step_seconds,
+        horizon,
+        if record_replay {
+            config.replay_units
+        } else {
+            0
+        },
+    );
+    drop(unit_places);
     let mut active = BTreeSet::<usize>::new();
     let mut waiting = BTreeMap::<usize, VecDeque<usize>>::new();
     let mut timeline = vec![];
@@ -718,6 +1124,7 @@ fn run_pass(
         if let Some(done) = finish.remove(&t) {
             for idx in done {
                 complete(&mut units, idx, t);
+                recorder.transition(idx, t, ReplayState::Completed, None, None);
             }
         }
         // Only occupied links are visited. Fixed stable link order and strict FIFO.
@@ -761,12 +1168,21 @@ fn run_pass(
                     if let Some(n) = next {
                         units[idx].next += 1;
                         enter(&mut units, &mut links, &mut active, idx, n, t);
+                        recorder.transition(
+                            idx,
+                            t,
+                            ReplayState::Link,
+                            Some(links[n].as_ref().unwrap().summary.edge_id),
+                            Some(units[idx].ready),
+                        );
                     } else {
                         let egress = path.egress;
                         units[idx].state = State::After;
                         if egress == 0 {
                             complete(&mut units, idx, t);
+                            recorder.transition(idx, t, ReplayState::Completed, None, None);
                         } else {
+                            recorder.transition(idx, t, ReplayState::Egress, None, None);
                             finish
                                 .entry(t.saturating_add(egress))
                                 .or_default()
@@ -788,11 +1204,20 @@ fn run_pass(
                     u.state = State::Waiting;
                     u.ready = t;
                     waiting.entry(key(e, u.mode)).or_default().push_back(idx);
+                    recorder.transition(
+                        idx,
+                        t,
+                        ReplayState::SourceWaiting,
+                        Some(graph.edges[e].id),
+                        None,
+                    );
                 } else {
                     u.state = State::After;
                     if p.egress == 0 {
                         complete(&mut units, idx, t);
+                        recorder.transition(idx, t, ReplayState::Completed, None, None);
                     } else {
+                        recorder.transition(idx, t, ReplayState::Egress, None, None);
                         finish
                             .entry(t.saturating_add(p.egress))
                             .or_default()
@@ -810,6 +1235,13 @@ fn run_pass(
                     links[k].as_mut().unwrap().summary.wait_ticks_sum +=
                         u64::from(t.saturating_sub(units[idx].ready));
                     enter(&mut units, &mut links, &mut active, idx, k, t);
+                    recorder.transition(
+                        idx,
+                        t,
+                        ReplayState::Link,
+                        Some(links[k].as_ref().unwrap().summary.edge_id),
+                        Some(units[idx].ready),
+                    );
                 }
             }
             !q.is_empty()
@@ -944,7 +1376,8 @@ fn run_pass(
         "Preassigned directed paths (S1 free flow, or one optional second static pass with previous modeled mean link wait penalties capped at two hours), nearest ground anchor and 4 km/h connector; closure route search respects turn bans. No equilibrium guarantee, en-route rerouting, lane changes, microscopic trajectories, intersections/signals or cross-mode capacity interaction. Opposing directions are independent links, no shared one-lane passing conflict or inferred lane counts.".into(),
         "FIFO finite storage/throughput per directed modal link. Free flow rounded up per link to tick; delay relative to this discrete free flow, not observed congestion. Entries storage-limited, discharge uses fractional token credit; deterministic link order resolves same-tick ties.".into(),
         "The active day is open-loop: departures fixed from S3; late arrivals do not regenerate diaries. Queue/in-path at horizon retained, never silently teleported. Hourly departures are requested departures, including unreachable, not measured vehicles passing a counter. Link-time snapshots include active and source-waiting links; in-link occupancy and pending source units separate; missing rows idle unless truncated. Transit pilot separate and not congestion-coupled.".into(),
-    ],totals,by_mode,colocated_people:colocated,links:output_links,timeline,samples,hourly:hourly.into_iter().map(|((hour,mode),(departed_people,completed_people))|HourSummary{hour,mode,departed_people,completed_people}).collect(),link_times,link_times_truncated:truncated,prior_assignment:None};
+        "Replay is a fixed deterministic LOD sample of whole simulated units, not a traffic count. Only actual link entry/ready/exit events interpolate along directed graph arcs; queues stay at link exits; approach/egress connectors are abstract. No independently shuffled or invented trajectories.".into(),
+    ],totals,by_mode,colocated_people:colocated,links:output_links,timeline,samples,hourly:hourly.into_iter().map(|((hour,mode),(departed_people,completed_people))|HourSummary{hour,mode,departed_people,completed_people}).collect(),link_times,link_times_truncated:truncated,prior_assignment:None,replay:recorder.finish()};
     report.validate_inner()?;
     Ok(report)
 }
@@ -1013,6 +1446,8 @@ impl Report {
     }
     fn validate_inner(&self) -> Result<(), String> {
         self.config.validate()?;
+        self.replay
+            .validate(&self.config, &self.totals, &self.links)?;
         check(
             self.version == VERSION
                 && self.totals.validate()
@@ -1170,6 +1605,197 @@ mod tests {
             sample_every_minutes: 1,
             ..Default::default()
         }
+    }
+    #[test]
+    fn replay_whole_unit_budget_bound() {
+        // Huge synthetic path only exercises reservation, not transport.
+        // Two 250000-edge trajectories would exceed the 500000-span cap.
+        let route = Arc::new(Path {
+            edges: vec![0; 250_000],
+            approach: 0,
+            egress: 0,
+            free_ticks: 250_000,
+        });
+        let units = (1..=3)
+            .map(|id| Unit {
+                id,
+                mode: Mode::Walk,
+                people: 1,
+                depart: 0,
+                route: Some(route.clone()),
+                state: State::Before,
+                next: 0,
+                entered: 0,
+                ready: 0,
+                done: 0,
+            })
+            .collect::<Vec<_>>();
+        let t = Recorder::new(&units, &[(1, 2); 3], 1, 600, 3).finish();
+        assert_eq!(t.eligible_units, 3);
+        assert_eq!(t.selected_units, 1);
+        assert_eq!(t.omitted_units, 2);
+        assert_eq!(t.units[0].spans.len(), 1);
+        assert_eq!(t.units[0].spans[0].end_tick, 601);
+        assert!(t.segments_total <= REPLAY_SEGMENT_LIMIT);
+    }
+    #[test]
+    fn replay_actual_spans_progress_queue_and_conservation() {
+        let g = graph();
+        let places = vec![p(1, 0), p(2, 100_000), p(3, 200_000)];
+        let legs = vec![
+            trip(1, 1, 3, Mode::Car, 0),
+            trip(2, 1, 2, Mode::Car, 1),
+            trip(3, 1, 2, Mode::Walk, 0),
+        ];
+        let c = Config {
+            horizon_minutes: 5,
+            replay_units: 100,
+            ..config()
+        };
+        let o = [
+            LinkOverride {
+                edge_id: 1,
+                mode: Mode::Car,
+                capacity_per_hour: Some(600),
+                storage_units: Some(1),
+            },
+            LinkOverride {
+                edge_id: 2,
+                mode: Mode::Car,
+                capacity_per_hour: Some(0),
+                storage_units: Some(0),
+            },
+        ];
+        let r = run(&g, &places, &legs, &c, &BTreeSet::new(), &o).unwrap();
+        assert_eq!(r.replay.selected_units, 3);
+        assert_eq!(r.replay.omitted_units, 0);
+        let car = r
+            .replay
+            .units
+            .iter()
+            .find(|u| u.mode == Mode::Car && u.to_place == 3)
+            .unwrap();
+        let first = r
+            .replay
+            .at(0.5)
+            .into_iter()
+            .find(|u| u.id == car.id)
+            .unwrap();
+        assert_eq!(
+            (
+                first.state,
+                first.edge_id,
+                first.progress_permille,
+                first.queued
+            ),
+            (ReplayState::Link, Some(1), 500, false)
+        );
+        let stopped = r
+            .replay
+            .at(1.0)
+            .into_iter()
+            .find(|u| u.id == car.id)
+            .unwrap();
+        assert_eq!(
+            (stopped.edge_id, stopped.progress_permille, stopped.queued),
+            (Some(1), 1000, true)
+        );
+        let end = r.replay.at(300.);
+        assert_eq!(end.iter().filter(|m| m.queued).count(), 2);
+        assert!(end.iter().any(|m| m.state == ReplayState::SourceWaiting
+            && m.edge_id == Some(1)
+            && m.progress_permille == 0));
+        assert_eq!(
+            end.iter()
+                .filter(|m| m.state == ReplayState::Completed)
+                .count(),
+            1
+        );
+        let no_trace = run(
+            &g,
+            &places,
+            &legs,
+            &Config {
+                replay_units: 0,
+                ..c.clone()
+            },
+            &BTreeSet::new(),
+            &o,
+        )
+        .unwrap();
+        assert_eq!(r.totals, no_trace.totals);
+        assert_eq!(r.by_mode, no_trace.by_mode);
+        assert_eq!(r.links, no_trace.links);
+        assert_eq!(r.timeline, no_trace.timeline);
+        assert_eq!(r.samples, no_trace.samples);
+        assert_eq!(r.link_times, no_trace.link_times);
+        assert_eq!(
+            r.replay,
+            run(&g, &places, &legs, &c, &BTreeSet::new(), &o)
+                .unwrap()
+                .replay
+        );
+        let subset = run(
+            &g,
+            &places,
+            &legs,
+            &Config {
+                replay_units: 1,
+                ..c.clone()
+            },
+            &BTreeSet::new(),
+            &o,
+        )
+        .unwrap();
+        assert_eq!(subset.replay.units.len(), 1);
+        assert_eq!(subset.replay.omitted_units, 2);
+        assert!(r.replay.units.contains(&subset.replay.units[0]));
+        let mut corrupted = r;
+        corrupted.replay.units[0].spans[0].edge_id = Some(999);
+        assert!(corrupted.validate().is_err());
+    }
+    #[test]
+    fn replay_completed_path_continuity_and_abstract_connectors() {
+        let mut g = graph();
+        g.nodes[0].x_mm = 5_000;
+        g.nodes[2].x_mm = 195_000;
+        let places = vec![p(1, 0), p(3, 200_000)];
+        let legs = vec![trip(1, 1, 3, Mode::Car, 1)];
+        let c = Config {
+            car_capacity_per_hour: 3600,
+            replay_units: 1,
+            ..config()
+        };
+        let r = run(&g, &places, &legs, &c, &BTreeSet::new(), &[]).unwrap();
+        let u = &r.replay.units[0];
+        assert_eq!(
+            u.spans.iter().map(|s| s.state).collect::<Vec<_>>(),
+            vec![
+                ReplayState::Approach,
+                ReplayState::Link,
+                ReplayState::Link,
+                ReplayState::Egress,
+                ReplayState::Completed
+            ]
+        );
+        assert!(r.replay.at(59.).is_empty());
+        let a = r.replay.at(60.);
+        assert_eq!(a[0].state, ReplayState::Approach);
+        assert_eq!(a[0].edge_id, None);
+        let e = u
+            .spans
+            .iter()
+            .find(|s| s.state == ReplayState::Egress)
+            .unwrap();
+        assert_eq!(r.replay.at(f64::from(e.start_tick))[0].edge_id, None);
+        assert_eq!(
+            r.replay.at(f64::from(r.replay.horizon_tick))[0].state,
+            ReplayState::Completed
+        );
+        let json = serde_json::to_string(&r).unwrap();
+        let loaded: Report = serde_json::from_str(&json).unwrap();
+        assert_eq!(r, loaded);
+        loaded.validate().unwrap();
     }
     #[test]
     fn six_hundred_per_hour_exact_throughput_and_horizon() {

@@ -345,7 +345,7 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai,mut simulation,windows,primary):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>,Local<crate::simulation::Panel>,NonSend<bevy::winit::WinitWindows>,Query<Entity,With<PrimaryWindow>>)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai,mut simulation,windows,primary,cameras):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>,Local<crate::simulation::Panel>,NonSend<bevy::winit::WinitWindows>,Query<Entity,With<PrimaryWindow>>,Query<(&Camera,&GlobalTransform),With<Camera3d>>)){
     // NonSend WinitWindows keeps native dialogs on the main thread (NSOpenPanel).
     let parent=primary.get_single().ok().and_then(|entity|windows.get_window(entity)).map(|window|&**window);
     let ctx=contexts.ctx_mut();
@@ -849,7 +849,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
-    if atlas.desk==Desk::Simulation&&atlas.map()&&!state.map_open&&!project.open{simulation.draw(ctx,&orbit,(project.workspace_id(),streets.revision,plan.simulation_stamp()),&plan);}
+    if atlas.desk==Desk::Simulation&&!state.map_open&&!project.open{let scene=if atlas.map(){None}else{cameras.get_single().ok().map(|(c,t)|(c,t,&*state))};simulation.draw(ctx,&orbit,(project.workspace_id(),streets.revision,plan.simulation_stamp()),&plan,atlas.map(),scene);}
     if atlas.map()&&!state.publishing&&!state.map_open&&!project.open{ai.sketch_overlay(ctx,&orbit);}
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}

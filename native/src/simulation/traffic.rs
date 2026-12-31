@@ -315,7 +315,7 @@ fn run(input: Input, s: Settings) -> Result<Snapshot, String> {
         &s.b,
         seed,
     )?;
-    Ok(Snapshot{schema:"urbanthat-traffic-s4/1".into(),source_fingerprint:sim::fingerprint(&(&base,&places))?,demand_fingerprint:sim::fingerprint(&r)?,population:r.totals.residents,distinct_travelers:legs.iter().map(|t|t.person).collect::<BTreeSet<_>>().len()as u64,graph:base.graph,places,branches:[base_branch,a,b],settings:s,notes:vec![BASIS.into(),"Шаттл — независимое условное расписание по S1 без влияния очередей. Выбранные пассажирские плечи исключены из дорожного спроса, включая неудовлетворённые. Не добавляем автобусы в поток, не моделируем оборот парка.".into(),
+    Ok(Snapshot{schema:"urbanthat-traffic-s4/2".into(),source_fingerprint:sim::fingerprint(&(&base,&places))?,demand_fingerprint:sim::fingerprint(&r)?,population:r.totals.residents,distinct_travelers:legs.iter().map(|t|t.person).collect::<BTreeSet<_>>().len()as u64,graph:base.graph,places,branches:[base_branch,a,b],settings:s,notes:vec![BASIS.into(),"Шаттл — независимое условное расписание по S1 без влияния очередей. Выбранные пассажирские плечи исключены из дорожного спроса, включая неудовлетворённые. Не добавляем автобусы в поток, не моделируем оборот парка.".into(),
         "Вместимость — единая условная ставка на направленное ребро (не инвентаризация полос, не замер); допускается явное изменение на выбранном ребре. Скорость только снижается относительно S1, не превышая исходную условную скорость. Не учитываются внешние потоки М5, реальные часы пик, доля грузовых и фактический автотрафик.".into(),
         "Официальные извещения 278 от 17.08 и 04.12.2026 подтверждают название направления, но не движение: https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000096 и https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000132. Данные о фактических поездках, посадках, расписании, вместимости и выполненных км неизвестны. Доля дорог, не соответствовавших требованиям по длине в 2022, 19% (https://ulgov.ru/pub/atts/page/_2022.pdf#page=14), не пропускная способность конкретных улиц.".into(),"Пик: масштаб смещения отправления от 08:00 и 17:00 в окнах 06–10 и 15–19. 75% — сжатие; 125% — расширение. Перенос взрослых с авто на велосипед — детерминированная доля по синтетическому ID, не оценка поведения.".into(),"S3 ранее неудовлетворённые и совпадающие якоря не являются физическими поездками S4.".into()]})
 }
@@ -347,11 +347,36 @@ fn load(path: &Path) -> Result<Snapshot, String> {
         return Err("Снимок слишком велик".into());
     }
     let s: Snapshot = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if s.schema != "urbanthat-traffic-s4/1" {
+    if s.schema != "urbanthat-traffic-s4/2" {
         return Err("Неизвестная схема".into());
     }
     Ok(s)
 }
+fn load_for_replay(path: &Path) -> Result<(Option<String>, Settings), String> {
+    use std::io::Read;
+    #[derive(Deserialize)]
+    struct Header {
+        schema: String,
+        settings: Settings,
+    }
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Снимок слишком велик".into());
+    }
+    let h: Header = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if h.schema == "urbanthat-traffic-s4/1" {
+        return Ok((None, h.settings));
+    }
+    if h.schema != "urbanthat-traffic-s4/2" {
+        return Err("Неизвестная схема".into());
+    }
+    let s: Snapshot = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok((Some(sim::fingerprint(&s)?), s.settings))
+}
+
 fn csv(s: &Snapshot) -> Vec<u8> {
     let mut out=String::from("scenario,edge_id,mode,from,to,capacity_per_hour,storage_units,entered_units,exited_units,peak_units,blocked_ticks,wait_ticks_sum,source_queue_units,final_units\n");
     for (i, b) in s.branches.iter().enumerate() {
@@ -390,10 +415,16 @@ pub(super) struct Panel {
     mode: usize,
     metric: usize,
     frame: usize,
+    tick: f64,
+    speed: usize,
+    hidden: [bool; 4],
+    actor: Option<u64>,
+    edge_indices: BTreeMap<u64, usize>,
+    place_indices: BTreeMap<u64, usize>,
+    capture_caption: String,
     play: bool,
     selected: Option<u64>,
     smoke_frames: u8,
-    clock: f32,
 }
 impl Panel {
     fn start(&mut self, input: Input, key: Key, settings: Settings, expected: Option<String>) {
@@ -435,6 +466,11 @@ impl Panel {
                     self.key = Some(key);
                     self.message = "Расчёт завершён; проект не изменён".into();
                     self.frame = 0;
+                    self.tick = 0.;
+                    self.speed = 2;
+                    self.actor = None;
+                    self.edge_indices.clear();
+                    self.place_indices.clear();
                     self.smoke_frames = 0;
                 }
                 Ok(_) => self.message = "Источник изменился, результат отброшен".into(),
@@ -465,11 +501,17 @@ impl Panel {
             );
             return;
         }
-        let smoke = std::env::args().any(|a| a == "--traffic-ui-smoke");
+        let smoke = super::traffic_smoke();
+        let private = super::traffic_private();
+        let auto_play = std::env::args().any(|a| a == "--traffic-private-play");
         if smoke {
             ui.colored_label(
                 Color32::LIGHT_RED,
-                "QA · СИНТЕТИЧЕСКАЯ СЕТКА, НЕ ГЕОГРАФИЯ РАЙОНА",
+                if private {
+                    "QA · ГЕОГРАФИЯ РАЙОНА, УСЛОВНЫЕ ПОЕЗДКИ"
+                } else {
+                    "QA · СИНТЕТИЧЕСКАЯ СЕТКА, НЕ ГЕОГРАФИЯ РАЙОНА"
+                },
             );
             if !plan.dirty
                 && !streets.dirty
@@ -477,12 +519,20 @@ impl Panel {
                 && self.snapshot.is_none()
                 && self.message.is_empty()
             {
-                self.start(
-                    plan.residents_input(streets),
-                    key,
-                    self.settings.clone(),
-                    None,
-                );
+                let mut cfg = self.settings.clone();
+                cfg.b.shuttle.enabled = true;
+                if !private {
+                    for (i, name) in ["Николаевка", "QA settlement", "Канадей"]
+                        .iter()
+                        .enumerate()
+                    {
+                        if let Some(d) = plan.districts.iter().find(|d| d.name == *name) {
+                            cfg.b.shuttle.stops[i] = d.id;
+                        }
+                    }
+                }
+
+                self.start(plan.residents_input(streets), key, cfg, None);
             }
         }
         ui.add_enabled_ui(self.job.is_none(), |ui| {
@@ -574,6 +624,9 @@ impl Panel {
                     &mut self.settings.common.max_samples,
                     1..=100000,
                 );
+                field(ui,"Записываемых трасс (0–10000)",&mut self.settings.common.replay_units,0..=10000);
+                ui.small("Выборка стабильных ID; лимит влияет только на представление, не транспортный расчёт.");
+
             });
             ui.collapsing("A · изменение сети/спроса", |ui| {
                 variant_controls(ui, &mut self.settings.a, plan, streets, "a")
@@ -595,9 +648,11 @@ impl Panel {
                 }
                 if ui.button("Открыть снимок и повторить").clicked() {
                     if let Some(p) = dialog(parent).add_filter("S4 JSON", &["json"]).pick_file() {
-                        match load(&p).and_then(|s| Ok((sim::fingerprint(&s)?, s.settings))) {
+                        match load_for_replay(&p) {
                             Ok((f, s)) => {
-                                self.start(plan.residents_input(streets), key, s, Some(f))
+                                let legacy=f.is_none();
+                                self.start(plan.residents_input(streets), key, s, f);
+                                if legacy{self.message="Старый S4/1: импорт допущений, пересчёт трасс S4/2 (не сравнение старого хеша)".into();}
                             }
                             Err(e) => self.message = e,
                         }
@@ -621,13 +676,15 @@ impl Panel {
             ui.colored_label(Color32::YELLOW, "Показан предыдущий расчёт.");
         }
         let h = ui.heading("Сравнение транспортных сценариев");
-        if smoke && valid && self.smoke_frames < 3 {
-            h.scroll_to_me(Some(egui::Align::TOP));
-        }
+        let _ = h;
         if smoke {
             ui.colored_label(
                 Color32::LIGHT_RED,
-                "QA · СИНТЕТИЧЕСКАЯ СЕТКА, НЕ ГЕОГРАФИЯ РАЙОНА",
+                if private {
+                    "QA · ГЕОГРАФИЯ РАЙОНА, УСЛОВНЫЕ ПОЕЗДКИ"
+                } else {
+                    "QA · СИНТЕТИЧЕСКАЯ СЕТКА, НЕ ГЕОГРАФИЯ РАЙОНА"
+                },
             );
         }
         ui.label(format!(
@@ -635,27 +692,64 @@ impl Panel {
             s.population,s.distinct_travelers,s.branches[0].original_legs
         ));
         if smoke && valid && self.smoke_frames == 0 {
-            self.variant = 0;
+            self.variant = 2;
             self.metric = 3;
-            let rr = &s.branches[0].road;
-            let mut marker_counts = BTreeMap::<u32, usize>::new();
-            for m in &rr.samples {
-                if m.mode == sim::Mode::Car {
-                    *marker_counts.entry(m.minute).or_default() += 1;
-                }
-            }
+            let rr = &s.branches[2].road;
             self.frame = rr
                 .timeline
                 .iter()
                 .enumerate()
                 .max_by_key(|(_, x)| {
+                    let tick = f64::from(x.minute) * 60. / f64::from(rr.replay.step_seconds.max(1));
                     (
-                        marker_counts.get(&x.minute).copied().unwrap_or(0),
+                        rr.replay
+                            .at(tick)
+                            .iter()
+                            .filter(|m| active_state(m.state) && m.edge_id.is_some())
+                            .count(),
                         x.queued_people + x.in_path_people,
                     )
                 })
                 .map(|(i, _)| i)
                 .unwrap_or(0);
+            self.tick = rr
+                .timeline
+                .get(self.frame)
+                .map(|x| f64::from(x.minute) * 60. / f64::from(rr.replay.step_seconds.max(1)))
+                .unwrap_or(0.);
+            if auto_play {
+                self.play = true;
+                self.speed = 1;
+            }
+            // Fit a dense cell of actual active replay links, not a decorative route.
+            let edge_lookup: BTreeMap<_, _> = s.graph.edges.iter().map(|e| (e.id, e)).collect();
+            let mut cells = BTreeMap::<(i64, i64), (u32, i64, i64)>::new();
+            for m in rr
+                .replay
+                .at(self.tick)
+                .iter()
+                .filter(|m| active_state(m.state))
+            {
+                if let Some(e) = m.edge_id.and_then(|id| edge_lookup.get(&id)) {
+                    let a = &s.graph.nodes[e.from];
+                    let b = &s.graph.nodes[e.to];
+                    let q = i64::from(m.progress_permille);
+                    let x = a.x_mm + (b.x_mm - a.x_mm) * q / 1000;
+                    let y = a.y_mm + (b.y_mm - a.y_mm) * q / 1000;
+                    let cell = cells
+                        .entry((x.div_euclid(1_000_000), y.div_euclid(1_000_000)))
+                        .or_default();
+                    cell.0 += 1;
+                    cell.1 += x;
+                    cell.2 += y;
+                }
+            }
+            if let Some((_, (n, x, y))) = cells.into_iter().max_by_key(|(_, v)| v.0) {
+                orbit.target.x = x as f32 / n as f32 / 1000.;
+                orbit.target.z = y as f32 / n as f32 / 1000.;
+                orbit.distance = if private { 3000. } else { 2400. };
+                orbit.top = true;
+            }
         }
 
         egui::Grid::new("s4_grid").striped(true).show(ui, |ui| {
@@ -706,10 +800,21 @@ impl Panel {
             ui.end_row();
         });
         ui.small("Таблица — дорожные пассажиро-плечи; выбранные для условного шаттла учитываются отдельно. Пределы горизонта: очереди и в пути не считаются завершёнными.");
+        let live_heading = ui.heading("Живая модель · воспроизведение");
+        if smoke && valid && self.smoke_frames < 3 {
+            live_heading.scroll_to_me(Some(egui::Align::TOP));
+        }
+        if smoke {
+            ui.small(if private {
+                "QA · реальная геометрия / условные состояния"
+            } else {
+                "QA · синтетическая геометрия / условные состояния"
+            });
+        }
         ui.horizontal(|ui| {
             for (i, n) in ["Baseline", "A", "B"].iter().enumerate() {
                 if ui.selectable_value(&mut self.variant, i, *n).changed() {
-                    self.frame = 0;
+                    self.actor = None;
                 }
             }
         });
@@ -724,7 +829,7 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             for (i, n) in [
                 "Вместимость (пик)",
-                "Перекрытые такты",
+                "Накопленное ожидание",
                 "Снимок: вместимость",
                 "Снимок: очередь",
             ]
@@ -734,52 +839,133 @@ impl Panel {
                 ui.selectable_value(&mut self.metric, i, *n);
             }
         });
-        if !report.timeline.is_empty() {
-            self.frame = self.frame.min(report.timeline.len() - 1);
-            ui.horizontal(|ui| {
-                if ui
-                    .button(if self.play {
-                        "Пауза"
-                    } else {
-                        "▶ Пуск"
-                    })
-                    .clicked()
-                {
-                    self.play = !self.play;
+        ui.horizontal_wrapped(|ui| {
+            for (i, n) in ["Авто", "Пешком", "Вело", "Шаттл"].iter().enumerate()
+            {
+                let mut visible = !self.hidden[i];
+                if ui.checkbox(&mut visible, *n).changed() {
+                    self.hidden[i] = !visible;
                 }
-                if ui.button("⏮").clicked() {
-                    self.frame = 0;
-                    self.play = false;
-                }
-                ui.add(
-                    egui::Slider::new(&mut self.frame, 0..=report.timeline.len() - 1)
-                        .show_value(false),
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Вписать сеть").clicked() {
+                let (lo, hi) = s.graph.nodes.iter().fold(
+                    (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
+                    |(lo, hi), n| {
+                        let p = Vec2::new(n.x_mm as f32 / 1000., n.y_mm as f32 / 1000.);
+                        (lo.min(p), hi.max(p))
+                    },
                 );
-            });
-            if self.play {
-                self.clock += ui.ctx().input(|i| i.stable_dt);
-                if self.clock >= 0.18 {
-                    self.clock = 0.;
-                    self.frame = (self.frame + 1).min(report.timeline.len() - 1);
-                    if self.frame == report.timeline.len() - 1 {
-                        self.play = false;
+                let p = (lo + hi) * 0.5;
+                orbit.target.x = p.x;
+                orbit.target.z = p.y;
+                orbit.distance = ((hi - lo).max_element() * 1.7).clamp(100., 600000.);
+                orbit.top = true;
+            }
+            if ui.button("⏮ 00:00").clicked() {
+                self.tick = 0.;
+                self.play = false;
+            }
+            if ui
+                .button(if self.play {
+                    "⏸ Пауза"
+                } else {
+                    "▶ Пуск"
+                })
+                .clicked()
+            {
+                self.play = !self.play;
+            }
+            egui::ComboBox::from_id_salt("s4_replay_speed")
+                .selected_text(format!("{}×", [1, 10, 60, 300, 900][self.speed.min(4)]))
+                .show_ui(ui, |ui| {
+                    for (i, n) in [1, 10, 60, 300, 900].iter().enumerate() {
+                        ui.selectable_value(&mut self.speed, i, format!("{n}×"));
                     }
-                }
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(30));
+                });
+        });
+        let step = f64::from(report.replay.step_seconds.max(1));
+        let horizon = f64::from(report.replay.horizon_tick);
+        self.tick = self.tick.clamp(0., horizon);
+        let mut minute = self.tick * step / 60.;
+        if ui
+            .add(
+                egui::Slider::new(&mut minute, 0.0..=(horizon * step / 60.))
+                    .text("мин суток")
+                    .fixed_decimals(2),
+            )
+            .changed()
+        {
+            self.tick = (minute * 60. / step).clamp(0., horizon);
+            self.play = false;
+        }
+        if self.play {
+            self.tick = (self.tick
+                + f64::from(ui.ctx().input(|i| i.stable_dt).min(0.1))
+                    * [1., 10., 60., 300., 900.][self.speed.min(4)]
+                    / step)
+                .min(horizon);
+            if self.tick >= horizon {
+                self.play = false;
             }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        let sec = (self.tick * step) as u64;
+        ui.strong(format!(
+            "{:02}:{:02}:{:02} · воспроизведение расчёта",
+            sec / 3600,
+            (sec / 60) % 60,
+            sec % 60
+        ));
+        if !report.timeline.is_empty() {
+            self.frame = report
+                .timeline
+                .partition_point(|x| u64::from(x.minute) * 60 <= sec)
+                .saturating_sub(1)
+                .min(report.timeline.len() - 1);
             let x = &report.timeline[self.frame];
-            ui.label(format!(
-                "{:02}:{:02} · очередь {} · в пути {} · выполнено {}",
-                x.minute / 60,
-                x.minute % 60,
-                x.queued_people,
-                x.in_path_people,
-                x.completed_people
-            ));
-            if report.link_times_truncated {
-                ui.colored_label(Color32::YELLOW,"Лимит временных снимков рёбер: отсутствующие строки не гарантируют отсутствие потока.");
+            ui.small(format!("Последний контрольный срез {:02}:{:02}: очередь {} · в пути {} · выполнено {} пассажиро-плеч",x.minute/60,x.minute%60,x.queued_people,x.in_path_people,x.completed_people));
+        }
+        let markers = report.replay.at(self.tick);
+        let live = markers.iter().filter(|m| active_state(m.state)).count();
+        let q = markers
+            .iter()
+            .filter(|m| active_state(m.state) && m.queued)
+            .count();
+        ui.small("Пустые кольца — абстрактные подходы/выходы у прокси, без вымышленного соединителя. Накопленное ожидание: красный при 5 мин суммарного модельного ожидания на ребре.");
+        ui.small(format!("Трассы: {}/{} условных единиц; не записано {}. В моменте выборка: {} активных, {} ждут. Это НЕ все транспортные единицы.",report.replay.selected_units,report.replay.eligible_units,report.replay.omitted_units,live,q));
+        if let Some(id) = self.actor {
+            if let Some(m) = markers.iter().find(|m| m.id == id) {
+                let label = |id| {
+                    s.places
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.label.as_str())
+                        .unwrap_or("прокси")
+                };
+                ui.small(format!("{} → {}", label(m.from_place), label(m.to_place)));
+                ui.small(format!(
+                    "Трасса #{} · {:?} · {:?} · {} пасс.{}",
+                    m.id,
+                    m.mode,
+                    m.state,
+                    m.people,
+                    if m.queued { " · очередь" } else { "" }
+                ));
+            } else {
+                ui.small(format!("Трасса #{id}: ещё не отправилась или завершена"));
             }
+            if ui.button("Снять выбор трассы").clicked() {
+                self.actor = None;
+            }
+        }
+        if report.link_times_truncated {
+            ui.colored_label(
+                Color32::YELLOW,
+                "Лимит временных снимков рёбер: отсутствие строки не означает отсутствие потока.",
+            );
         }
         if let Some(id) = self.selected {
             if let Some(x) = report
@@ -940,31 +1126,56 @@ impl Panel {
         if smoke && valid {
             self.smoke_frames = self.smoke_frames.saturating_add(1);
             if self.smoke_frames >= 8 {
+                if self.smoke_frames == 8 {
+                    println!(
+                        "S4_LIVE_READY variant={} tick={:.2} sampled={}",
+                        self.variant, self.tick, report.replay.selected_units
+                    );
+                }
                 SMOKE_READY.store(true, std::sync::atomic::Ordering::Release);
             } else {
                 ui.ctx().request_repaint();
             }
         }
     }
-    pub(super) fn draw(&mut self, ctx: &egui::Context, orbit: &Orbit, key: Key) {
+    pub(super) fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        orbit: &Orbit,
+        key: Key,
+        scene: Option<(&Camera, &GlobalTransform, &ImportState)>,
+    ) {
         if self.key != Some(key) {
             return;
         }
         let Some(s) = &self.snapshot else { return };
-        let r = &s.branches[self.variant.min(2)].road;
+        let b = &s.branches[self.variant.min(2)];
+        let r = &b.road;
         let mode = map_mode(self.mode);
         let minute = r.timeline.get(self.frame).map(|x| x.minute).unwrap_or(0);
+        let sec = self.tick * f64::from(r.replay.step_seconds.max(1));
         let screen = ctx.screen_rect();
         let clip = ctx.available_rect();
         let paint = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(clip);
-        let px = screen.height() / (orbit.distance * 0.83);
+        let project = |x: i64, y: i64| -> Option<egui::Pos2> {
+            let p = Vec2::new(x as f32 / 1000., y as f32 / 1000.);
+            if let Some((camera, transform, import)) = scene {
+                // Ground-referenced screen overlay: depth/occlusion and deck elevation are
+                // not reconstructed by the motion solver.
+                let z = import.terrain.height(p, import.origin).unwrap_or(0.);
+                camera
+                    .world_to_viewport(transform, Vec3::new(p.x, z + 0.6, p.y))
+                    .ok()
+                    .map(|v| egui::pos2(v.x, v.y))
+            } else {
+                Some(map_position(screen, orbit, p))
+            }
+        };
         let pos = |i: usize| {
             let n = &s.graph.nodes[i];
-            let v =
-                (Vec2::new(n.x_mm as f32 / 1000., n.y_mm as f32 / 1000.) - orbit.target.xz()) * px;
-            screen.center() + egui::vec2(v.x, v.y)
+            project(n.x_mm, n.y_mm)
         };
         let times: BTreeMap<_, _> = r
             .link_times
@@ -972,99 +1183,408 @@ impl Panel {
             .filter(|x| x.minute == minute && x.mode == mode)
             .map(|x| (x.edge_id, x))
             .collect();
+        if self.edge_indices.len() != s.graph.edges.len() {
+            self.edge_indices = s
+                .graph
+                .edges
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (e.id, i))
+                .collect();
+        }
+        if self.place_indices.len() != s.places.len() {
+            self.place_indices = s
+                .places
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.id, i))
+                .collect();
+        }
+        let edge = |id: u64| {
+            self.edge_indices
+                .get(&id)
+                .and_then(|&i| s.graph.edges.get(i))
+        };
+        let place_pos = |id: u64| {
+            self.place_indices
+                .get(&id)
+                .and_then(|&i| s.places.get(i))
+                .and_then(|p| project(p.x_mm, p.y_mm))
+        };
+
+        let edge_pos = |id: u64, progress: f32| -> Option<(egui::Pos2, egui::Vec2)> {
+            let e = edge(id)?;
+            let a = &s.graph.nodes[e.from];
+            let b = &s.graph.nodes[e.to];
+            let at = |q: f32| {
+                let q = f64::from(q.clamp(0., 1.));
+                project(
+                    (a.x_mm as f64 + (b.x_mm - a.x_mm) as f64 * q).round() as i64,
+                    (a.y_mm as f64 + (b.y_mm - a.y_mm) as f64 * q).round() as i64,
+                )
+            };
+            let q = progress.clamp(0., 1.);
+            let p = at(q)?;
+            let d = at(q + 0.015)
+                .zip(at(q - 0.015))
+                .map(|(f, b)| (f - b).normalized())
+                .unwrap_or(egui::vec2(1., 0.));
+            Some((p, d))
+        };
         let mut nearest = None;
         let mut best = 8.;
         let mouse = ctx.input(|i| i.pointer.interact_pos());
-        for l in r.links.iter().filter(|l| l.mode == mode) {
-            let (a, b) = (pos(l.from), pos(l.to));
-            if !clip.intersects(egui::Rect::from_two_pos(a, b).expand(4.)) {
-                continue;
-            }
-            let ratio = match self.metric {
-                1 => (l.blocked_ticks as f32 / 60.).min(1.),
-                2 => times
-                    .get(&l.edge_id)
-                    .map(|x| x.units as f32 / l.storage_units.max(1) as f32)
-                    .unwrap_or(0.)
-                    .min(1.),
-                3 => times
-                    .get(&l.edge_id)
-                    .map(|x| {
-                        (x.queue_units.saturating_add(x.source_queue_units)) as f32
-                            / l.storage_units.max(1) as f32
-                    })
-                    .unwrap_or(0.)
-                    .min(1.),
-                _ => (l.peak_units as f32 / l.storage_units.max(1) as f32).min(1.),
-            };
-            let ink = if ratio == 0. {
-                Color32::from_rgba_unmultiplied(90, 100, 100, 60)
-            } else {
-                Color32::from_rgb((50. + 200. * ratio) as u8, (180. - 120. * ratio) as u8, 60)
-            };
-            paint.line_segment(
-                [a, b],
-                egui::Stroke::new(
-                    if self.selected == Some(l.edge_id) {
-                        4_f32
-                    } else {
-                        1.5 + ratio * 2.
-                    },
-                    ink,
-                ),
-            );
-            if let Some(m) = mouse {
-                let ab = b - a;
-                let d = if ab.length_sq() > 0. {
-                    m.distance(a + ab * ((m - a).dot(ab) / ab.length_sq()).clamp(0., 1.))
-                } else {
-                    m.distance(a)
+        let mut lines = 0usize;
+        // prioritise loaded/selected links then inactive context; cap visible geometry
+        // (the underlying Atlas remains the actual full map).
+        for active in [true, false] {
+            for l in r.links.iter().filter(|l| l.mode == mode) {
+                let ratio = match self.metric {
+                    1 => (l.wait_ticks_sum as f32 * r.config.step_seconds as f32 / 300.).min(1.),
+                    2 => times
+                        .get(&l.edge_id)
+                        .map(|x| x.units as f32 / l.storage_units.max(1) as f32)
+                        .unwrap_or(0.)
+                        .min(1.),
+                    3 => times
+                        .get(&l.edge_id)
+                        .map(|x| {
+                            x.queue_units.saturating_add(x.source_queue_units) as f32
+                                / l.storage_units.max(1) as f32
+                        })
+                        .unwrap_or(0.)
+                        .min(1.),
+                    _ => (l.peak_units as f32 / l.storage_units.max(1) as f32).min(1.),
                 };
-                if d < best {
-                    best = d;
-                    nearest = Some(l.edge_id);
+                let selected = self.selected == Some(l.edge_id);
+                if (ratio > 0. || selected) != active {
+                    continue;
+                }
+                let (Some(a), Some(b)) = (pos(l.from), pos(l.to)) else {
+                    continue;
+                };
+                if !clip.intersects(egui::Rect::from_two_pos(a, b).expand(4.)) {
+                    continue;
+                }
+                if lines >= 6000 && !selected {
+                    continue;
+                }
+                if a.distance(b) < 1.5 && !active {
+                    continue;
+                }
+                lines += 1;
+                let ink = if ratio == 0. {
+                    Color32::from_rgba_unmultiplied(90, 110, 120, 65)
+                } else {
+                    Color32::from_rgb((40. + 210. * ratio) as u8, (200. - 145. * ratio) as u8, 65)
+                };
+                paint.line_segment(
+                    [a, b],
+                    egui::Stroke::new(if selected { 4_f32 } else { 1.4 + ratio * 2. }, ink),
+                );
+                if let Some(m) = mouse {
+                    let ab = b - a;
+                    let d = if ab.length_sq() > 0. {
+                        m.distance(a + ab * ((m - a).dot(ab) / ab.length_sq()).clamp(0., 1.))
+                    } else {
+                        m.distance(a)
+                    };
+                    if d < best {
+                        best = d;
+                        nearest = Some(l.edge_id);
+                    }
                 }
             }
         }
-        let edges: BTreeMap<_, _> = s.graph.edges.iter().map(|e| (e.id, e)).collect();
-        for m in r
-            .samples
-            .iter()
-            .filter(|m| m.minute == minute && m.mode == mode)
-        {
-            if let Some(e) = edges.get(&m.edge_id) {
-                let p = pos(e.from).lerp(pos(e.to), m.progress_permille as f32 / 1000.);
-                if clip.contains(p) {
-                    paint.circle_filled(
-                        p,
-                        3.,
-                        if m.queued {
-                            Color32::RED
-                        } else {
-                            Color32::from_rgb(40, 130, 230)
-                        },
-                    );
+        if let Some(id) = self.actor {
+            if let Some(unit) = r.replay.units.iter().find(|u| u.id == id) {
+                for span in unit
+                    .spans
+                    .iter()
+                    .filter(|x| x.state == t::ReplayState::Link)
+                    .take(1000)
+                {
+                    if let Some(e) = span.edge_id.and_then(edge) {
+                        if let (Some(a), Some(b)) = (pos(e.from), pos(e.to)) {
+                            paint.line_segment(
+                                [a, b],
+                                egui::Stroke::new(3_f32, Color32::from_rgb(30, 125, 235)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let mut shown = 0usize;
+        let mut cells = BTreeSet::new();
+        let mut actor_near = None;
+        let mut actor_dist = 12.;
+        let markers = r.replay.at(self.tick);
+        let mut visible = 0usize;
+        for m in markers.iter().filter(|m| active_state(m.state)) {
+            let which = match m.mode {
+                sim::Mode::Car => 0,
+                sim::Mode::Walk => 1,
+                sim::Mode::Cycle => 2,
+                _ => continue,
+            };
+            if self.hidden[which] {
+                continue;
+            }
+            let at = match m.state {
+                t::ReplayState::Link => m
+                    .edge_id
+                    .and_then(|id| edge_pos(id, m.progress_permille as f32 / 1000.)),
+                t::ReplayState::SourceWaiting => m
+                    .edge_id
+                    .and_then(|id| edge_pos(id, 0.))
+                    .or_else(|| place_pos(m.from_place).map(|p| (p, egui::vec2(1., 0.)))),
+                t::ReplayState::Approach => {
+                    place_pos(m.from_place).map(|p| (p, egui::vec2(1., 0.)))
+                }
+                t::ReplayState::Egress => place_pos(m.to_place).map(|p| (p, egui::vec2(1., 0.))),
+                _ => None,
+            };
+            let Some((p, d)) = at else { continue };
+            if !clip.contains(p) {
+                continue;
+            }
+            visible += 1;
+            if let Some(q) = mouse {
+                let dist = q.distance(p);
+                if dist < actor_dist {
+                    actor_near = Some(m.id);
+                    actor_dist = dist;
+                }
+            }
+            let selected = self.actor == Some(m.id);
+            let cell = ((p.x / 8.).floor() as i32, (p.y / 8.).floor() as i32);
+            if !selected && (shown >= 1200 || !cells.insert(cell)) {
+                continue;
+            }
+            shown += 1;
+            if matches!(m.state, t::ReplayState::Approach | t::ReplayState::Egress) {
+                paint.circle_stroke(
+                    p,
+                    4.,
+                    egui::Stroke::new(1.5_f32, Color32::from_rgb(125, 135, 145)),
+                );
+            } else {
+                draw_marker(&paint, p, d, which, m.queued, selected);
+            }
+
+            if selected {
+                paint.text(
+                    p + egui::vec2(10., -11.),
+                    egui::Align2::LEFT_CENTER,
+                    format!("#{} · {}", m.id, m.people),
+                    egui::FontId::proportional(11.),
+                    Color32::WHITE,
+                );
+            }
+        }
+        let mut bus_active = 0usize;
+        if !self.hidden[3] {
+            if let Some(tr) = &b.shuttle {
+                let mut route_edges = BTreeSet::new();
+                for span in tr.routes.iter().flat_map(|r| r.spans.iter()) {
+                    if route_edges.len() >= 2000 {
+                        break;
+                    }
+                    if route_edges.insert(span.edge_id) {
+                        if let Some(e) = edge(span.edge_id) {
+                            if let (Some(a), Some(b)) = (pos(e.from), pos(e.to)) {
+                                if clip.intersects(egui::Rect::from_two_pos(a, b)) {
+                                    paint.line_segment(
+                                        [a, b],
+                                        egui::Stroke::new(
+                                            1.7_f32,
+                                            Color32::from_rgba_unmultiplied(235, 178, 32, 170),
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                for bus in tr.at(sec / 60.) {
+                    let at = match bus.position {
+                        t::transit::BusPosition::OnEdge { edge_id, progress } => {
+                            edge_pos(edge_id, progress as f32)
+                        }
+                        t::transit::BusPosition::AtStop { stop_id } => {
+                            place_pos(stop_id).map(|p| (p, egui::vec2(1., 0.)))
+                        }
+                        t::transit::BusPosition::OffNetworkConnector { .. } => None,
+                    };
+                    bus_active += 1;
+                    if let Some((p, d)) = at {
+                        if clip.contains(p) {
+                            draw_marker(&paint, p, d, 3, false, false);
+                        }
+                    }
                 }
             }
         }
         if !ctx.is_pointer_over_area() && ctx.input(|i| i.pointer.primary_clicked()) {
-            self.selected = nearest;
+            if actor_near.is_some() {
+                self.actor = actor_near;
+            } else {
+                self.selected = nearest;
+            }
         }
+        let secs = sec as u64;
+        let rect = egui::Rect::from_min_size(
+            clip.left_top() + egui::vec2(8., 8.),
+            egui::vec2(
+                (clip.width() - 16.).max(120.).min(655.),
+                if self.capture_caption.is_empty() {
+                    82.
+                } else {
+                    101.
+                },
+            ),
+        );
+        paint.rect_filled(rect, 5., Color32::from_rgba_unmultiplied(19, 29, 38, 225));
+        let at = rect.left_top() + egui::vec2(10., 9.);
         paint.text(
-            clip.left_top() + egui::vec2(12., 14.),
+            at,
             egui::Align2::LEFT_TOP,
             format!(
-                "S4 · условный поток · {:02}:{:02} · {:?}",
-                minute / 60,
-                minute % 60,
+                "S4  ·  {:02}:{:02}:{:02}   ·   {}   ·   {:?}",
+                secs / 3600,
+                (secs / 60) % 60,
+                secs % 60,
+                ["Baseline", "A", "B"][self.variant.min(2)],
                 mode
             ),
-            egui::FontId::proportional(14.),
-            Color32::from_gray(35),
+            egui::FontId::proportional(17.),
+            Color32::WHITE,
         );
-        paint.text(clip.left_top()+egui::vec2(12.,36.),egui::Align2::LEFT_TOP,"Зелёный→красный: нагрузка. Синие/красные точки: выборка состояний/очереди, не реальные машины.",egui::FontId::proportional(11.),Color32::from_gray(35));
+        paint.text(
+            at + egui::vec2(0., 25.),
+            egui::Align2::LEFT_TOP,
+            format!(
+                "В окне выборка: {} / {}   ·   шаттлы {}   ·   слои {}",
+                shown, visible, bus_active, lines
+            ),
+            egui::FontId::proportional(12.),
+            Color32::from_rgb(179, 216, 228),
+        );
+        paint.text(
+            at + egui::vec2(0., 44.),
+            egui::Align2::LEFT_TOP,
+            if scene.is_some() {
+                "Проекция на рельеф; не точная высота и не окклюзия. Условный расчёт."
+            } else {
+                "Синий авто · бирюзовый пешком · фиолетовый вело · жёлтый шаттл · красный очередь"
+            },
+            egui::FontId::proportional(11.),
+            Color32::from_rgb(200, 223, 230),
+        );
+        if !self.capture_caption.is_empty() {
+            paint.text(
+                at + egui::vec2(0., 65.),
+                egui::Align2::LEFT_TOP,
+                &self.capture_caption,
+                egui::FontId::proportional(12.),
+                Color32::from_rgb(250, 209, 93),
+            );
+        }
     }
 }
+fn map_position(screen: egui::Rect, orbit: &Orbit, p: Vec2) -> egui::Pos2 {
+    let v = (p - orbit.target.xz()) * (screen.height() / (orbit.distance.max(0.01) * 0.83));
+    screen.center() + egui::vec2(v.x, v.y)
+}
+fn active_state(state: t::ReplayState) -> bool {
+    matches!(
+        state,
+        t::ReplayState::Link
+            | t::ReplayState::SourceWaiting
+            | t::ReplayState::Approach
+            | t::ReplayState::Egress
+    )
+}
+fn draw_marker(
+    paint: &egui::Painter,
+    p: egui::Pos2,
+    d: egui::Vec2,
+    kind: usize,
+    queued: bool,
+    selected: bool,
+) {
+    let direction = if d.length_sq() > 0.001 {
+        d.normalized()
+    } else {
+        egui::vec2(1., 0.)
+    };
+    let right = egui::vec2(-direction.y, direction.x);
+    let color = [
+        Color32::from_rgb(48, 145, 243),
+        Color32::from_rgb(18, 196, 170),
+        Color32::from_rgb(163, 100, 239),
+        Color32::from_rgb(244, 188, 55),
+    ][kind.min(3)];
+    let outline = if queued {
+        Color32::from_rgb(255, 65, 55)
+    } else if selected {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(25)
+    };
+    if kind == 0 || kind == 3 {
+        let (l, w) = if kind == 3 { (9., 4.) } else { (6.5, 3.5) };
+        let corners = vec![
+            p - direction * l - right * w,
+            p + direction * l - right * w,
+            p + direction * l + right * w,
+            p - direction * l + right * w,
+        ];
+        paint.add(egui::Shape::convex_polygon(
+            corners,
+            color,
+            egui::Stroke::new(if queued { 2_f32 } else { 1_f32 }, outline),
+        ));
+        paint.line_segment(
+            [
+                p + direction * (l * 0.35) - right * (w - 1.),
+                p + direction * (l * 0.35) + right * (w - 1.),
+            ],
+            egui::Stroke::new(1_f32, Color32::WHITE),
+        );
+    } else if kind == 1 {
+        paint.circle_filled(p - direction * 2.7, 2.3, color);
+        paint.line_segment(
+            [p - direction, p + direction * 3.5],
+            egui::Stroke::new(2.5_f32, color),
+        );
+        paint.line_segment(
+            [p + direction * 2., p + direction * 5. + right * 2.2],
+            egui::Stroke::new(1.7_f32, color),
+        );
+        paint.line_segment(
+            [p + direction * 2., p + direction * 5. - right * 2.2],
+            egui::Stroke::new(1.7_f32, color),
+        );
+    } else {
+        let a = p - direction * 4.;
+        let b = p + direction * 4.;
+        paint.circle_stroke(a, 2.8, egui::Stroke::new(1.5_f32, color));
+        paint.circle_stroke(b, 2.8, egui::Stroke::new(1.5_f32, color));
+        paint.line_segment([a, b], egui::Stroke::new(2_f32, outline));
+        paint.circle_filled(p, 2., color);
+    }
+    if queued || selected {
+        paint.circle_stroke(
+            p,
+            if kind == 3 { 11. } else { 9. },
+            egui::Stroke::new(1.5_f32, outline),
+        );
+    }
+}
+
 fn map_mode(i: usize) -> sim::Mode {
     [sim::Mode::Car, sim::Mode::Walk, sim::Mode::Cycle][i.min(2)]
 }
@@ -1161,6 +1681,30 @@ fn variant_controls(
     });
 }
 
+fn replay_diagnostic(s: &Snapshot, b: &Branch) -> serde_json::Value {
+    let r = &b.road;
+    let step = f64::from(r.replay.step_seconds.max(1));
+    let tick = r
+        .timeline
+        .iter()
+        .map(|x| f64::from(x.minute) * 60. / step)
+        .max_by_key(|t| {
+            r.replay
+                .at(*t)
+                .iter()
+                .filter(|m| active_state(m.state) && m.edge_id.is_some())
+                .count()
+        })
+        .unwrap_or(0.);
+    let frame = r.replay.at(tick);
+    let active = frame
+        .iter()
+        .filter(|m| active_state(m.state))
+        .collect::<Vec<_>>();
+    let edges: BTreeMap<_, _> = s.graph.edges.iter().map(|e| (e.id, e)).collect();
+    let sample=active.iter().filter_map(|m|{let e=edges.get(&m.edge_id?)?;let a=&s.graph.nodes[e.from];let b=&s.graph.nodes[e.to];let q=i64::from(m.progress_permille);Some(serde_json::json!({"id":m.id,"mode":m.mode,"state":m.state,"edge_id":e.id,"progress_permille":m.progress_permille,"queued":m.queued,"x_mm":a.x_mm+(b.x_mm-a.x_mm)*q/1000,"y_mm":a.y_mm+(b.y_mm-a.y_mm)*q/1000}))}).take(12).collect::<Vec<_>>();
+    serde_json::json!({"version":"s4/2","recorded_units":r.replay.selected_units,"total_units":r.replay.eligible_units,"omitted_units":r.replay.omitted_units,"span_count":r.replay.segments_total,"span_limit":r.replay.segment_limit,"query_tick":tick,"query_active":active.len(),"query_queued":active.iter().filter(|m|m.queued).count(),"query_off_network":active.iter().filter(|m|matches!(m.state,t::ReplayState::Approach|t::ReplayState::Egress)).count(),"query_unique_ids":active.iter().map(|m|m.id).collect::<BTreeSet<_>>().len(),"sample_positions":sample,"shuttle_routes":b.shuttle.as_ref().map(|tr|tr.routes.len()).unwrap_or(0)})
+}
 pub(super) fn check(input: Input) -> Result<serde_json::Value, String> {
     let start = std::time::Instant::now();
     let mut settings = Settings::default();
@@ -1219,15 +1763,57 @@ pub(super) fn check(input: Input) -> Result<serde_json::Value, String> {
     if sim::fingerprint(&replay)? != fingerprint {
         return Err("QA replay mismatch".into());
     }
-    let summary = |b: &Branch| serde_json::json!({"original_legs":b.original_legs,"road_legs":b.road_legs,"road_distinct_travelers":b.road_distinct_travelers,"shuttle_distinct_travelers":b.shuttle_distinct_travelers,"shifted_cycle":b.shifted_cycle,"totals":b.road.totals,"by_mode":b.road.by_mode,"link_count":b.road.links.len(),"timeline_rows":b.road.timeline.len(),"sample_rows":b.road.samples.len(),"link_times_rows":b.road.link_times.len(),"link_times_truncated":b.road.link_times_truncated,"shuttle":b.shuttle.as_ref().map(|t|serde_json::to_value(t).unwrap_or_default()),"report_fingerprint":sim::fingerprint(&b.road).unwrap_or_default(),"prior_assignment":b.road.prior_assignment.as_ref().map(|p|&p.totals)});
+    let summary = |b: &Branch| serde_json::json!({"original_legs":b.original_legs,"road_legs":b.road_legs,"road_distinct_travelers":b.road_distinct_travelers,"shuttle_distinct_travelers":b.shuttle_distinct_travelers,"shifted_cycle":b.shifted_cycle,"totals":b.road.totals,"by_mode":b.road.by_mode,"link_count":b.road.links.len(),"timeline_rows":b.road.timeline.len(),"sample_rows":b.road.samples.len(),"link_times_rows":b.road.link_times.len(),"link_times_truncated":b.road.link_times_truncated,"shuttle":b.shuttle.as_ref().map(|t|serde_json::to_value(t).unwrap_or_default()),"report_fingerprint":sim::fingerprint(&b.road).unwrap_or_default(),"prior_assignment":b.road.prior_assignment.as_ref().map(|p|&p.totals),"replay_eligible":b.road.replay.eligible_units,"replay_selected":b.road.replay.selected_units,"replay_omitted":b.road.replay.omitted_units,"replay_segments":b.road.replay.segments_total,"replay":replay_diagnostic(&s,b)});
     Ok(
-        serde_json::json!({"version":"s4/1","source_fingerprint":s.source_fingerprint,"demand_fingerprint":s.demand_fingerprint,"snapshot_fingerprint":fingerprint,"population":s.population,"distinct_travelers":s.distinct_travelers,"baseline":summary(&s.branches[0]),"a":summary(&s.branches[1]),"b":summary(&s.branches[2]),"replay_exact":true,"snapshot_save_reopen":true,"csv_save_reopen":true,"no_overwrite":true,"snapshot_bytes":bytes.len(),"csv_bytes":csv(&s).len(),"solve_ms":solve_ms,"replay_ms":replay_t.elapsed().as_millis(),"elapsed_ms":start.elapsed().as_millis()}),
+        serde_json::json!({"version":"s4/2","source_fingerprint":s.source_fingerprint,"demand_fingerprint":s.demand_fingerprint,"snapshot_fingerprint":fingerprint,"population":s.population,"distinct_travelers":s.distinct_travelers,"baseline":summary(&s.branches[0]),"a":summary(&s.branches[1]),"b":summary(&s.branches[2]),"replay_exact":true,"snapshot_save_reopen":true,"csv_save_reopen":true,"no_overwrite":true,"snapshot_bytes":bytes.len(),"csv_bytes":csv(&s).len(),"solve_ms":solve_ms,"replay_ms":replay_t.elapsed().as_millis(),"elapsed_ms":start.elapsed().as_millis()}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn map_projection_pan_zoom_and_legacy_settings() {
+        let screen = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(1000., 830.));
+        let mut orbit = Orbit {
+            yaw: 0.,
+            pitch: 1.,
+            distance: 1000.,
+            target: Vec3::ZERO,
+            top: true,
+        };
+        assert_eq!(map_position(screen, &orbit, Vec2::ZERO), screen.center());
+        let p = map_position(screen, &orbit, Vec2::new(100., 0.));
+        assert!((p.x - screen.center().x - 100.).abs() < 0.01);
+        orbit.distance = 500.;
+        assert!(
+            (map_position(screen, &orbit, Vec2::new(100., 0.)).x - screen.center().x - 200.).abs()
+                < 0.01
+        );
+        orbit.target.x = 100.;
+        assert_eq!(
+            map_position(screen, &orbit, Vec2::new(100., 0.)),
+            screen.center()
+        );
+        let settings = Settings::default();
+        let path = std::env::temp_dir().join(format!(
+            "urbanthat-s4-legacy-{}-{}.json",
+            std::process::id(),
+            new_id()
+        ));
+        save(
+            &path,
+            &serde_json::to_vec(
+                &serde_json::json!({"schema":"urbanthat-traffic-s4/1","settings":settings}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (expected, loaded) = load_for_replay(&path).unwrap();
+        assert!(expected.is_none());
+        assert_eq!(loaded, settings);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn scenario_graph_is_immutable_and_closure_conserves() {
         let provenance = provenance("QA", "synthetic", "not observed", true);
@@ -1317,4 +1903,307 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"schema,test\n");
         std::fs::remove_file(&path).unwrap();
     }
+}
+
+/// Real private source through production S4 calculation and exact same Egui panel,
+/// map marker renderer and software map-frame compositor. No desktop/GPU claimed.
+pub(super) fn capture_frames(
+    plan: &Planning,
+    streets: &StreetEditor,
+    out: &Path,
+) -> Result<serde_json::Value, String> {
+    use std::collections::HashMap;
+    let start = std::time::Instant::now();
+    std::fs::create_dir(out).map_err(|e| format!("Choose a new frame directory: {e}"))?;
+    let mut settings = Settings::default();
+    settings.b.shuttle.enabled = true;
+    settings.common.replay_units = 4000; // visual-only private capture sample cap
+    let graph_input = plan.residents_input(streets);
+    let s = run(graph_input, settings)?;
+    let rr = &s.branches[2].road;
+    let step = f64::from(rr.replay.step_seconds.max(1));
+    let peak = rr
+        .timeline
+        .iter()
+        .map(|x| f64::from(x.minute) * 60. / step)
+        .max_by_key(|tick| {
+            rr.replay
+                .at(*tick)
+                .iter()
+                .filter(|m| active_state(m.state) && m.edge_id.is_some())
+                .count()
+        })
+        .unwrap_or(0.);
+    let edges: BTreeMap<_, _> = s.graph.edges.iter().map(|e| (e.id, e)).collect();
+    let mut cells = BTreeMap::<(i64, i64), (u32, i64, i64)>::new();
+    for m in rr.replay.at(peak).iter().filter(|m| active_state(m.state)) {
+        if let Some(e) = m.edge_id.and_then(|id| edges.get(&id)) {
+            let a = &s.graph.nodes[e.from];
+            let b = &s.graph.nodes[e.to];
+            let q = i64::from(m.progress_permille);
+            let x = a.x_mm + (b.x_mm - a.x_mm) * q / 1000;
+            let y = a.y_mm + (b.y_mm - a.y_mm) * q / 1000;
+            let v = cells
+                .entry((x.div_euclid(1_000_000), y.div_euclid(1_000_000)))
+                .or_default();
+            v.0 += 1;
+            v.1 += x;
+            v.2 += y;
+        }
+    }
+    let (_, (n, x, y)) = cells
+        .into_iter()
+        .max_by_key(|(_, v)| v.0)
+        .ok_or("No active real replay sample near peak")?;
+    let focus = Vec3::new(x as f32 / n as f32 / 1000., 0., y as f32 / n as f32 / 1000.);
+    let (lo, hi) = s.graph.nodes.iter().fold(
+        (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
+        |(lo, hi), n| {
+            let p = Vec2::new(n.x_mm as f32 / 1000., n.y_mm as f32 / 1000.);
+            (lo.min(p), hi.max(p))
+        },
+    );
+    let c = (lo + hi) * 0.5;
+    let mut orbit = Orbit {
+        top: true,
+        yaw: 0.,
+        pitch: 1.,
+        distance: ((hi - lo).max_element() * 2.1).clamp(100., 600000.),
+        target: Vec3::new(c.x, 0., c.y),
+    };
+    let bus_plan = s.branches[2].shuttle.as_ref().and_then(|tr| {
+        let desired = peak * step / 60. + 5.;
+        let mut minutes = (0..120)
+            .flat_map(|d| [desired + f64::from(d), desired - f64::from(d)])
+            .filter(|v| *v >= 0.);
+        minutes.find_map(|minute| {
+            tr.at(minute)
+                .into_iter()
+                .find(|m| matches!(m.position, t::transit::BusPosition::OnEdge { .. }))
+                .map(|m| (minute, m.id))
+        })
+    });
+    let key = (1, 1, 1);
+    let settings = s.settings.clone();
+    let mut panel = Panel {
+        settings: settings.clone(),
+        snapshot: Some(s),
+        key: Some(key),
+        message: "Отдельное offscreen воспроизведение · исходный проект не изменён".into(),
+        variant: 2,
+        mode: 0,
+        metric: 3,
+        tick: peak,
+        speed: 2,
+        smoke_frames: 1,
+        capture_caption: "OFFSCREEN · район → активный участок · модельный поток".into(),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    ctx.set_visuals(egui::Visuals::dark());
+    let size = egui::vec2(1280., 720.);
+    let mut textures = HashMap::<egui::TextureId, egui::ColorImage>::new();
+    let mut render = |panel: &mut Panel, orbit: &mut Orbit| -> Result<image::RgbImage, String> {
+        let result = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::SidePanel::right("offscreen_live_controls")
+                    .exact_width(390.)
+                    .show(ctx, |ui| {
+                        ui.strong("OFFSCREEN · native S4 replay");
+                        egui::ScrollArea::vertical()
+                            .id_salt("simulation_workspace")
+                            .show(ui, |ui| {
+                                panel.show(
+                                    ui,
+                                    plan,
+                                    streets,
+                                    key,
+                                    orbit,
+                                    None,
+                                    settings.resident.clone(),
+                                )
+                            });
+                    });
+                let clip = ctx.available_rect();
+                let p = ctx
+                    .layer_painter(egui::LayerId::background())
+                    .with_clip_rect(clip);
+                p.rect_filled(clip, 0., Color32::from_rgb(235, 239, 228));
+                let screen = ctx.screen_rect();
+                let map = |v: Vec2| map_position(screen, orbit, v);
+                if plan.boundary.len() > 2 {
+                    let path = plan.boundary.iter().copied().map(map).collect::<Vec<_>>();
+                    p.add(egui::Shape::closed_line(
+                        path,
+                        egui::Stroke::new(1.6_f32, Color32::from_rgb(79, 114, 84)),
+                    ));
+                }
+                if let Some(s) = &panel.snapshot {
+                    let mut seen = BTreeSet::new();
+                    let mut drawn = 0usize;
+                    for e in &s.graph.edges {
+                        if drawn >= 18000 {
+                            break;
+                        }
+                        if !seen.insert((e.from.min(e.to), e.from.max(e.to))) {
+                            continue;
+                        }
+                        let a = &s.graph.nodes[e.from];
+                        let b = &s.graph.nodes[e.to];
+                        let (a, b) = (
+                            map(Vec2::new(a.x_mm as f32 / 1000., a.y_mm as f32 / 1000.)),
+                            map(Vec2::new(b.x_mm as f32 / 1000., b.y_mm as f32 / 1000.)),
+                        );
+                        if a.distance(b) > 0.8 && clip.intersects(egui::Rect::from_two_pos(a, b)) {
+                            p.line_segment(
+                                [a, b],
+                                egui::Stroke::new(1_f32, Color32::from_rgb(180, 187, 177)),
+                            );
+                            drawn += 1;
+                        }
+                    }
+                }
+                for d in plan
+                    .districts
+                    .iter()
+                    .filter(|d| d.kind == planning::districts::Kind::SettlementPoint)
+                {
+                    if let Some(pt) = d.points.first() {
+                        let pt = map(*pt);
+                        if clip.contains(pt) {
+                            p.circle_filled(pt, 2.5, Color32::from_rgb(50, 78, 67));
+                            p.text(
+                                pt + egui::vec2(4., -5.),
+                                egui::Align2::LEFT_BOTTOM,
+                                &d.name,
+                                egui::FontId::proportional(10.),
+                                Color32::from_rgb(35, 55, 47),
+                            );
+                        }
+                    }
+                }
+                panel.draw(ctx, orbit, key, None);
+            },
+        );
+        for (id, delta) in result.textures_delta.set {
+            let color = match delta.image {
+                egui::ImageData::Color(img) => (*img).clone(),
+                egui::ImageData::Font(img) => egui::ColorImage {
+                    size: img.size,
+                    pixels: img.srgba_pixels(None).collect(),
+                },
+            };
+            if let Some([x, y]) = delta.pos {
+                if let Some(full) = textures.get_mut(&id) {
+                    for row in 0..color.height() {
+                        if y + row < full.height() && x + color.width() <= full.width() {
+                            let a = (y + row) * full.width() + x;
+                            let b = row * color.width();
+                            full.pixels[a..a + color.width()]
+                                .copy_from_slice(&color.pixels[b..b + color.width()]);
+                        }
+                    }
+                }
+            } else {
+                textures.insert(id, color);
+            }
+        }
+        let jobs = ctx.tessellate(result.shapes, result.pixels_per_point);
+        let rgb = crate::views::raster(size, &jobs, &textures);
+        for id in result.textures_delta.free {
+            textures.remove(&id);
+        }
+        Ok(rgb)
+    };
+    // Warm up native grid/font layout, then save overview and focused actual replay.
+    for _ in 0..4 {
+        let _ = render(&mut panel, &mut orbit)?;
+    }
+    render(&mut panel, &mut orbit)?
+        .save(out.join("overview.png"))
+        .map_err(|e| e.to_string())?;
+    let wide_target = orbit.target;
+    let wide_distance = orbit.distance;
+    let frame_count = 192u32;
+    let fps = 24u32;
+    let seconds_per_frame = 2.5;
+    let mut shuttle_saved = false;
+    for i in 0..frame_count {
+        if i >= 120 && bus_plan.is_some() {
+            let (minute, id) = bus_plan.unwrap();
+            panel.tick =
+                ((minute * 60. + f64::from(i - 120) * seconds_per_frame) / step).min(f64::from(
+                    panel.snapshot.as_ref().unwrap().branches[2]
+                        .road
+                        .replay
+                        .horizon_tick,
+                ));
+            let ss = panel.snapshot.as_ref().unwrap();
+            if let Some(tr) = ss.branches[2].shuttle.as_ref() {
+                if let Some(bus) = tr
+                    .at(panel.tick * step / 60.)
+                    .into_iter()
+                    .find(|m| m.id == id)
+                {
+                    let point = match bus.position {
+                        t::transit::BusPosition::OnEdge { edge_id, progress } => {
+                            ss.graph.edges.iter().find(|e| e.id == edge_id).map(|e| {
+                                let a = &ss.graph.nodes[e.from];
+                                let b = &ss.graph.nodes[e.to];
+                                Vec3::new(
+                                    (a.x_mm as f64 + (b.x_mm - a.x_mm) as f64 * progress) as f32
+                                        / 1000.,
+                                    0.,
+                                    (a.y_mm as f64 + (b.y_mm - a.y_mm) as f64 * progress) as f32
+                                        / 1000.,
+                                )
+                            })
+                        }
+                        t::transit::BusPosition::AtStop { stop_id } => {
+                            ss.places.iter().find(|p| p.id == stop_id).map(|p| {
+                                Vec3::new(p.x_mm as f32 / 1000., 0., p.y_mm as f32 / 1000.)
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(p) = point {
+                        orbit.target = p;
+                        orbit.distance = 3400.;
+                    }
+                }
+            }
+            panel.capture_caption=format!("OFFSCREEN · отдельный момент {:02}:{:02} · условный шаттл #{} (не дорожная очередь)",minute as u32/60,minute as u32%60,id);
+        } else {
+            let q = (i as f32 / 30.).clamp(0., 1.);
+            let q = q * q * (3. - 2. * q);
+            orbit.target = wide_target.lerp(focus, q);
+            orbit.distance = (wide_distance.ln() * (1. - q) + 2600_f32.ln() * q).exp();
+            panel.tick = (peak + f64::from(i) * seconds_per_frame / step).min(f64::from(
+                panel.snapshot.as_ref().unwrap().branches[2]
+                    .road
+                    .replay
+                    .horizon_tick,
+            ));
+        }
+        let img = render(&mut panel, &mut orbit)?;
+        if i == 30 {
+            img.save(out.join("focused.png"))
+                .map_err(|e| e.to_string())?;
+        }
+        if i == 120 && bus_plan.is_some() {
+            img.save(out.join("shuttle.png"))
+                .map_err(|e| e.to_string())?;
+            shuttle_saved = true;
+        }
+        img.save(out.join(format!("frame{i:03}.png")))
+            .map_err(|e| e.to_string())?;
+    }
+    let s = panel.snapshot.as_ref().unwrap();
+    Ok(
+        serde_json::json!({"mode":"offscreen_native_egui_same_replay_draw","frames":frame_count,"fps":fps,"sim_seconds_per_frame":seconds_per_frame,"peak_tick":peak,"focus_active_units":n,"capture_replay_limit":s.settings.common.replay_units,"capture_replay_recorded":s.branches[2].road.replay.selected_units,"shuttle_view":shuttle_saved,"source_fingerprint":s.source_fingerprint,"demand_fingerprint":s.demand_fingerprint,"snapshot_fingerprint":sim::fingerprint(s)?,"elapsed_ms":start.elapsed().as_millis()}),
+    )
 }

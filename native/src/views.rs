@@ -457,7 +457,7 @@ pub fn map_frame(
         });
     }
 }
-fn raster(
+pub(crate) fn raster(
     size: egui::Vec2,
     jobs: &[egui::ClippedPrimitive],
     images: &std::collections::HashMap<egui::TextureId, egui::ColorImage>,

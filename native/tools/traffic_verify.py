@@ -5,7 +5,7 @@ from pathlib import Path
 
 def verify(path):
     d=json.loads(Path(path).read_text(encoding='utf8'))
-    assert d['version'].startswith('s4/') and d['population']==20875
+    assert d['version'] in ('s4/1','s4/2') and d['population']==20875
     assert d['replay_exact'] and d['snapshot_save_reopen'] and d['csv_save_reopen'] and d['no_overwrite'] and d['snapshot_bytes']>0 and d['csv_bytes']>0
     assert d['source_fingerprint'] and d['demand_fingerprint'] and d['snapshot_fingerprint']
     expected=d['baseline']['original_legs'];assert expected>0
@@ -26,6 +26,18 @@ def verify(path):
         for m in (b['by_mode'][0],b['by_mode'][2]):assert m['attempted_people']==m['attempted_units']
         c=b['by_mode'][1];assert c['attempted_units']<=c['attempted_people']
         assert b['by_mode'][3]['attempted_people']==0
+        if d['version']=='s4/2':
+            r=b['replay']
+            assert r['version']=='s4/2' and 0 < r['recorded_units'] <= min(10000,r['total_units']) <= t['attempted_units']
+            assert r['recorded_units']+r['omitted_units']==r['total_units']
+            assert r['span_limit']==500000 and r['recorded_units']<=r['span_count']<=r['span_limit']
+            assert 0 < r['query_active']==r['query_unique_ids']<=r['recorded_units']
+            assert 0<=r['query_queued']<=r['query_active'] and 0<=r['query_off_network']<=r['query_active']
+            pts=r['sample_positions'];assert 0<len(pts)<=12 and len(set(x['id'] for x in pts))==len(pts)
+            for x in pts:
+                assert x['edge_id']>0 and 0<=x['progress_permille']<=1000
+                assert x['mode'] in ('Walk','Car','Cycle') and isinstance(x['x_mm'],int) and isinstance(x['y_mm'],int)
+                if x['queued'] and x['state']=='Link':assert x['progress_permille']==1000
         tr=b.get('shuttle');shifted=0
         if tr is not None:
             selected=tr['selected_leg_indices'];shifted=len(selected)
@@ -46,6 +58,17 @@ def verify(path):
                 else:assert p['departure'] is None
             for i,r in by_id.items():
                 assert loads[i]==r['segment_load'] and max(r['segment_load'],default=0)<=r['seats']
+            if d['version']=='s4/2':
+                routes=tr['routes']; assert b['replay']['shuttle_routes']==len(routes)
+                for r in by_id.values():
+                    route=routes[r['route_index']];assert route['stop_ids']==r['stop_ids']
+                    prior=0
+                    for span in route['spans']:
+                        j=span['segment'];assert 0<=j<len(r['segment_load']) and span['edge_id']>0
+                        assert prior<=span['start_ms']<span['end_ms']
+                        assert (r['depart_min'][j]-r['depart_min'][0])*60000<=span['start_ms']
+                        assert span['end_ms']<=(r['arrive_min'][j+1]-r['depart_min'][0])*60000
+                        prior=span['end_ms']
         assert 0<=b['road_distinct_travelers']<=min(b['road_legs'],d['distinct_travelers'])
         assert 0<=b['shuttle_distinct_travelers']<=min(shifted,d['distinct_travelers'])
         assert b['road_legs']+shifted==expected,(name,b['road_legs'],shifted,expected)

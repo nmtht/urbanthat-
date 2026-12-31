@@ -34,6 +34,33 @@ pub struct Departure {
     /// Seated passengers on every directed segment; never exceeds seats.
     pub segment_load: Vec<u32>,
     pub seats: u32,
+    /// Index into Report.routes; one geometry shared by all runs in a direction.
+    #[serde(default)]
+    pub route_index: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusEdgeSpan {
+    pub edge_id: u64,
+    pub segment: usize,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusRoute {
+    pub stop_ids: Vec<u64>,
+    pub spans: Vec<BusEdgeSpan>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BusPosition {
+    OnEdge { edge_id: u64, progress: f64 },
+    AtStop { stop_id: u64 },
+    OffNetworkConnector { stop_id: u64 },
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BusFrame {
+    pub id: u32,
+    pub people: u32,
+    pub position: BusPosition,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
@@ -75,6 +102,8 @@ pub struct Report {
     pub total_wait_min: u64,
     pub total_boarded_travel_min: u64,
     pub departures: Vec<Departure>,
+    #[serde(default)]
+    pub routes: Vec<BusRoute>,
     pub passengers: Vec<PassengerLeg>,
     pub limitations: Vec<String>,
 }
@@ -113,7 +142,7 @@ fn route_offsets(
     order: &[usize],
     closed: &BTreeSet<u64>,
     connector_m: u32,
-) -> Option<Vec<u32>> {
+) -> Option<(Vec<u32>, BusRoute)> {
     let anchors = order
         .iter()
         .map(|&i| router.anchor(&stops[i], Mode::Car, connector_m))
@@ -187,6 +216,7 @@ fn route_offsets(
         }
     }
     let mut boundary = vec![0u64; order.len()];
+    let mut paths = vec![Vec::<usize>::new(); order.len() - 1];
     let mut state = finish?;
     while state != start {
         let before = prev[state];
@@ -195,6 +225,13 @@ fn route_offsets(
         }
         if state / stride != before / stride {
             boundary[state / stride] = best[state];
+        } else {
+            let stage = state / stride;
+            let edge = state % stride;
+            if stage >= paths.len() || edge >= graph.edges.len() {
+                return None;
+            }
+            paths[stage].push(edge);
         }
         state = before;
     }
@@ -214,7 +251,111 @@ fn route_offsets(
                 .checked_add(u32::from(i > 1))?,
         );
     }
-    Some(offsets)
+    let mut spans = vec![];
+    for (segment, path) in paths.iter_mut().enumerate() {
+        path.reverse();
+        // Keep original approach/egress and rounded schedule. Only actual
+        // directed edges get rendered motion; connectors/rounding are gaps.
+        let mut cursor = u64::from(offsets[segment] + u32::from(segment > 0)) * 60_000;
+        cursor = cursor.checked_add(anchors[segment].1.saturating_mul(3600) / 4000)?;
+        for &i in path.iter() {
+            let e = &graph.edges[i];
+            let end = cursor.checked_add(e.cost_ms[Mode::Car.index()]?)?;
+            spans.push(BusEdgeSpan {
+                edge_id: e.id,
+                segment,
+                start_ms: cursor,
+                end_ms: end,
+            });
+            cursor = end;
+        }
+        if cursor > u64::from(offsets[segment + 1]) * 60_000 {
+            return None;
+        }
+    }
+    Some((
+        offsets,
+        BusRoute {
+            stop_ids: order.iter().map(|&i| stops[i].id).collect(),
+            spans,
+        },
+    ))
+}
+impl Report {
+    /// Replay on actual directed edge geometry; no movement on abstract connectors.
+    pub fn at(&self, minute: f64) -> Vec<BusFrame> {
+        if !minute.is_finite() || minute < 0. || minute >= f64::from(self.config.horizon_min) {
+            return vec![];
+        }
+        let t = minute * 60_000.;
+        let mut out = vec![];
+        for d in &self.departures {
+            let Some(&first) = d.depart_min.first() else {
+                continue;
+            };
+            let Some(&last) = d.arrive_min.last() else {
+                continue;
+            };
+            if t < f64::from(first) * 60_000. || t >= f64::from(last) * 60_000. {
+                continue;
+            }
+            let Some(route) = self.routes.get(d.route_index) else {
+                continue;
+            };
+            let rel = t - f64::from(first) * 60_000.;
+            let i = route
+                .spans
+                .partition_point(|span| (span.end_ms as f64) <= rel);
+            if let Some(span) = route
+                .spans
+                .get(i)
+                .filter(|s| s.start_ms as f64 <= rel && rel < s.end_ms as f64)
+            {
+                out.push(BusFrame {
+                    id: d.id,
+                    people: d.segment_load.get(span.segment).copied().unwrap_or(0),
+                    position: BusPosition::OnEdge {
+                        edge_id: span.edge_id,
+                        progress: ((rel - span.start_ms as f64)
+                            / (span.end_ms - span.start_ms) as f64)
+                            .clamp(0., 1.),
+                    },
+                });
+                continue;
+            }
+            let dwell = (1..d.stop_ids.len().saturating_sub(1)).find(|&i| {
+                t >= f64::from(d.arrive_min[i]) * 60_000.
+                    && t < f64::from(d.depart_min[i]) * 60_000.
+            });
+            if let Some(i) = dwell {
+                out.push(BusFrame {
+                    id: d.id,
+                    people: d.segment_load.get(i).copied().unwrap_or(0),
+                    position: BusPosition::AtStop {
+                        stop_id: d.stop_ids[i],
+                    },
+                });
+                continue;
+            }
+            let j = (0..d.stop_ids.len().saturating_sub(1)).find(|&j| {
+                t >= f64::from(d.depart_min[j]) * 60_000.
+                    && t < f64::from(d.arrive_min[j + 1]) * 60_000.
+            });
+            if let Some(j) = j {
+                let target = if route.spans.get(i).is_some_and(|s| s.segment == j) {
+                    d.stop_ids[j]
+                } else {
+                    d.stop_ids[j + 1]
+                };
+                out.push(BusFrame {
+                    id: d.id,
+                    people: d.segment_load.get(j).copied().unwrap_or(0),
+                    position: BusPosition::OffNetworkConnector { stop_id: target },
+                });
+            }
+        }
+        out
+    }
 }
 /// The selected leg is exclusively assigned to transit; callers must remove these
 /// indices from the road demand, even when no seat/ride is obtained. No passenger
@@ -253,6 +394,7 @@ pub fn run(
         return Err("duplicate places / transit demand limit".into());
     }
     let mut departures = vec![];
+    let mut routes = vec![];
     let mut viable = [false; 2];
     let mut router = Router::new(Arc::new(graph.clone()));
     for direction in 0..2 {
@@ -261,12 +403,14 @@ pub fn run(
         } else {
             (0..c.stops.len()).rev().collect()
         };
-        let Some(offsets) =
+        let Some((offsets, route)) =
             route_offsets(graph, &mut router, &c.stops, &order, closed, c.connector_m)
         else {
             continue;
         };
         viable[direction] = true;
+        let route_index = routes.len();
+        routes.push(route);
         for first in (c.first_departure_min..=c.last_departure_min.min(c.horizon_min - 1))
             .step_by(c.headway_min as usize)
         {
@@ -288,6 +432,7 @@ pub fn run(
                 depart_min,
                 segment_load: vec![0; order.len() - 1],
                 seats: c.seats,
+                route_index,
             });
         }
     }
@@ -321,7 +466,7 @@ pub fn run(
         ));
     }
     selected.sort_unstable();
-    let mut r=Report{config:c.clone(),selected_leg_indices:vec![],attempted:0,boarded:0,completed:0,in_progress:0,unserved:0,no_route:0,no_departure:0,over_wait:0,no_seat:0,total_wait_min:0,total_boarded_travel_min:0,departures,passengers:vec![],limitations:vec!["Hypothetical terminus departure windows in each direction; no measured timetable, no run-to-run bus/fleet circulation guarantee, no inferred ridership. One-minute intermediate dwell. S1 routed free flow through ordered anchors preserving inbound turn bans, with geometric approach proxy; independent of simulated road queues, bus vehicles not added to road capacity/PCE. Boarding by chronological ready time then stable trip index, seats released at alighting. Selected legs removed from road demand even when cancelled; no fallback or subsequent activity rescheduling.".into()]};
+    let mut r=Report{config:c.clone(),selected_leg_indices:vec![],attempted:0,boarded:0,completed:0,in_progress:0,unserved:0,no_route:0,no_departure:0,over_wait:0,no_seat:0,total_wait_min:0,total_boarded_travel_min:0,departures,routes,passengers:vec![],limitations:vec!["Hypothetical terminus departure windows in each direction; no measured timetable, no run-to-run bus/fleet circulation guarantee, no inferred ridership. One-minute intermediate dwell. S1 routed free flow through ordered anchors preserving inbound turn bans, with geometric approach proxy; independent of simulated road queues, bus vehicles not added to road capacity/PCE. Boarding by chronological ready time then stable trip index, seats released at alighting. Selected legs removed from road demand even when cancelled; no fallback or subsequent activity rescheduling.".into()]};
     for (ready, idx, i, j, access, egress) in selected {
         let source = c.stops[i].id;
         let target = c.stops[j].id;
@@ -526,6 +671,110 @@ mod tests {
         assert_eq!(r.departures[0].segment_load, vec![1, 1]);
         assert_eq!(r.departures[1].segment_load, vec![1, 1]);
         assert_eq!(r, run(&g, &p, &legs, &c, &BTreeSet::new()).unwrap());
+    }
+    #[test]
+    fn replay_uses_real_directed_edges_and_dwell_without_changing_schedule() {
+        let (g, p, c) = fixture();
+        let legs = vec![trip(1, 1, 3, 59), trip(2, 3, 1, 59)];
+        let r = run(&g, &p, &legs, &c, &BTreeSet::new()).unwrap();
+        assert_eq!(r.departures[0].arrive_min, vec![60, 62, 65]);
+        assert_eq!(r.departures[0].depart_min, vec![60, 63, 65]);
+        assert_eq!(r.routes.len(), 2);
+        assert_eq!(
+            r.routes[0]
+                .spans
+                .iter()
+                .map(|s| s.edge_id)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            r.routes[1]
+                .spans
+                .iter()
+                .map(|s| s.edge_id)
+                .collect::<Vec<_>>(),
+            vec![4, 3]
+        );
+        assert_eq!(
+            r.at(61.),
+            vec![
+                BusFrame {
+                    id: 1,
+                    people: 1,
+                    position: BusPosition::OnEdge {
+                        edge_id: 1,
+                        progress: 0.5
+                    }
+                },
+                BusFrame {
+                    id: 2,
+                    people: 1,
+                    position: BusPosition::OnEdge {
+                        edge_id: 4,
+                        progress: 0.5
+                    }
+                }
+            ]
+        );
+        assert_eq!(
+            r.at(62.5),
+            vec![
+                BusFrame {
+                    id: 1,
+                    people: 1,
+                    position: BusPosition::AtStop { stop_id: 2 }
+                },
+                BusFrame {
+                    id: 2,
+                    people: 1,
+                    position: BusPosition::AtStop { stop_id: 2 }
+                }
+            ]
+        );
+        assert_eq!(
+            r.at(64.),
+            vec![
+                BusFrame {
+                    id: 1,
+                    people: 1,
+                    position: BusPosition::OnEdge {
+                        edge_id: 2,
+                        progress: 0.5
+                    }
+                },
+                BusFrame {
+                    id: 2,
+                    people: 1,
+                    position: BusPosition::OnEdge {
+                        edge_id: 3,
+                        progress: 0.5
+                    }
+                }
+            ]
+        );
+        assert!(r.at(59.99).is_empty() && r.at(65.).is_empty());
+        let reopened: Report = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+        assert_eq!(r, reopened);
+        assert_eq!(r.at(64.), reopened.at(64.));
+    }
+    #[test]
+    fn replay_abstract_connector_is_not_a_fake_path() {
+        let (g, mut p, mut c) = fixture();
+        p[0].x_mm = -100_000;
+        c.stops[0] = p[0].clone();
+        c.connector_m = 150;
+        let r = run(&g, &p, &[trip(1, 1, 3, 59)], &c, &BTreeSet::new()).unwrap();
+        let f = r.at(60.5);
+        assert!(matches!(
+            f.iter().find(|x| x.id == 1).unwrap().position,
+            BusPosition::OffNetworkConnector { stop_id: 1 }
+        ));
+        let f = r.at(62.);
+        assert!(matches!(
+            f.iter().find(|x| x.id == 1).unwrap().position,
+            BusPosition::OnEdge { edge_id: 1, .. }
+        ));
     }
     #[test]
     fn closure_oneway_and_horizon() {

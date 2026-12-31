@@ -10,6 +10,17 @@ use std::{
 use urbanthat_sim as sim;
 mod residents;
 mod traffic;
+pub(crate) fn traffic_private() -> bool {
+    std::env::args().any(|a| {
+        a == "--traffic-private-ui-smoke"
+            || a == "--traffic-private-play"
+            || a == "--traffic-private-frames"
+    })
+}
+pub(crate) fn traffic_smoke() -> bool {
+    traffic_private() || std::env::args().any(|a| a == "--traffic-ui-smoke")
+}
+
 pub(crate) fn resident_place_candidate(d: &planning::districts::Feature) -> bool {
     residents::place_candidate(d)
 }
@@ -842,7 +853,7 @@ impl Panel {
         if std::env::args().any(|a| a == "--residents-ui-smoke") {
             self.residents_tab = true;
         }
-        if std::env::args().any(|a| a == "--traffic-ui-smoke") {
+        if traffic_smoke() {
             self.traffic_tab = true;
             self.residents_tab = false;
         }
@@ -1135,10 +1146,18 @@ impl Panel {
         orbit: &Orbit,
         key: (u64, u64, u64),
         plan: &Planning,
+        map: bool,
+        scene: Option<(&Camera, &GlobalTransform, &ImportState)>,
     ) {
         if self.traffic_tab {
-            self.traffic
-                .draw(ctx, orbit, (key.0, key.1, plan.residents_stamp()));
+            if map || scene.is_some() {
+                self.traffic
+                    .draw(ctx, orbit, (key.0, key.1, plan.residents_stamp()), scene);
+            }
+
+            return;
+        }
+        if !map {
             return;
         }
         if self.residents_tab {
@@ -1497,6 +1516,13 @@ fn fixture_input() -> Input {
         district: true,
     }
 }
+pub(crate) fn traffic_frames(
+    plan: &Planning,
+    streets: &StreetEditor,
+    out: &Path,
+) -> Result<serde_json::Value, String> {
+    traffic::capture_frames(plan, streets, out)
+}
 pub(crate) fn traffic_check(input: Input) -> Result<serde_json::Value, String> {
     traffic::check(input)
 }
@@ -1574,7 +1600,7 @@ pub(crate) fn screenshot_smoke(
         if let Some(result) = result {
             let saved=result.map_err(str::to_owned).and_then(|v|STANDARD.decode(v).map_err(|e|e.to_string())).and_then(|b|image::load_from_memory(&b).map_err(|e|e.to_string())).and_then(|img|{
                 let rgb=img.to_rgb8();let dark=rgb.pixels().filter(|p|p.0.iter().all(|&x|x<120)).count();let chromatic=rgb.pixels().filter(|p|p.0.iter().max().unwrap()-p.0.iter().min().unwrap()>30).count();
-                if rgb.width()<640||rgb.height()<480||dark<1000||chromatic<100{return Err(format!("Empty/incorrect Egui frame: {}x{}, dark {dark}, chromatic {chromatic}",rgb.width(),rgb.height()))}rgb.save(&s.path).map_err(|e|e.to_string())?;println!("Simulation workspace native Egui frame: {}x{}, dark={dark}, chromatic={chromatic}",rgb.width(),rgb.height());Ok(())
+                if rgb.width()<640||rgb.height()<480||dark<1000||chromatic<100{return Err(format!("Empty/incorrect Egui frame: {}x{}, dark {dark}, chromatic {chromatic}",rgb.width(),rgb.height()))}if traffic_private(){let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&s.path).map_err(|e|e.to_string())?;image::DynamicImage::ImageRgb8(rgb.clone()).write_to(&mut f,image::ImageFormat::Png).map_err(|e|e.to_string())?;}else{rgb.save(&s.path).map_err(|e|e.to_string())?;}println!("Simulation workspace native Egui frame: {}x{}, dark={dark}, chromatic={chromatic}",rgb.width(),rgb.height());Ok(())
             });
             match saved {
                 Ok(()) => {
@@ -1593,7 +1619,7 @@ pub(crate) fn screenshot_smoke(
         }
         return;
     }
-    if now > 120. {
+    if now > if traffic_private() { 600. } else { 120. } {
         eprintln!("Simulation workspace did not complete");
         exit.send(AppExit::error());
         return;
@@ -1602,7 +1628,9 @@ pub(crate) fn screenshot_smoke(
         // Bevy's Window screenshot occurs BEFORE the Egui pass. Reuse the production
         // map-frame compositor to capture actual live UI meshes and glyphs instead.
         let (tx, rx) = mpsc::channel();
-        let _ = std::fs::remove_file(&s.path);
+        if !traffic_private() {
+            let _ = std::fs::remove_file(&s.path);
+        }
         commands.spawn(crate::views::MapCapture::new(tx));
         s.sent = Some(now);
         s.rx = Some(Mutex::new(rx));

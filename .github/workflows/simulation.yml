@@ -1,4 +1,4 @@
-name: Simulation S0-S4
+name: Simulation S0-S4 Live
 on:
   push:
     branches: [simulation-s0-s2]
@@ -100,7 +100,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-Simulation-S0-S4-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-Simulation-S0-S4-Live-${{ runner.os }}-${{ runner.arch }}
           path: |
             native/target/debug/urbanthat-native
             native/target/debug/urbanthat-native.exe
