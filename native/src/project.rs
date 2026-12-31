@@ -32,8 +32,8 @@ impl ProjectData{
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo,Close}
 struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 #[derive(Resource)]
-pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
-impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
+pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
+impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open_fit:None,open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Без названия.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{write_file(path,bytes,true)}
@@ -64,6 +64,9 @@ impl ProjectSession{
         self.discard=false;self.overwrite=false;self.open=false;
     }
     pub(crate) fn workspace_id(&self) -> u64 { self.recovery_id }
+    /// A one-shot presentation hint on opening a large ordinary model.
+    pub(crate) fn take_open_fit(&mut self)->Option<(Vec2,f32)>{self.open_fit.take()}
+
     fn rotate_recovery(&mut self){
         self.recovery_id=new_id();self.last_recovery=None;
         self.recovery_worker=None;self.autosave_at=0.;
@@ -77,6 +80,16 @@ impl ProjectSession{
         self.dirty=self.saved.as_ref()!=self.current.as_ref();
     }
     fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;}
+}
+// Opening urban districts at the generic 370m site camera is misleading.
+// Keep existing camera behavior for small projects and never persist this fit.
+fn big_boundary_fit(points:&[Vec2])->Option<(Vec2,f32)>{
+    if points.len()<3||!points.iter().all(|p|p.is_finite()){return None}
+    let mut lo=Vec2::splat(f32::INFINITY);let mut hi=Vec2::splat(f32::NEG_INFINITY);
+    for p in points{lo=lo.min(*p);hi=hi.max(*p);}
+    let extent=(hi-lo).max_element();
+    if extent<5_000.||!extent.is_finite(){return None}
+    Some(((lo+hi)*0.5,(extent*1.4/0.83).clamp(370.,600_000.)))
 }
 const ATLAS_OPEN_HINT:&str="Пакет .utproject — папка автономного атласа. Откройте: Территориальное планирование → ГИС → Автономный атлас → Открыть пакет.";
 fn open_path(input:&str)->&str{
@@ -218,9 +231,9 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
             ProjectAction::Open|ProjectAction::Recover=>{
                 let path=PathBuf::from(session.pending_path.take().unwrap_or_default().trim());
                 let loaded=storage::load(&path);
-                match loaded{Ok((data,bytes))=>{data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.rotate_recovery();session.reset_history(bytes,action==ProjectAction::Open);if action==ProjectAction::Open{session.path=path.to_string_lossy().into_owned();}else{session.path.clear();}session.message=format!("Открыто {}",path.display());},Err(e)=>{session.message=format!("Ошибка открытия — {e}");session.dialog_action=action;session.open=true;}}
+                match loaded{Ok((data,bytes))=>{data.apply(&mut streets,&mut plan,&mut env,&mut import);import.cancel_pending();session.open_fit=if action==ProjectAction::Open{big_boundary_fit(&plan.boundary)}else{None};session.rotate_recovery();session.reset_history(bytes,action==ProjectAction::Open);if action==ProjectAction::Open{session.path=path.to_string_lossy().into_owned();}else{session.path.clear();}session.message=format!("Открыто {}",path.display());},Err(e)=>{session.message=format!("Ошибка открытия — {e}");session.dialog_action=action;session.open=true;}}
             },
-            ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.albums=default();import.views=default();import.link=default();import.origin=None;import.terrain=TerrainProject::default();import.terrain_revision=import.terrain_revision.wrapping_add(1);import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.pending_path=None;session.path.clear();session.rotate_recovery();session.message="Новый проект".into();},
+            ProjectAction::New=>{let quality=streets.quality;*streets=StreetEditor::default();streets.quality=quality;plan.clear();*env=Environment::default();import.albums=default();import.views=default();import.link=default();import.origin=None;import.terrain=TerrainProject::default();import.terrain_revision=import.terrain_revision.wrapping_add(1);import.cancel_pending();if let Ok(bytes)=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)){session.reset_history(bytes,true);}session.pending_path=None;session.open_fit=None;session.path.clear();session.rotate_recovery();session.message="Новый проект".into();},
             ProjectAction::Undo|ProjectAction::Redo=>{
                 match session.replay(action==ProjectAction::Redo){
                     Ok(Some(data))=>{
@@ -388,6 +401,20 @@ mod session_tests {
         app.update();
     }
 
+    #[test]
+    fn large_native_project_open_fits_only_once(){
+        let mut app=harness();
+        let mut plan=Planning::default();
+        plan.boundary=vec![Vec2::new(1_000.,2_000.),Vec2::new(12_000.,2_000.),Vec2::new(12_000.,8_000.),Vec2::new(1_000.,8_000.)];
+        let path=std::env::temp_dir().join(format!("large-fit-{}.urbanthat",new_id()));
+        let bytes=serde_json::to_vec(&ProjectData::capture(&StreetEditor::default(),&plan,&Environment::default(),&ImportState::default())).unwrap();
+        storage::save(&path,&bytes,false).unwrap();
+        {let mut session=app.world_mut().resource_mut::<ProjectSession>();session.pending_path=Some(path.to_string_lossy().into_owned());session.request=Some(ProjectAction::Open);}
+        app.update();
+        {let mut session=app.world_mut().resource_mut::<ProjectSession>();let (center,distance)=session.take_open_fit().unwrap();assert_eq!(center,Vec2::new(6_500.,5_000.));assert!(distance>11_000.);assert_eq!(session.take_open_fit(),None);assert!(!session.dirty&&!session.can_undo());}
+        assert!(big_boundary_fit(&[Vec2::ZERO,Vec2::X,Vec2::Y]).is_none());
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn failed_open_after_discard_keeps_unsaved_state() {
         let mut app = harness();

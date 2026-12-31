@@ -362,6 +362,13 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         project_ui(ctx,&mut project);
         return;
     }
+    if let Some((center,distance))=project.take_open_fit(){
+        // Presentation only; retain the current workspace and its edit mode.
+        orbit.target=Vec3::new(center.x,0.,center.y);
+        orbit.distance=distance;orbit.top=true;
+        atlas.locked=Some(Scale::Plan);atlas.scale=Scale::Plan;
+        *focus=false;
+    }
     vault.project_changed(&plan.strategy.vault_path,project.workspace_id());
     if vault.open {
         streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
