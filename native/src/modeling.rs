@@ -797,6 +797,7 @@ pub(crate) struct Composer {
     waiting: Option<Seed>,
     proposal: Option<Proposal>,
     status: String,
+    receipt: Option<(String, &'static str, usize)>,
 }
 pub(crate) fn intent(q: &str) -> bool {
     let q = q.trim().to_lowercase();
@@ -852,6 +853,9 @@ impl Composer {
         self.proposal.is_some()
     }
     pub fn cancel(&mut self) {
+        if let Some((_, state, _)) = self.receipt.as_mut() {
+            if *state == "preview_only" { *state = "discarded"; }
+        }
         self.waiting = None;
         self.stamp=None;self.site=None;self.layout=false;
         self.proposal = None;
@@ -1011,22 +1015,7 @@ impl Composer {
                 discard = ui.button("Отклонить").clicked();
             });
             if apply {
-                if !audit::ready(p,s)||self.stamp.is_some_and(|v|v!=agent::stamp(p)){self.status="Модель изменилась или выполняется пересчёт. Обновите эскиз.".into();return}
-                let previous=p.district_ui.selected;
-                match prop.commit(p, s, origin, territory) {
-                    Ok(()) => {
-                        if self.layout{
-                            p.district_ui.selected=previous;
-                            p.selected=None;s.selected=None;self.layout=false;
-                        }
-                        self.status = format!(
-                            "Применено операций · {}. Для отмены — «Отменить» в верхней панели.",
-                            prop.items.len()
-                        );
-                        self.proposal = None;
-                    }
-                    Err(e) => self.status = e.into(),
-                }
+                if let Err(e) = self.apply_preview(p,s,origin,territory) { self.status = e.into(); }
             } else if discard {
                 self.cancel();
                 self.status = "Эскиз отклонён. Проект не изменён.".into();
@@ -1175,4 +1164,58 @@ impl Composer{
         self.status=format!("{label} · изменения ещё не внесены.");
         Ok(())
     }
+}
+
+impl Composer {
+    // This is invoked by local review only, never by the MCP transport.
+    pub(crate) fn apply_preview(&mut self,p:&mut Planning,s:&mut StreetEditor,origin:Option<[f64;2]>,territory:bool)->Check<()> {
+        if !audit::ready(p,s)||self.stamp.is_some_and(|v|v!=agent::stamp(p)){return Err("Модель изменилась или выполняется пересчёт. Обновите эскиз.")}
+        let prop=self.proposal.as_ref().ok_or("Нет эскиза")?;
+        let previous=p.district_ui.selected;
+        prop.commit(p,s,origin,territory)?;
+        if self.layout {
+            p.district_ui.selected=previous;p.selected=None;s.selected=None;self.layout=false;
+        }
+        self.status=format!("Применено операций · {}. Для отмены — «Отменить» в верхней панели.",prop.items.len());
+        self.proposal=None;
+        if let Some((_,state,_))=self.receipt.as_mut(){*state="applied";}
+        Ok(())
+    }
+    pub(crate) fn stage_mcp(&mut self,raw:&str,p:&Planning,s:&StreetEditor,anchor:Vec2,territory:bool,origin:Option<[f64;2]>)->Check<serde_json::Value>{
+        self.stage(raw,"Эскиз от MCP",p,s,anchor,territory,origin)?;
+        let id=uuid::Uuid::new_v4().simple().to_string();
+        let count=self.proposal.as_ref().unwrap().items.len();
+        self.receipt=Some((id.clone(),"preview_only",count));
+        self.mcp_status(&id)
+    }
+    pub(crate) fn mcp_status(&self,id:&str)->Check<serde_json::Value>{
+        let (key,state,count)=self.receipt.as_ref().ok_or("Нет предложения MCP")?;
+        if key!=id{return Err("Неизвестный ID предложения")}
+        let mut v=serde_json::json!({"proposal_id":key,"status":state,"applied":*state=="applied","operation_count":count,"message":self.status});
+        if let Some(prop)=self.proposal.as_ref(){
+            let (lo,hi)=prop.bounds();
+            v["bounds"]=serde_json::json!([(lo-prop.seed.anchor).to_array(),(hi-prop.seed.anchor).to_array()]);
+            v["anchor"]=serde_json::json!(prop.seed.anchor.to_array());
+            v["labels"]=serde_json::json!(prop.items.iter().map(|i|&i.label).collect::<Vec<_>>());
+        }
+        Ok(v)
+    }
+    pub(crate) fn mcp_withdraw(&mut self,id:&str)->Check<serde_json::Value>{
+        let r=self.mcp_status(id)?;
+        if r["status"]!="preview_only"{return Err("Предложение уже рассмотрено")}
+        self.cancel();
+        self.mcp_status(id)
+    }
+}
+pub(crate) fn selection_details(p:&Planning,s:&StreetEditor,territory:bool,anchor:Vec2,offset:usize)->Option<serde_json::Value>{
+    let x=selection(p,s,territory)?;
+    let (layer,index,id)=match x.target{
+        Target::Road(i)=>("streets",Some(i),s.streets.get(i).map(|o|o.id)),
+        Target::Zone(i)=>("zones",Some(i),p.zones.get(i).map(|o|o.id)),
+        Target::District(i)=>("territory",Some(i),None),
+        Target::Building(k)=>("buildings",p.buildings.iter().position(|o|o.key==k),p.building_ids.get(&k).copied()),
+        Target::Parking(i)=>("parking",Some(i),p.parking_ids.get(i).copied()),
+        Target::Boundary=>("boundary",Some(0),Some(p.boundary_id))
+    };
+    Some(serde_json::json!({"label":x.label,"dimensions":x.dimensions,"locked":x.locked,"layer":layer,"index":index,"id":id.map(|n|n.to_string()),"vertex_count":x.pts.len(),"points":x.pts.iter().skip(offset).take(256).map(|v|(*v-anchor).to_array()).collect::<Vec<_>>(),"next_vertex_offset":(offset.saturating_add(256)<x.pts.len()).then_some(offset.saturating_add(256))}))
 }

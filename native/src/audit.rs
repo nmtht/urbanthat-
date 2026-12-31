@@ -606,3 +606,19 @@ impl Panel{
         self.matching(p,s,scope)?.ratios
     }
 }
+
+impl Panel{
+    pub(crate) fn mcp_poll(&mut self,ctx:&egui::Context){self.poll(ctx);}
+    pub(crate) fn mcp_report(&mut self,p:&Planning,s:&StreetEditor,territory:bool,start:bool)->serde_json::Value{
+        use serde_json::json;
+        if let Some(text)=self.latest(p,s,50){return json!({"status":"ready","report":text})}
+        if self.rx.is_some(){return json!({"status":"running"})}
+        if start{
+            self.opts=Options{scope:Scope::preferred(p,territory),..Default::default()};
+            self.start(p,s);
+            if self.rx.is_some(){return json!({"status":"running"})}
+        }
+        if let Some(e)=self.error{return json!({"status":"error","message":e})}
+        json!({"status":"not_ready","message":"Повторите запрос с start=true"})
+    }
+}

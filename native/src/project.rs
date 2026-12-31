@@ -245,6 +245,20 @@ fn cached_snapshot_detects_terrain_and_model_edits() {
     assert!(cache.changed(snapshot(&streets,&import)).unwrap().is_some());
 }
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
+#[test]fn mcp_batch_is_one_history_change(){
+    use crate::planning::modeling::Composer;
+    let mut streets=StreetEditor::default();let mut plan=Planning::default();
+    let env=Environment::default();let import=ImportState::default();
+    plan.dirty=false;streets.dirty=false;
+    let mut c=Composer::default();
+    let before=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
+    c.stage_mcp(r#"{"ops":[{"kind":"park","size":[40,60]},{"kind":"water","size":[20,30],"offset":[100,0]}]}"#,&plan,&streets,Vec2::ZERO,true,None).unwrap();
+    assert_eq!(before,serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap());
+    c.apply_preview(&mut plan,&mut streets,None,true).unwrap();
+    let after=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
+    let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());
+    assert_eq!(session.undo.len(),1);assert_eq!(session.undo.back().unwrap().apply(&after,false).unwrap(),before);
+}
 #[test]fn history_roundtrip(){let mut s=ProjectSession::default();s.reset_history(vec![1],true);s.observe(vec![2]);assert_eq!(s.undo.back().unwrap().apply(&[2],false).unwrap(),vec![1]);assert!(s.dirty);}
 #[test]fn project_roundtrip(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let b=serde_json::to_vec(&ProjectData::capture(&s,&p,&e,&i)).unwrap();assert!(ProjectData::decode(&b).is_ok());}
 

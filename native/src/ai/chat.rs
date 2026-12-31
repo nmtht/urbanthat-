@@ -170,6 +170,9 @@ impl Thread {
 #[derive(Default)]
 pub(super) struct Chat {
     live:Option<crate::live::Session>,
+    live_model:crate::planning::modeling::Composer,
+    live_audit:crate::planning::audit::Panel,
+    live_notes:Option<u64>,
     scenarios:bool,
     copied:bool,
     live_error:bool,
@@ -202,7 +205,7 @@ impl Chat {
     }
     fn sync(&mut self, project: u64, profiles: &[Profile]) {
         if self.project != Some(project) {
-            self.threads.clear();self.wizard=Default::default();self.live=None;self.scenarios=false;self.copied=false;self.live_error=false;
+            self.threads.clear();self.wizard=Default::default();self.live=None;self.live_model=Default::default();self.live_audit=Default::default();self.live_notes=None;self.scenarios=false;self.copied=false;self.live_error=false;
             self.project = Some(project);
             self.expanded = false;
         }
@@ -484,6 +487,7 @@ fn send_button(ui: &mut Ui, ready: bool) -> bool {
 impl settings::Panel {
     pub fn sketch_overlay(&self, ctx: &Context, orbit: &crate::Orbit) {
         if !self.open && !self.chat.mini {
+            self.chat.live_model.overlay(ctx,orbit);
             if let Some(t) = self.chat.threads.get(&self.chat.selected) {
                 t.model.overlay(ctx, orbit);
                 t.audit.overlay(ctx,orbit);
@@ -517,12 +521,16 @@ impl settings::Panel {
                 t.revision = vault.revision;
             }
         }
+        if chat.live_notes!=vault.mcp_revision(project){chat.live_notes=None;}
         if let Some(session)=chat.live.as_mut(){
+            chat.live_audit.mcp_poll(ctx);
             ctx.request_repaint_after(Duration::from_millis(120));
+            let busy=chat.threads.values().any(|t|t.pending.is_some()||t.model.preview()||t.model.pending())||self.open;
             let t=chat.threads.entry(chat.selected.clone()).or_default();
             let mut arrived=false;
             session.poll(|params|{
-                let result=agent::call(params,plan,streets,orbit,territory,origin,&t.audit,&mut t.model,t.pending.is_some()||self.open);
+                let result=if matches!(params["name"].as_str(),Some("notes_search"|"notes_read")){vault.mcp_call(project,chat.live_notes,params)}
+                    else{agent::call(params,plan,streets,orbit,territory,origin,&mut chat.live_audit,&mut chat.live_model,busy)};
                 arrived=result.is_ok()&&params["name"]=="propose_geometry";result
             });
             if arrived{t.picker=false;t.actions.open=false;t.audit.open=false;t.error=None;chat.scenarios=false;chat.mini=false;chat.expanded=false;}
@@ -577,6 +585,13 @@ impl settings::Panel {
                         let id = chat.selected.clone();
                         let profile = self.store.items.iter().find(|p| p.id == id);
                         let t = chat.threads.entry(id.clone()).or_default();
+                        if chat.live_model.preview(){
+                            ui.strong("Предложение MCP · только локальное подтверждение");
+                            ui.small("Проверьте эскиз. Операции будут применены одним пакетом; отключение MCP отклоняет эскиз.");
+                            if ui.small_button("Отключить MCP и отклонить").clicked(){chat.live=None;chat.live_model=Default::default();chat.live_audit=Default::default();chat.live_notes=None;chat.copied=false;return;}
+                            chat.live_model.ui(ui,plan,streets,orbit,territory,origin,atlas,&mut String::new());
+                            return;
+                        }
                         if ctx.input(|i|i.key_pressed(Key::F7)){
                             let v=bevy::prelude::Vec2::new;
                             plan.boundary=vec![v(-205.,-165.),v(205.,-165.),v(205.,165.),v(-205.,165.)];plan.dirty=true;
@@ -640,15 +655,20 @@ impl settings::Panel {
                                 if let Some(session)=chat.live.as_ref(){
                                     ui.label(format!("Сеанс активен · запросов {} · {}",session.calls,session.last));
                                     ui.small("Настройка содержит временный ключ. Вставьте только в доверенный MCP-клиент, затем очистите буфер обмена.");
+                                    if let Some(revision)=vault.mcp_revision(project){
+                                        let mut grant=chat.live_notes==Some(revision);
+                                        if ui.checkbox(&mut grant,"Разрешить MCP чтение подключённого снимка заметок").changed(){chat.live_notes=grant.then_some(revision);}
+                                        ui.small("Только сохранённые Markdown-заметки. При изменении базы доступ отзывается.");
+                                    }else{ui.small("Заметки закрыты: подключите или сохраните базу проекта.");}
                                     let mut stop=false;
                                     ui.horizontal_wrapped(|ui|{
                                         if ui.button(if chat.copied{"Скопировано · ещё раз"}else{"Копировать конфигурацию"}).clicked(){
                                             if let Ok(config)=session.config(){ui.output_mut(|o|o.copied_text=config);chat.copied=true;}else{chat.live_error=true;}
                                         }
                                         stop=ui.button("Отключить MCP").clicked();
-                                    });if stop{chat.live=None;chat.copied=false;chat.live_error=false;}
+                                    });if stop{chat.live=None;chat.live_model=Default::default();chat.live_audit=Default::default();chat.live_notes=None;chat.copied=false;chat.live_error=false;}
                                 }else{
-                                    ui.small("Доверенный клиент получит геометрию всей модели, выделение и последнюю актуальную проверку. Предложения открываются как эскизы. Заметки и ключи моделей недоступны.");
+                                    ui.small("Доверенный клиент получит геометрию и контекст открытой модели, выделение, стратегию и последнюю актуальную проверку. Предложения открываются как эскизы. Заметки закрыты по умолчанию; ключи моделей недоступны.");
                                     if ui.button("Включить MCP для этого проекта").clicked(){
                                         chat.live=crate::live::Session::start().ok();chat.live_error=chat.live.is_none();chat.copied=false;
                                     }
@@ -659,7 +679,7 @@ impl settings::Panel {
                         }
                         if chat.live.is_some(){
                             if t.model.preview()||t.pending.is_some(){
-                                if ui.small_button("Отключить MCP").clicked(){chat.live=None;chat.copied=false;}
+                                if ui.small_button("Отключить MCP").clicked(){chat.live=None;chat.live_model=Default::default();chat.live_audit=Default::default();chat.live_notes=None;chat.copied=false;}
                             }else if ui.small_button("MCP включён · управление").clicked(){chat.wizard.active=false;chat.scenarios=true;}
                         }
                         if t.pending.is_none() && t.actions.open && ui.button("Анализ территории · пространственные и нормативные проверки").clicked(){

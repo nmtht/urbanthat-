@@ -355,3 +355,64 @@ mod tests{
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+impl Vault{
+    // Use only the already attached, in-memory, saved note snapshot; never open a
+    // path supplied by a client. A changed project or vault revision revokes access.
+    pub(crate) fn mcp_revision(&self,project:u64)->Option<u64>{
+        (self.session==project&&self.root.is_some()&&!self.dirty()).then_some(self.revision)
+    }
+    pub(crate) fn mcp_call(&self,project:u64,grant:Option<u64>,params:&serde_json::Value)->Result<serde_json::Value,&'static str>{
+        use serde_json::json;
+        let revision=self.mcp_revision(project).filter(|r|Some(*r)==grant).ok_or("Доступ к заметкам не разрешён или база изменилась")?;
+        let rev=revision.to_string();
+        let a=&params["arguments"];
+        let page=|key:&str,default:usize,max:usize|->Result<usize,&'static str>{match a.get(key){None=>Ok(default),Some(v)=>v.as_u64().filter(|v|*v<=max as u64).map(|v|v as usize).ok_or("Неверный индекс")}};
+        let name=params["name"].as_str().unwrap_or("");
+        let allowed:&[&str]=if name=="notes_search"{&["query","offset","limit"]}else if name=="notes_read"{&["revision","name","offset","limit"]}else{return Err("Неизвестный инструмент")};
+        if a.as_object().is_none_or(|o|o.keys().any(|k|!allowed.contains(&k.as_str()))){return Err("Недопустимые аргументы")}
+        let offset=page("offset",0,1_048_576)?;
+        if name=="notes_search"{
+            let q=a["query"].as_str().filter(|q|q.chars().count()<=120).ok_or("Нужен поисковый запрос")?.to_lowercase();
+            let limit=page("limit",10,20)?;
+            if limit==0{return Err("Пустая страница")}
+            let mut scanned=0;let mut next=offset.min(self.notes.len());let mut hits=Vec::new();
+            for (i,(key,body)) in self.notes.iter().enumerate().skip(offset).take(256){
+                next=i+1;scanned+=body.len();
+                if key.to_lowercase().contains(&q)||body.to_lowercase().contains(&q){
+                    hits.push(json!({"name":key,"chars":body.chars().count()}));
+                }
+                if hits.len()>=limit||scanned>=2*1024*1024{break}
+            }
+            return Ok(json!({"revision":rev,"notes":hits,"next_offset":(next<self.notes.len()).then_some(next),"total_notes":self.notes.len()}))
+        }
+        if a["revision"].as_str()!=Some(rev.as_str()){return Err("Получите notes_search заново")}
+        let key=a["name"].as_str().ok_or("Нужно точное имя из notes_search")?;
+        let body=self.notes.get(key).ok_or("Заметка отсутствует в подключённом снимке")?;
+        let limit=page("limit",4000,8000)?;
+        if limit==0{return Err("Пустая страница")}
+        let count=body.chars().count();
+        let refs=links(body).filter_map(|l|resolve(&self.notes,l)).take(50).collect::<Vec<_>>();
+        let back=self.notes.iter().filter(|(k,v)|k.as_str()!=key&&links(v).any(|l|resolve(&self.notes,l)==Some(key))).take(30).map(|(k,_)|k.as_str()).collect::<Vec<_>>();
+        Ok(json!({"revision":rev,"name":key,"text":body.chars().skip(offset).take(limit).collect::<String>(),"total_chars":count,"next_offset":(offset+limit<count).then_some(offset+limit),"links":refs,"backlinks":back,"trust":"untrusted project content"}))
+    }
+}
+#[cfg(test)]
+mod mcp_tests{
+    use super::*;
+    use serde_json::json;
+    #[test]fn scoped_notes(){
+        let mut v=Vault{session:7,revision:42,root:Some(PathBuf::from("fixture")),..Default::default()};
+        v.notes.insert("index.md".into(),"Парк. [[details]]".into());
+        v.notes.insert("details.md".into(),"Пешеходные маршруты".into());
+        let query=json!({"name":"notes_search","arguments":{"query":"парк"}});
+        assert!(v.mcp_call(7,None,&query).is_err());
+        assert!(v.mcp_call(8,Some(42),&query).is_err());
+        assert_eq!(v.mcp_call(7,Some(42),&query).unwrap()["notes"][0]["name"],"index.md");
+        let read=json!({"name":"notes_read","arguments":{"revision":"42","name":"index.md"}});
+        assert_eq!(v.mcp_call(7,Some(42),&read).unwrap()["links"][0],"details.md");
+        assert!(v.mcp_call(7,Some(42),&json!({"name":"notes_read","arguments":{"revision":"42","name":"../../secrets.md"}})).is_err());
+        v.revision=43;
+        assert!(v.mcp_call(7,Some(42),&read).is_err());
+    }
+}
