@@ -102,7 +102,7 @@ impl Snapshot{
         if opts.target==1{points.extend(p.stops.iter().map(|x|x.p));}
         let mut areas=vec![];
         for (i,d) in p.districts.iter().enumerate(){
-            if matches!(d.kind,Kind::District|Kind::Park|Kind::Water|Kind::Stream|Kind::Greenway){areas.push((i,d.kind,d.points.clone()));}
+            if matches!(d.kind,Kind::District|Kind::Park|Kind::Forest|Kind::Water|Kind::Stream|Kind::Greenway){areas.push((i,d.kind,d.points.clone()));}
             if opts.target>0 && d.kind==Kind::Facility && d.card.get().is_some_and(|x|x.id==if opts.target==1{"stop"}else{"school"}){
                 if let Some(pt)=d.points.first(){points.push(*pt);}
             }
@@ -201,7 +201,7 @@ fn calculate(x:Snapshot)->Result<Report,&'static str>{
         }
         let part=clip_to(poly(&v),m);
         if part.unsigned_area()<=EPS{continue}
-        match kind{Kind::Park=>green.push(part),Kind::Water=>water.push(part),Kind::District=>zones.push((i+1,part)),_=>{}}
+        match kind{Kind::Park|Kind::Forest=>green.push(part),Kind::Water=>water.push(part),Kind::District=>zones.push((i+1,part)),_=>{}}
     }
     pairs(&zones,"Функциональные зоны",&mut r)?;
     let zones_n=zones.len();
@@ -297,7 +297,7 @@ fn calculate(x:Snapshot)->Result<Report,&'static str>{
 mod tests{
     use super::*;
     fn rect(x:f32,y:f32,w:f32,h:f32)->Vec<Vec2>{vec![Vec2::new(x,y),Vec2::new(x+w,y),Vec2::new(x+w,y+h),Vec2::new(x,y+h)]}
-    fn house(x:f32)->BuildingRecord{BuildingRecord{key:x as u64,owner:None,footprint:poly(&rect(x,0.,10.,10.)),height:12.,floor:3.,count:4,kind:0,imported:false}}
+    fn house(x:f32)->BuildingRecord{BuildingRecord{source:None,key:x as u64,owner:None,footprint:poly(&rect(x,0.,10.,10.)),height:12.,floor:3.,count:4,kind:0,imported:false}}
     fn sample()->Snapshot{Snapshot{name:"Тест".into(),ring:rect(0.,0.,20.,20.),opts:Options{scope:Scope::Project,..Default::default()},stamp:3,buildings:vec![],plates:vec![],areas:vec![],roads:vec![],lots:vec![],points:vec![]}}
     #[test]fn clip_union_touch_and_crossing(){
         let mut x=sample();

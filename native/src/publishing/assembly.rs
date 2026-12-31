@@ -310,7 +310,7 @@ impl Draft {
             Zones if !scene.zones.is_empty()||!scene.districts.is_empty()=>K::Zones,
             Roads if !scene.roads.is_empty()=>K::Roads,
             Transit if !scene.stops.is_empty()=>K::Transit,
-            Green if scene.districts.iter().any(|d|matches!(d.kind,crate::planning::districts::Kind::Greenway|crate::planning::districts::Kind::Water|crate::planning::districts::Kind::Stream|crate::planning::districts::Kind::Park))||scene.zones.iter().any(|z|z.1=="Парки и зелень")=>K::Green,
+            Green if scene.districts.iter().any(|d|matches!(d.kind,crate::planning::districts::Kind::Greenway|crate::planning::districts::Kind::Water|crate::planning::districts::Kind::Stream|crate::planning::districts::Kind::Park|crate::planning::districts::Kind::Forest))||scene.zones.iter().any(|z|z.1=="Парки и зелень")=>K::Green,
             Massing if !scene.blocks.is_empty()||!scene.roads.is_empty()||!scene.zones.is_empty()=>K::Massing,
             Perspective if !scene.blocks.is_empty()||!scene.roads.is_empty()||!scene.zones.is_empty()=>K::Perspective,
             Metrics=>K::Metrics,

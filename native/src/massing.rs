@@ -574,7 +574,7 @@ pub(super) fn rails(lower: &Tier, upper: &Tier, height: f32, out: &mut BoxBatch)
 mod tests {
     use super::*;
     fn sample() -> BuildingRecord {
-        BuildingRecord {
+        BuildingRecord {source:None,
             key: 1,
             owner: None,
             footprint: rect(Vec2::ZERO, Vec2::new(30., 20.)),

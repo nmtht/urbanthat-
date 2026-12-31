@@ -4,14 +4,14 @@ use egui::Color32 as Ink;
 use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
 #[derive(Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize,Debug)]
-pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub,Settlement,Facility,Linear}
+pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub,Settlement,Facility,Linear,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportArea,HeritageArea,LegalZone,TransportPoint,TransportLine,HeritagePoint}
 use Kind::*;
-const TYPES:[Kind;10]=[District,Settlement,Facility,Linear,Park,Water,Greenway,Stream,Axis,Hub];
+const TYPES:[Kind;22]=[District,Settlement,Facility,Linear,Park,Water,Greenway,Stream,Axis,Hub,LegalZone,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportPoint,TransportLine,TransportArea,HeritagePoint,HeritageArea];
 impl Kind{
-    pub fn point(self)->bool{matches!(self,Hub|Facility)}
+    pub fn point(self)->bool{matches!(self,Hub|Facility|SettlementPoint|TransportPoint|HeritagePoint)}
 
-    pub fn area(self)->bool{matches!(self,District|Park|Water|Settlement)}
-    pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Settlement=>"Граница населённого пункта",Facility=>"Объект местного значения",Linear=>"Линейный объект",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр"}}
+    pub fn area(self)->bool{matches!(self,District|Park|Water|Settlement|Forest|Farmland|LandCover|Protected|FacilityArea|TransportArea|HeritageArea|LegalZone)}
+    pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Settlement=>"Граница населённого пункта",Facility=>"Объект местного значения",Linear=>"Линейный объект",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр",Forest=>"Лес",Farmland=>"Сельхозугодья",LandCover=>"Землепользование (факт)",Protected=>"Охраняемая территория",SettlementPoint=>"Населённый пункт (точка)",FacilityArea=>"Площадка объекта",TransportArea=>"Транспортная площадка",HeritageArea=>"Территория наследия",LegalZone=>"Зона документа (с источником)",TransportPoint=>"Транспортный объект (точка)",TransportLine=>"Транспортный объект (линия)",HeritagePoint=>"Объект наследия (точка)"}}
 }
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(default)]
@@ -79,6 +79,8 @@ fn hatch(p:&egui::Painter,points:&[egui::Pos2],unit:f32,ink:Ink){
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
+    #[serde(default="new_id")] pub id:u64,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub source:Option<ObjectSource>,
     #[serde(default)] pub card:catalog::Card,
     #[serde(default)] pub graphic:Graphic,
     #[serde(default)] pub note:String,
@@ -103,9 +105,10 @@ pub(crate) fn fill_ring(p:&egui::Painter,pts:&[egui::Pos2],ink:Ink){
 }
 impl Feature{
     pub(crate) fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
-        Self{kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
+        Self{id:new_id(),source:None,kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
+        if self.id==0||self.id==u64::MAX||self.source.as_ref().is_some_and(|s|!s.valid())||(self.kind==LegalZone&&!self.source.as_ref().is_some_and(ObjectSource::identified)){return false}
         if !self.card.class.is_empty()&&!self.card.get().is_some_and(|c|self.kind==if c.line{Linear}else{Facility}){return false}
         let p=&self.points;
         p.len()<=5000 && p.iter().all(|v|v.is_finite()&&v.abs().max_element()<5e7)&&
@@ -126,6 +129,7 @@ impl Feature{
             Park=>[185,227,75],Water=>[120,181,244],Greenway=>[105,152,43],Stream=>[38,198,215],
             Settlement=>[242,126,104],Facility=>[230,15,164],Linear=>[115,103,179],Axis=>[223,14,172],Hub=>[47,40,198],
             District=>return use_color(self.spec.use_type),
+            Forest=>[63,117,69],Farmland=>[210,180,102],LandCover=>[145,154,154],Protected=>[77,157,126],SettlementPoint=>[212,94,83],FacilityArea=>[230,15,164],TransportArea|TransportPoint|TransportLine=>[100,112,151],HeritageArea|HeritagePoint=>[171,100,54],LegalZone=>[197,80,224],
         };Ink::from_rgb(c[0],c[1],c[2])
     }
 }
@@ -277,7 +281,7 @@ pub struct Panel {
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
     class:&'static str,query:String,filter_kind:usize,
     pub wash:u8, radius:f32, split:bool, moving:bool, anchor:Option<Vec2>,
-    loose: bool, fine: bool, filter: String, usage: LandUse,
+    loose: bool, fine: bool, filter: String, usage: LandUse, source: ObjectSource,
 }
 pub(crate) fn zone_title(u: LandUse) -> &'static str {
     match u {
@@ -376,7 +380,7 @@ fn divide(items:&mut Vec<Feature>,i:usize,a:Vec2,b:Vec2)->Result<(),String>{
             if !p.interiors().is_empty(){return Err("Получился контур с отверстием".into())}
             let mut x=src.clone();
             set_points(&mut x,ring_points(p.exterior()))?;
-            if !out.is_empty(){x.name=format!("{} · {}",x.name,out.len()+1);}
+            if !out.is_empty(){x.id=new_id();x.name=format!("{} · {}",x.name,out.len()+1);}
             out.push(x);
         }
     }
@@ -397,7 +401,7 @@ impl Panel {
     pub fn close(&mut self){self.reset();self.open=false;}
     fn start(&mut self,k:Kind,op:Edit){
         self.reset();self.class="";self.draw=true;self.kind=k;self.edit=op;
-        if op==Edit::New {self.selected=None;}
+        if op==Edit::New {self.selected=None;self.source=ObjectSource::default();}
         if !k.area() && matches!(self.mode,ShapeMode::Box|ShapeMode::Brush|ShapeMode::Oval) {self.mode=ShapeMode::Trace;}
     }
     fn finish(&mut self,items:&mut Vec<Feature>)->Result<(),String>{
@@ -414,6 +418,7 @@ impl Panel {
             c.assign(&mut x);x.name=format!("{} {}",c.title,items.len()+1);
         }
         if x.kind==District{x.spec=ZoneSpec::preset(self.usage);}
+        if x.kind==LegalZone {x.source=if self.edit==Edit::New{Some(self.source.clone())}else{self.selected.and_then(|i|items.get(i)).and_then(|f|f.source.clone())};if !x.source.as_ref().is_some_and(ObjectSource::identified){self.draft=x.points;return Err("Укажите название документа и точную ссылку/реквизиты источника".into())}}
         if !x.valid(){
             if self.mode==ShapeMode::Nodes{self.draft=x.points;}else if let Some(v)=control{self.draft=v;}
             return Err("Проверьте число точек и самопересечения. Минимальная площадь 4 м².".into());
@@ -478,6 +483,7 @@ pub(crate) fn decode(data:&str,origin:Option<[f64;2]>,local:bool)->Result<Vec<Fe
             let kind=if props["ut_kind"].is_null(){base}else{serde_json::from_value(props["ut_kind"].clone()).map_err(|e|e.to_string())?};
             if kind.area()!=base.area()||(kind.point())!=(base.point()){return Err("Тип геометрии не совпадает".into())}
             let mut item=Feature::new(kind,pts,props["name"].as_str().unwrap_or(kind.label()).into());
+            if !props["ut_source"].is_null(){item.source=Some(serde_json::from_value(props["ut_source"].clone()).map_err(|e|e.to_string())?);}
             if !props["ut_card"].is_null(){item.card=serde_json::from_value(props["ut_card"].clone()).map_err(|e|e.to_string())?;}
             if !props["ut_graphic"].is_null(){item.graphic=serde_json::from_value(props["ut_graphic"].clone()).map_err(|e|e.to_string())?;}
             for (key,field) in [("ut_note",&mut item.note),("purpose",&mut item.purpose),("details",&mut item.details),("location",&mut item.location),("limits",&mut item.limits)]{
@@ -507,7 +513,7 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
             json!([lon+q.x as f64/(111320.*lat.to_radians().cos()),lat-q.y as f64/111132.])
         }).collect();
         let (typ,coords)=if x.kind.area(){pts.push(pts[0].clone());("Polygon",json!([pts]))}else if x.kind.point(){("Point",pts[0].clone())}else{("LineString",json!(pts))};
-        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_card":x.card,"ut_note":x.note,"ut_graphic":x.graphic,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
+        features.push(json!({"type":"Feature","properties":{"name":x.name,"ut_kind":x.kind,"ut_source":x.source,"ut_card":x.card,"ut_note":x.note,"ut_graphic":x.graphic,"purpose":x.purpose,"details":x.details,"location":x.location,"limits":x.limits,"use":x.spec.use_type,"far":x.spec.far,"height":x.spec.height,"green":x.spec.green,"coverage":x.spec.coverage,"width":x.width},"geometry":{"type":typ,"coordinates":coords}}));
     }
     Ok(json!({"type":"FeatureCollection","features":features}).to_string())
 }
@@ -648,6 +654,7 @@ impl Planning{
             if i==2{ui.separator();catalog::browser(t,ui);ui.small("Без классификации");}
             if i==4{ui.separator();ui.strong("Зелёно-голубой каркас");}
             if i==8{ui.separator();ui.strong("Проектные предложения");}
+            if i==10{ui.separator();ui.strong("Документы и фактические объекты");}
             if ui.selectable_label(t.draw&&t.class.is_empty()&&t.edit==Edit::New&&t.kind==k,k.label()).clicked(){t.start(k,Edit::New);}
         }
         ui.separator();
@@ -660,6 +667,11 @@ impl Planning{
         if t.draw{
             ui.heading(match t.edit{Edit::Add=>"Расширение границы",Edit::Cut=>"Подрезка границы",_=>catalog::LIST.iter().find(|c|c.id==t.class).map_or(t.kind.label(),|c|c.title)});
             if t.kind==Settlement && self.strategy.scheme {ui.label("Уточните применимость по п. 3 ч. 1 ст. 19 ГрК РФ.");}
+            if t.kind==LegalZone&&t.edit==Edit::New{
+                ui.small("Только зона подтверждённого документа, не OSM landuse и не проектная гипотеза.");
+                ui.label("Документ / орган");ui.text_edit_singleline(&mut t.source.provider);
+                ui.label("Ссылка, номер, лист карты");ui.text_edit_singleline(&mut t.source.reference);
+            }
             if t.kind==District&&t.edit==Edit::New{
                 ui.strong("Назначение зоны");
                 for u in USES {
@@ -724,7 +736,8 @@ impl Planning{
         if let Some(i)=t.selected.filter(|&i|i<self.districts.len()){
             let x=&mut self.districts[i];
             ui.strong(x.kind.label());
-            ui.text_edit_singleline(&mut x.name);
+            ui.text_edit_singleline(&mut x.name);ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);}
+            if x.kind==LegalZone{ui.small("Граница из документа; текущую редакцию и юридическую силу проверяйте по источнику. Не создаёт застройку автоматически.");}
             ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
             if ui.button(if x.note.is_empty(){"Связать с заметкой".into()}else{format!("Смыслы · {}",x.note)}).clicked(){vault.object(i,x);}
             if matches!(x.kind,Facility|Linear){
@@ -807,7 +820,7 @@ impl Planning{
             }else if !x.kind.area()&&!x.kind.point(){
                 ui.add(egui::Slider::new(&mut x.width,1.0..=500.).text("Ширина, м"));
             }
-            if ui.button("Удалить объект").clicked(){self.districts.remove(i);t.selected=None;t.reset();}
+            if ui.button("Удалить объект").clicked(){self.districts.remove(i);self.dirty=true;t.selected=None;t.reset();}
         }
         ui.collapsing("Импорт и экспорт GeoJSON",|ui|{
         ui.strong("Путь к GeoJSON");
@@ -988,4 +1001,15 @@ fn narrow_park_fill_uses_only_original_vertices(){
     let mesh=out.shapes.iter().find_map(|s|match &s.shape{Shape::Mesh(m)=>Some(m),_=>None}).unwrap();
     assert_eq!(mesh.indices.len(),3);
     assert!(mesh.vertices.iter().all(|v|pts.contains(&v.pos)));
+}
+
+#[test]
+fn typed_native_features_create_edit_export_with_source(){
+    let mut panel=Panel::default();let mut items=vec![];
+    for kind in TYPES{panel.start(kind,Edit::New);panel.mode=ShapeMode::Nodes;panel.source=ObjectSource{provider:"Test planning document".into(),reference:"test map sheet 1".into(),..default()};panel.draft=if kind.point(){vec![Vec2::ZERO]}else if kind.area(){vec![Vec2::ZERO,Vec2::X*20.,Vec2::splat(20.),Vec2::Y*20.]}else{vec![Vec2::ZERO,Vec2::X*20.]};panel.finish(&mut items).unwrap();}
+    assert_eq!(items.len(),TYPES.len());assert_eq!(items.iter().map(|x|x.id).collect::<std::collections::BTreeSet<_>>().len(),items.len());
+    let legal=items.iter().find(|x|x.kind==LegalZone).unwrap();assert!(legal.source.as_ref().unwrap().identified());
+    let mut missing=legal.clone();missing.source=None;assert!(!missing.valid());
+    let bytes=encode(&items,None,true).unwrap();let copy=decode(&bytes,None,true).unwrap();assert_eq!(copy.iter().map(|x|x.kind).collect::<Vec<_>>(),items.iter().map(|x|x.kind).collect::<Vec<_>>());assert_eq!(copy.iter().find(|x|x.kind==LegalZone).unwrap().source,legal.source);
+    assert!(parent(&[legal.clone()],&[Vec2::ONE,Vec2::splat(2.),Vec2::new(1.,2.)]).is_none());
 }

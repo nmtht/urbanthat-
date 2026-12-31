@@ -190,7 +190,7 @@ pub(super) fn corridor(
 fn corridor_follows_station_and_preserves_surroundings() {
     let mut grid = HeightGrid::demo();
     grid.samples.fill(Some(0.));
-    let street = Street {
+    let street = Street {source:None,
         id: 1,
         name: String::new(),
         profile: Profile::default(),

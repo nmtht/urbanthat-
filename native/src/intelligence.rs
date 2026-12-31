@@ -150,7 +150,7 @@ impl Planning{
         }
         for f in &self.districts{
             match f.kind{
-                districts::Kind::Park=>green+=overlap(&poly(&f.points)),
+                districts::Kind::Park|districts::Kind::Forest=>green+=overlap(&poly(&f.points)),
                 districts::Kind::Water=>water+=overlap(&poly(&f.points)),
                 _=>{}
             }

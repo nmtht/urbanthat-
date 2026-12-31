@@ -82,18 +82,14 @@ impl Planning {
     pub fn summary(&mut self, ui: &mut egui::Ui, d: Desk) {
         let zones = &self.metrics.zones;
         let area = zones.iter().map(|z| z.gross).sum::<f64>();
-        let floor = zones.iter().map(|z| z.floor).sum::<f64>();
         let (value, sub) = match d {
             Streets => (
                 format!("{:.2} км", self.mobility_cache[0] / 1000.),
                 format!("Оси · остановок {}", self.metrics.stops),
             ),
             Architecture => (
-                format!("{floor:.0} м²"),
-                format!(
-                    "Площадь этажей · зданий {}",
-                    zones.iter().map(|z| z.buildings).sum::<usize>()
-                ),
+                format!("{:.0} м²",self.buildings.iter().map(|b|b.footprint.unsigned_area()*b.count as f64).sum::<f64>()),
+                format!("Схематическая площадь этажей · зданий {}",self.buildings.len()),
             ),
             _ => (
                 format!("{:.2} га", area / 10000.),
@@ -121,7 +117,7 @@ impl Planning {
         };
         if count == 0 {
             ui.label(match d {
-                Architecture => "Создайте зону или импортируйте здания на участке.",
+                Architecture => "Начертите независимое здание или импортируйте существующие.",
                 Streets => "Начертите улицу для настройки профиля.",
                 _ => "Начертите зону для генерации квартала.",
             });

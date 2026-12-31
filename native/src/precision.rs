@@ -115,7 +115,7 @@ impl Planning {
 
     fn numeric(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
         let road=self.tool==PlanTool::None && matches!(s.tool,Tool::Line|Tool::Curve);
-        let closed=matches!(self.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary);
+        let closed=matches!(self.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary|PlanTool::Building);
         if !road && !closed && !matches!(self.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){
             ui.small("Для ввода координат начните линию, кривую, сооружение или полигон.");
             return
@@ -183,11 +183,11 @@ pub(super) fn simple_ring(p:&[Vec2])->bool{
 impl Planning {
     fn vertex_ui(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
         let Some(pick)=self.selected else{return};
-        if !matches!(pick,Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary|Pick::Street(_)|Pick::Structure(_)){return}
+        if !matches!(pick,Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary|Pick::Street(_)|Pick::Structure(_)|Pick::Building(_)){return}
         let Some(id)=self.object_id(pick,s) else{return};
         let mut v=self.vertices(s);
         if v.len()<2{return}
-        let closed=matches!(pick,Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary);
+        let closed=matches!(pick,Pick::Zone(_)|Pick::Parking(_)|Pick::Boundary|Pick::Building(_));
         let fixed=matches!(pick,Pick::Structure(_));
         ui.collapsing("Вершины и рёбра",|ui|{
             if self.is_locked(s){ui.label("Закреплено");return}

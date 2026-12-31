@@ -388,7 +388,7 @@ impl Graph {
 mod tests {
     use super::*;
     fn road(a: Vec2, b: Vec2) -> Street {
-        Street {
+        Street {source:None,
             id: new_id(),
             points: vec![a, b],
             name: "Банк".into(),
@@ -512,7 +512,7 @@ mod coverage {
         let mut st = StreetEditor::default();
         st.replace(
             [0., 100.]
-                .map(|x| Street {
+                .map(|x| Street {source:None,
                     id: new_id(),
                     points: vec![Vec2::new(x, -80.), Vec2::new(x, 80.)],
                     layer: 0,

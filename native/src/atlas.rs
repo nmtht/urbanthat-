@@ -736,7 +736,7 @@ pub fn seed_atlas(plan: &mut Planning, streets: &mut StreetEditor) {
     let rotate = |x: f32, y: f32| Vec2::from_angle(-0.31).rotate(Vec2::new(x, y + 0.00042 * x * x));
     let mut roads = Vec::new();
     let mut add = |points: Vec<Vec2>, class: RoadClass| {
-        roads.push(Street {
+        roads.push(Street {source:None,
             id: new_id(),
             name: format!("Проспект {}", roads.len() + 1),
             points,

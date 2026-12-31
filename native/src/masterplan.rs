@@ -81,7 +81,7 @@ impl Wizard{
         if !v.is_empty()&&!valid(v){return Err("Выбранный контур некорректен.")}
         let masks=[v,p.boundary.as_slice()].into_iter().filter(|v|!v.is_empty()).map(poly).collect::<Vec<_>>();
         let mut refs:Vec<_>=p.zones.iter().map(|z|poly(&z.poly)).chain(p.parking.iter().map(|v|poly(v))).collect();
-        refs.extend(p.districts.iter().filter(|d|matches!(d.kind,districts::Kind::Water|districts::Kind::Park)).map(|d|poly(&d.points)));
+        refs.extend(p.districts.iter().filter(|d|matches!(d.kind,districts::Kind::Water|districts::Kind::Park|districts::Kind::Forest)).map(|d|poly(&d.points)));
         refs.extend(p.districts.iter().filter(|d|matches!(d.kind,districts::Kind::Stream|districts::Kind::Greenway)).flat_map(|d|d.points.windows(2).map(move|w|corridor(w[0],w[1],(d.width/2.).max(1.)))));
         refs.extend(s.streets.iter().flat_map(|road|road.points.windows(2).map(move|w|corridor(w[0],w[1],road.profile.total()/2.))));
         let obstacles=refs.iter().chain(p.buildings.iter().map(|b|&b.footprint)).filter_map(|b|Some((b.bounding_rect()?,b))).collect::<Vec<_>>();

@@ -1,4 +1,6 @@
 mod updates;
+mod object_source;
+pub use object_source::ObjectSource;
 mod ai;
 mod basemap;
 mod knowledge;
@@ -59,7 +61,7 @@ impl Orbit {
 #[derive(Deserialize)]
 struct Osm { elements:Vec<Way> }
 #[derive(Deserialize)]
-struct Way { geometry:Option<Vec<Coord>>, tags:Option<std::collections::HashMap<String,String>> }
+struct Way { #[serde(default)] id:Option<u64>, #[serde(rename="type",default)] kind:String, geometry:Option<Vec<Coord>>, tags:Option<std::collections::HashMap<String,String>> }
 #[derive(Deserialize)]
 struct Coord { lat:f64, lon:f64 }
 
@@ -84,6 +86,10 @@ fn main() {
     // A side-effect-free identity probe for CI, diagnostics and manual bootstrap.
     if std::env::args_os().nth(1).is_some_and(|s|s=="--build-info"){
         println!("{}",updates::build_info());return;
+    }
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--check-native-project"){
+        let result=std::env::args_os().nth(2).ok_or("Укажите файл .urbanthat".to_owned()).and_then(|p|project::check_native_project(std::path::Path::new(&p)));
+        match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
     }
     if std::env::args_os().nth(1).is_some_and(|s|s=="--mcp-live"){
         if let Err(e)=live::serve(){eprintln!("{e}");std::process::exit(1);}
@@ -279,8 +285,8 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         let branch = new_id();
         let junction = Vec2::new(-45.0, 0.0);
         streets.replace(vec![
-            Street { id: avenue, points: vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)], profile, name:"Тестовый проспект".into(), layer:0 },
-            Street { id: branch, points: vec![junction,Vec2::new(-45.,-42.)], profile: Profile::default(), name:"Боковая улица".into(), layer:0 },
+            Street {source:None, id: avenue, points: vec![Vec2::new(-65.,0.),Vec2::new(65.,0.)], profile, name:"Тестовый проспект".into(), layer:0 },
+            Street {source:None, id: branch, points: vec![junction,Vec2::new(-45.,-42.)], profile: Profile::default(), name:"Боковая улица".into(), layer:0 },
         ]);
         let a = ApproachKey { street: avenue, reversed: false };
         let b = ApproachKey { street: branch, reversed: false };

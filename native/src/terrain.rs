@@ -504,7 +504,7 @@ pub fn terrain_ui(ui:&mut egui::Ui,import:&mut ImportState,streets:&mut StreetEd
                 let b=grid.world(grid.size[0]-1,grid.size[1]-1,origin);
                 [a.lerp(b,0.2),a.lerp(b,0.8)]
             });
-            streets.streets.push(Street{id:new_id(),name:"Пример рельефа".into(),points:axis.to_vec(),profile:Profile::default(),layer:0});
+            streets.streets.push(Street{source:None,id:new_id(),name:"Пример рельефа".into(),points:axis.to_vec(),profile:Profile::default(),layer:0});
             streets.selected=Some(0);
             streets.dirty=true;
         }

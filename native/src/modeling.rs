@@ -389,7 +389,7 @@ fn item(op: &Op, seed: &Seed, p: &Planning, s: &StreetEditor) -> Check<Item> {
                 }
                 r.clone()
             } else {
-                Street {
+                Street {source:None,
                     id: new_id(),
                     points: vec![],
                     profile: Profile::default(),
@@ -450,12 +450,12 @@ fn item(op: &Op, seed: &Seed, p: &Planning, s: &StreetEditor) -> Check<Item> {
                     .find(|x| x.key == k)
                     .or_else(|| p.pinned.get(&k))
                     .ok_or("Здание не найдено")?;
-                if b.imported || b.owner.is_some() || !b.footprint.interiors().is_empty() {
-                    return Err("Изменять можно отдельно стоящее проектное здание. Для генерации измените квартал.");
+                if (b.owner.is_some() && !p.pinned.contains_key(&b.key)) || !b.footprint.interiors().is_empty() {
+                    return Err("Изменять можно независимое здание без внутренних дворов. Для генерации измените квартал.");
                 }
                 b.clone()
             } else {
-                BuildingRecord {
+                BuildingRecord {source:None,
                     key: new_id(),
                     owner: None,
                     footprint: poly(&pts),

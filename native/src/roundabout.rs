@@ -72,7 +72,7 @@ pub(super) fn convert(editor:&StreetEditor,node:&Junction,r:f32,turbo:bool)->Res
         }
         points.push(q);
         let name=if spiral{"Турбо · спираль"}else if turbo{"Турбо · внешняя"}else{"Кольцевой перекрёсток"};
-        result.push(Street{id:new_id(),name:format!("{name} {}",i+1),layer:0,points,
+        result.push(Street{source:None,id:new_id(),name:format!("{name} {}",i+1),layer:0,points,
             profile:Profile{lanes:1,lane_width:if turbo{3.5}else{4.5},direction:Direction::Forward,
                 radius:2.,sidewalk:0.,speed_limit_kph:Some(25),lamps:false,..default()}});
         Ok(())

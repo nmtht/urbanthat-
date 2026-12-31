@@ -314,7 +314,7 @@ pub(super) fn matches(old:&[BuildingRecord],new:&[(Polygon<f64>,f64)])->std::col
 
 #[test]
 fn shift_keeps_edit_but_split_does_not(){
-    let b=BuildingRecord{key:99,owner:Some(1),footprint:rect(Vec2::ZERO,Vec2::splat(20.)),height:12.,floor:3.,count:4,kind:0,imported:false};
+    let b=BuildingRecord{source:None,key:99,owner:Some(1),footprint:rect(Vec2::ZERO,Vec2::splat(20.)),height:12.,floor:3.,count:4,kind:0,imported:false};
     let shifted=rect(Vec2::X,Vec2::splat(20.)+Vec2::X);
     let list=matches(std::slice::from_ref(&b),&[(shifted.clone(),400.)]);
     assert_eq!(list.get(&building_key(&shifted,false)),Some(&99));
@@ -367,7 +367,7 @@ pub fn demo(plan:&mut Planning,streets:&mut StreetEditor){
     for y in [-140.,0.,140.]{
         roads.push(vec![Vec2::new(-220.,y),Vec2::new(220.,y)]);
     }
-    streets.replace(roads.into_iter().enumerate().map(|(i,points)|Street{
+    streets.replace(roads.into_iter().enumerate().map(|(i,points)|Street{source:None,
         id:new_id(),name:format!("Пример {}",i+1),points,profile:Profile::default(),layer:0
     }).collect());
     for (i,form) in [Morphology::Perimeter,Morphology::Towers,Morphology::Hybrid,Morphology::Townhouse,Morphology::Detached,Morphology::Corridor].into_iter().enumerate(){

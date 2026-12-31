@@ -82,7 +82,7 @@ impl Profile {
 
 }
 #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
-pub struct Street {pub id:u64,pub points:Vec<Vec2>,pub profile:Profile,pub name:String,pub layer:i32}
+pub struct Street {#[serde(default,skip_serializing_if="Option::is_none")] pub source:Option<ObjectSource>,pub id:u64,pub points:Vec<Vec2>,pub profile:Profile,pub name:String,pub layer:i32}
 #[derive(Clone,Copy,PartialEq,Eq,Default)]
 pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex,Ramp}
 #[derive(Resource)]
@@ -111,7 +111,7 @@ impl StreetEditor{
     pub fn set_tool(&mut self,tool:Tool){if self.tool!=tool{self.tool=tool;self.draft.clear();self.drag_vertex=None;}}
     pub fn delete(&mut self){if let Some(i)=self.selected.take(){self.checkpoint();self.streets.remove(i);self.draft.clear();self.drag_vertex=None;self.dirty=true;}}
     pub(crate) fn add(&mut self,points:Vec<Vec2>){self.add_with_profile(points,self.default_profile.clone());}
-    fn add_with_profile(&mut self,mut points:Vec<Vec2>,profile:Profile){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{id:new_id(),points,profile,name:format!("Улица {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
+    fn add_with_profile(&mut self,mut points:Vec<Vec2>,profile:Profile){points.dedup_by(|a,b|a.distance(*b)<0.15);if points.len()<2{return}self.checkpoint();self.streets.push(Street{source:None,id:new_id(),points,profile,name:format!("Улица {}",self.streets.len()+1),layer:0});self.selected=Some(self.streets.len()-1);self.dirty=true;}
 }
 #[derive(Component)]pub struct StreetMesh;
 #[derive(Component)]pub struct StreetLight;
@@ -1119,16 +1119,16 @@ fn draw_cross_section(
 #[test]fn profile(){let p=Profile{parking:2.,green:1.,bus:true,..Default::default()};assert!((p.total()-23.).abs()<0.01);}
 #[test]fn curve(){let p=quadratic(Vec2::ZERO,Vec2::new(5.,5.),Vec2::new(10.,0.));assert_eq!(p[0],Vec2::ZERO);assert_eq!(*p.last().unwrap(),Vec2::new(10.,0.));}
 #[test]fn t_junction(){
-    let streets=vec![Street{id:new_id(),points:vec![Vec2::new(-40.,0.),Vec2::new(40.,0.)],profile:Profile::default(),name:"A".into(),layer:0},Street{id:new_id(),points:vec![Vec2::ZERO,Vec2::new(0.,40.)],profile:Profile::default(),name:"B".into(),layer:0}];
+    let streets=vec![Street{source:None,id:new_id(),points:vec![Vec2::new(-40.,0.),Vec2::new(40.,0.)],profile:Profile::default(),name:"A".into(),layer:0},Street{source:None,id:new_id(),points:vec![Vec2::ZERO,Vec2::new(0.,40.)],profile:Profile::default(),name:"B".into(),layer:0}];
     let segs=streets.iter().enumerate().map(|(i,s)|Segment{street:i,a:s.points[0],b:s.points[1],offset:0.,len:s.points[0].distance(s.points[1])}).collect::<Vec<_>>();
     let n=intersections(&segs,&streets);assert_eq!(n.len(),1);assert_eq!(n[0].arms.len(),3);
     let p=junction_polygon(&n[0],false);assert!(p.iter().all(|v|v.is_finite()));let mut batch=Batch::default();batch.polygon(&p,0.1);assert!(batch.mesh().is_some());
 }
 
 #[test]fn acute_junction(){
-    let a=Street{id:new_id(),points:vec![Vec2::new(-120.,0.),Vec2::new(120.,0.)],profile:Profile::default(),name:"A".into(),layer:0};
+    let a=Street{source:None,id:new_id(),points:vec![Vec2::new(-120.,0.),Vec2::new(120.,0.)],profile:Profile::default(),name:"A".into(),layer:0};
     let d=Vec2::new(0.94,0.342)*120.;
-    let b=Street{id:new_id(),points:vec![-d,d],profile:Profile::default(),name:"B".into(),layer:0};
+    let b=Street{source:None,id:new_id(),points:vec![-d,d],profile:Profile::default(),name:"B".into(),layer:0};
     let streets=vec![a,b];let segs=streets.iter().enumerate().map(|(i,s)|Segment{street:i,a:s.points[0],b:s.points[1],offset:0.,len:s.points[0].distance(s.points[1])}).collect::<Vec<_>>();
     let nodes=intersections(&segs,&streets);assert_eq!(nodes.len(),1);assert!(junction_reach(&nodes[0])>10.);
     let p=junction_polygon(&nodes[0],true);assert!(p.len()>=3&&p.iter().all(|v|v.is_finite()));let mut batch=Batch::default();batch.polygon(&p,0.1);assert!(batch.mesh().is_some());
@@ -1138,13 +1138,13 @@ fn draw_cross_section(
 #[test]fn vertex_t_contact(){let a=Vec2::new(0.,0.);let b=Vec2::new(50.,0.);let c=Vec2::new(50.1,0.12);let d=Vec2::new(50.,50.);assert!(junction_contact(a,b,c,d).is_some());}
 
 #[test]fn structure_approach_creates_t(){
-    let street=Street{id:new_id(),points:vec![Vec2::new(-40.,0.),Vec2::new(40.,0.)],profile:Profile::default(),name:"street".into(),layer:0};let segs=[Segment{street:0,a:street.points[0],b:street.points[1],offset:0.,len:80.}];let mut nodes=vec![];
+    let street=Street{source:None,id:new_id(),points:vec![Vec2::new(-40.,0.),Vec2::new(40.,0.)],profile:Profile::default(),name:"street".into(),layer:0};let segs=[Segment{street:0,a:street.points[0],b:street.points[1],offset:0.,len:80.}];let mut nodes=vec![];
     add_structure_junctions(&mut nodes,&segs,&[street],&[(Vec2::ZERO,Vec2::Y,Profile::default())]);assert_eq!(nodes.len(),1);assert_eq!(nodes[0].arms.len(),3);
 }
 
 #[test]fn vertex_t_junction_has_three_arms(){
-    let a=Street{id:new_id(),points:vec![Vec2::new(-40.,0.),Vec2::ZERO,Vec2::new(40.,0.)],profile:Profile::default(),name:"through".into(),layer:0};
-    let b=Street{id:new_id(),points:vec![Vec2::ZERO,Vec2::new(0.,50.)],profile:Profile::default(),name:"branch".into(),layer:0};
+    let a=Street{source:None,id:new_id(),points:vec![Vec2::new(-40.,0.),Vec2::ZERO,Vec2::new(40.,0.)],profile:Profile::default(),name:"through".into(),layer:0};
+    let b=Street{source:None,id:new_id(),points:vec![Vec2::ZERO,Vec2::new(0.,50.)],profile:Profile::default(),name:"branch".into(),layer:0};
     let streets=vec![a,b];let segs=streets.iter().enumerate().flat_map(|(i,s)|s.points.windows(2).map(move|w|Segment{street:i,a:w[0],b:w[1],offset:0.,len:w[0].distance(w[1])})).collect::<Vec<_>>();
     let n=intersections(&segs,&streets);assert_eq!(n.len(),1);assert_eq!(n[0].arms.len(),3);
 }
@@ -1159,7 +1159,7 @@ fn asymmetric_section_matches_geometry_and_picking() {
         }),
         ..Default::default()
     };
-    let street = Street {
+    let street = Street {source:None,
         id: new_id(), points: vec![Vec2::ZERO, Vec2::new(30.0, 0.0)],
         profile, name: "Асимметричный".into(), layer: 0,
     };
@@ -1175,7 +1175,7 @@ fn asymmetric_section_matches_geometry_and_picking() {
 
 #[test]
 fn junction_edits_follow_the_same_approaches_and_shape_the_corner() {
-    let a = Street {
+    let a = Street {source:None,
         id: new_id(), points: vec![Vec2::new(-30.0,0.0),Vec2::new(30.0,0.0)],
         profile: Profile::default(), name: "Основной".into(), layer: 0,
     };
@@ -1222,7 +1222,7 @@ fn one_way_approaches_and_ramp_connections_respect_direction_and_level() {
     assert!(!Arm::new(Vec2::X,&profile,false).inbound);
     assert!(Arm::new(Vec2::NEG_X,&profile,true).inbound);
     assert!(!Arm::new(Vec2::NEG_X,&profile,true).outbound);
-    let at_grade=Street{id:7,name:"Test".into(),points:vec![Vec2::new(0.,-5.),Vec2::new(0.,5.)],profile,layer:0};
+    let at_grade=Street{source:None,id:7,name:"Test".into(),points:vec![Vec2::new(0.,-5.),Vec2::new(0.,5.)],profile,layer:0};
     let mut elevated=at_grade.clone();
     elevated.layer=1;
     assert!(ramp_endpoint(Vec2::ZERO,std::slice::from_ref(&elevated),1.).is_none());
@@ -1233,7 +1233,7 @@ fn one_way_approaches_and_ramp_connections_respect_direction_and_level() {
 
 #[test]
 fn traffic_signs_follow_street_rules() {
-    let road=Street{id:7,name:"Пример".into(),points:vec![Vec2::ZERO,Vec2::X*40.],layer:0,
+    let road=Street{source:None,id:7,name:"Пример".into(),points:vec![Vec2::ZERO,Vec2::X*40.],layer:0,
         profile:Profile{direction:Direction::Forward,speed_limit_kph:Some(30),..default()}};
     let mut plates=std::array::from_fn(|_|Batch::default());
     let posts=draw_traffic_signs(&[road],&[],&mut plates);

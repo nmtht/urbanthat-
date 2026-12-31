@@ -48,6 +48,7 @@ pub const COMMANDS: &[Command] = &[
     Command(Grade, "Рельеф и уклон", "Terrain & grade рельеф"),
     Command(Plan(PlanTool::Boundary), "Граница проекта", "Project boundary граница"),
     Command(Plan(PlanTool::Zone), "Начертить зону", "Draw zone зона"),
+    Command(Plan(PlanTool::Building), "Начертить здание", "Draw independent building архитектура здание контур"),
     Command(Road(Tool::Line), "Прямая дорога", "Road · straight прямая R bridge viaduct tunnel мост эстакада тоннель"),
     Command(Road(Tool::Curve), "Кривая", "Curve кривая C"),
     Command(Road(Tool::Freehand), "От руки", "Freehand эскиз F"),
@@ -97,10 +98,11 @@ impl Action {
             Go(d) => d,
             Import | Grade | Brush(_) => Site,
             Plan(PlanTool::Zone) => Zones,
+            Plan(PlanTool::Building) => Architecture,
             Report(_) => Analytics,
             Access | Walk(_) | Layer(_) => Map,
             Plan(PlanTool::Boundary) if !matches!(current, Site | Map | Zones) => Site,
-            Plan(PlanTool::Vertex) if matches!(current, Architecture | Analytics | Territory) => Site,
+            Plan(PlanTool::Vertex) if matches!(current, Analytics | Territory) => Site,
             Plan(PlanTool::Select) if matches!(current, Analytics | Territory) => Site,
             Plan(PlanTool::Select | PlanTool::Vertex | PlanTool::Boundary)
             | Remove
@@ -136,6 +138,7 @@ fn glyph(a: Action) -> &'static str {
         Grade => "terrain-grade",
         Plan(PlanTool::Boundary) => "project-boundary",
         Plan(PlanTool::Zone) => "draw-zone",
+        Plan(PlanTool::Building) => "architecture",
         Road(Tool::Line) => "straight",
         Road(Tool::Curve) => "curve",
         Road(Tool::Freehand) => "freehand",

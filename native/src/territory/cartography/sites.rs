@@ -1,5 +1,5 @@
 use super::*;
-use crate::{new_id, Direction, Planning, Profile, RoadClass, Street, StreetEditor};
+use crate::{new_id, Direction, ObjectSource, Planning, Profile, RoadClass, Street, StreetEditor};
 
 // Stable across layer reordering and independent of mutable street vertices.
 // FNV-1a on local millimetres, including path boundaries.
@@ -43,6 +43,7 @@ impl Area {
     }
 }
 impl Object {
+    fn source(&self,height_basis:String)->ObjectSource{ObjectSource{provider:"Связанный атлас".into(),reference:format!("geometry-key:{}",self.key),attributes:self.attrs.clone(),height_basis}}
     fn street(&self, mut points: Vec<Vec2>) -> Option<Street> {
         points.dedup_by(|a, b| a.distance(*b) < 0.15);
         if points.len() < 2 {
@@ -76,7 +77,7 @@ impl Object {
                     0
                 }
             });
-        Some(Street {
+        Some(Street {source:Some(self.source(String::new())),
             id: new_id(),
             points,
             profile,
@@ -88,7 +89,7 @@ impl Object {
             },
         })
     }
-    fn height(&self) -> f32 {
+    fn height(&self) -> (f32,String) {
         let number = |key: &str| {
             self.attrs
                 .get(key)?
@@ -99,10 +100,8 @@ impl Object {
                 .ok()
                 .filter(|v| v.is_finite() && *v > 0.)
         };
-        number("height")
-            .or_else(|| number("building:levels").map(|n| n * 3.2))
-            .unwrap_or(9.6)
-            .clamp(2., 300.)
+        let (height,basis)=if let Some(h)=number("height"){(h,"height в атрибуте источника")}else if let Some(n)=number("building:levels"){(n*3.2,"building:levels × модельные 3.2 м")}else{(3.2,"Схематический объём; фактическая высота и этажность неизвестны")};
+        (height.clamp(2.,300.),basis.into())
     }
     fn transfer(
         &self,
@@ -142,10 +141,11 @@ impl Object {
                 }
                 footprints.push(line);
             }
+            let (height,basis)=self.height();
             for line in footprints {
-                plan.existing_footprints.push(line.clone());
-                plan.imported_buildings.push((line, self.height()));
+                if let Some(id)=plan.import_native_building(line,height,Some(self.source(basis.clone()))){ids.push(id);}
             }
+            if ids.is_empty(){return false;}
         } else {
             return false;
         }
@@ -431,9 +431,11 @@ mod tests {
         let mut plan = Planning::default();
         assert!(f.transfer(3, &mut link, &mut streets, &mut plan));
         assert!(!f.transfer(3, &mut link, &mut streets, &mut plan));
-        assert_eq!(plan.imported_buildings.len(), 1);
-        assert_eq!(plan.imported_buildings[0].1, 12.8);
-        assert_eq!(plan.existing_footprints[0].len(), 4);
+        assert!(plan.imported_buildings.is_empty());
+        assert!(plan.existing_footprints.is_empty());
+        assert_eq!(link.sources[&f.key].len(),1);
+        let data=serde_json::to_value(plan.snapshot()).unwrap();let b=data["pinned"].as_object().unwrap().values().next().unwrap();
+        assert!((b["height"].as_f64().unwrap()-12.8).abs()<0.001);assert_eq!(b["imported"],true);assert_eq!(b["source"]["attributes"]["building:levels"],"4");
         plan.snapshot().validate().unwrap();
     }
 }

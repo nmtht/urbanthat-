@@ -1,7 +1,7 @@
 //! Download a bounded OSM extract. Only commit after reviewing the individual layers.
 use super::{egui, fetch, fragments, rings, Feature, Planning, Value};
 use crate::{
-    new_id, parse_speed_limit, planning::districts::Kind, Direction, Profile, RoadClass, Street,
+    new_id, parse_speed_limit, planning::districts::Kind, Direction, ObjectSource, Profile, RoadClass, Street,
     StreetEditor,
 };
 use bevy::prelude::Vec2;
@@ -15,7 +15,7 @@ use std::{
 const LABELS: [&str; 4] = ["Здания", "Дороги", "Озеленение", "Вода"];
 #[derive(Default)]
 struct Extract {
-    buildings: Vec<(Vec<Vec2>, f32)>,
+    buildings: Vec<(Vec<Vec2>, f32,ObjectSource)>,
     roads: Vec<Street>,
     landscape: Vec<Feature>,
     skipped: usize,
@@ -109,7 +109,7 @@ fn road(t: &Value, points: Vec<Vec2>) -> Street {
         })
         .clamp(1, 8);
     let flag = |k: &str| t[k].as_str().is_some_and(|s| s != "no");
-    Street {
+    Street {source:Some(ObjectSource{provider:"OpenStreetMap".into(),attributes:t.as_object().into_iter().flatten().map(|(k,v)|(k.clone(),v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string()))).collect(),..Default::default()}),
         id: new_id(),
         points,
         name: t["name"].as_str().unwrap_or(kind).into(),
@@ -259,7 +259,8 @@ fn parse(v: &Value, border: &[Vec2], o: [f64; 2]) -> Result<Extract, String> {
                             |n| n * 3.2,
                         )
                     });
-                    out.buildings.push((points, height.clamp(2., 300.)));
+                    let source=ObjectSource{provider:"OpenStreetMap".into(),reference:e["id"].as_u64().map(|id|format!("https://www.openstreetmap.org/{}/{id}",e["type"].as_str().unwrap_or("way"))).unwrap_or_default(),attributes:t.as_object().into_iter().flatten().map(|(k,v)|(k.clone(),v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string()))).collect(),height_basis:if number("height").is_some(){"OSM height"}else if number("building:levels").is_some(){"OSM building:levels × model 3.2 m"}else{"Схематический объём; фактическая высота и этажность неизвестны"}.into()};
+                    out.buildings.push((points, height.clamp(2., 300.),source));
                 } else {
                     let k = if t["natural"] == "water"
                         || t["waterway"] == "riverbank"
@@ -361,18 +362,7 @@ impl Extract {
     fn apply(&self, plan: &mut Planning, streets: &mut StreetEditor, on: [bool; 4]) -> [usize; 4] {
         let mut n = [0; 4];
         if on[0] {
-            let mut footprints: HashSet<_> = plan
-                .existing_footprints
-                .iter()
-                .map(|p| key(p, true))
-                .collect();
-            for (p, h) in &self.buildings {
-                if footprints.insert(key(p, true)) {
-                    plan.existing_footprints.push(p.clone());
-                    plan.imported_buildings.push((p.clone(), *h));
-                    n[0] += 1;
-                }
-            }
+            for (p,h,source) in &self.buildings{if plan.import_native_building(p.clone(),*h,Some(source.clone())).is_some(){n[0]+=1;}}
         }
         if on[1] {
             let mut axes: HashSet<_> = streets
@@ -397,7 +387,7 @@ impl Extract {
         for f in &self.landscape {
             let i = layer(f.kind);
             if on[i] && areas.insert((f.kind as u8, key(&f.points, f.kind.area()))) {
-                plan.districts.push(f.clone());
+                let mut f=f.clone();f.id=new_id();plan.districts.push(f);
                 n[i] += 1;
             }
         }

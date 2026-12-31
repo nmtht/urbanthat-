@@ -263,7 +263,7 @@ pub fn build_network(
 mod tests {
     use super::*;
     fn street(a: Vec2, b: Vec2, layer: i32) -> Street {
-        Street {
+        Street {source:None,
             id: new_id(),
             points: vec![a, b],
             profile: Profile::default(),

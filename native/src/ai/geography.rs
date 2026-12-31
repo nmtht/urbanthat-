@@ -2,7 +2,7 @@
 mod area;
 use crate::{
     planning::districts::{self, Feature},
-    Orbit, Planning,
+    new_id, Orbit, Planning,
 };
 use bevy_egui::egui;
 use serde_json::{json, Value};
@@ -491,7 +491,7 @@ impl Actions {
                             ui.horizontal_wrapped(|ui|{
                                 let exists=plan.districts.iter().any(|d|d.details==x.details);
                                 if ui.add_enabled(!exists,egui::Button::new(if exists{"В проекте"}else{"+ На карту"})).clicked(){
-                                    plan.districts.push(x.clone());plan.dirty=true;
+                                    let mut x=x.clone();x.id=new_id();plan.districts.push(x);plan.dirty=true;
                                     plan.district_ui.selected=Some(plan.districts.len()-1);
                                     self.status=format!("Добавлено · {}",x.name);
                                 }
@@ -521,7 +521,7 @@ impl Actions {
                             let exists=plan.districts.iter().any(|d|d.details.ends_with(&h.url));
                             if ui.add_enabled(!exists,egui::Button::new(if exists{"Уже в проекте"}else{"Добавить границу"})).clicked(){
                                 let i=plan.districts.len();
-                                plan.districts.extend(h.parts.clone());
+                                plan.districts.extend(h.parts.iter().cloned().map(|mut x|{x.id=new_id();x}));
                                 plan.locate_note(i,orbit);
                                 orbit.target.x=(a.x+b.x)*0.5;orbit.target.z=(a.y+b.y)*0.5;
                                 orbit.distance=((b-a).max_element()*2.2).max(200.);

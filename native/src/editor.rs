@@ -629,7 +629,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         }
         if atlas.access.open{return}
         ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
-            Desk::Architecture=>"Выберите здание для правки объёма, фасада и крыши.",Desk::Zones=>"Выберите зону, в том числе под зданием.",Desk::Streets=>"Выберите улицу, остановку, сооружение или парковку.",_=>"Выберите объект на сцене или в списке."},PlanTool::Vertex=>"Выберите объект и тяните вершину.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary=>"Укажите вершины, затем нажмите Enter.",PlanTool::Stop=>"Укажите подходящий коридор.",PlanTool::Junction=>"Щёлкните по метке перекрёстка.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Укажите начало и конец.",PlanTool::None=>match streets.tool{Tool::Curve=>"Укажите начало, промежуточную точку и конец.",Tool::Ramp=>"Выберите исходную улицу, точку кривой и конечную улицу.",Tool::Freehand=>"Ведите курсор с зажатой кнопкой.",_=>"Укажите начало и конец."}});
+            Desk::Architecture=>"Выберите здание для правки объёма, фасада и крыши.",Desk::Zones=>"Выберите зону, в том числе под зданием.",Desk::Streets=>"Выберите улицу, остановку, сооружение или парковку.",_=>"Выберите объект на сцене или в списке."},PlanTool::Vertex=>"Выберите объект и тяните вершину.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary|PlanTool::Building=>"Укажите вершины, затем нажмите Enter.",PlanTool::Stop=>"Укажите подходящий коридор.",PlanTool::Junction=>"Щёлкните по метке перекрёстка.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Укажите начало и конец.",PlanTool::None=>match streets.tool{Tool::Curve=>"Укажите начало, промежуточную точку и конец.",Tool::Ramp=>"Выберите исходную улицу, точку кривой и конечную улицу.",Tool::Freehand=>"Ведите курсор с зажатой кнопкой.",_=>"Укажите начало и конец."}});
 
         ui.add_space(10.);ui.collapsing("Управление камерой",|ui|{ui.small("T · План / перспектива");ui.small("Esc · Выбор");ui.small("ПКМ · Вращение / сдвиг плана");ui.small("Shift + ПКМ · Сдвиг");ui.small(if cfg!(target_os="macos") {"⌘ + ПКМ · Масштаб"} else {"Ctrl + ПКМ · Масштаб"});ui.small("WASD · Перемещение");});
     });};
@@ -884,29 +884,31 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
         match result{
             Err(e)=>state.status=format!("Ошибка импорта — {e}"),
             Ok((lat,lon,data))=>{
-                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut footprints=Vec::new();let mut imported_buildings=Vec::new();
+                let mut buildings=0;let mut roads=0;let mut imported=Vec::new();let mut imported_buildings=Vec::new();
 
 
 
                 for way in data.elements{
                     let (Some(tags),Some(points))=(way.tags,way.geometry) else{continue};
+                    let mut source=ObjectSource{provider:"OpenStreetMap".into(),reference:way.id.map(|id|format!("https://www.openstreetmap.org/{}/{id}",if way.kind.is_empty(){"way"}else{way.kind.as_str()})).unwrap_or_default(),attributes:tags.iter().map(|(k,v)|(k.clone(),v.clone())).collect(),..default()};
                     let mut poly:Vec<Vec2>=points.iter().map(|p|Vec2::new(((p.lon-lon)*111320.*lat.to_radians().cos()) as f32,((lat-p.lat)*111132.) as f32)).collect();
                     if tags.contains_key("building"){
                         if poly.first()!=poly.last(){continue}
                         poly.pop();poly.dedup();
-                        let h=tags.get("height").and_then(|s|s.trim().trim_end_matches('m').trim().parse::<f32>().ok()).or_else(||tags.get("building:levels").and_then(|s|s.parse::<f32>().ok()).map(|n|n*3.2)).unwrap_or(9.);
-                        if prism(&poly,h.clamp(2.,300.)).is_some(){imported_buildings.push((poly.clone(),h.clamp(2.,300.)));footprints.push(poly);buildings+=1;}
+                        let number=|k:&str|tags.get(k).and_then(|s|s.trim().trim_end_matches('m').trim().parse::<f32>().ok()).filter(|n|n.is_finite()&&*n>0.);
+                        let (h,basis)=if let Some(h)=number("height"){(h,"OSM height")}else if let Some(n)=number("building:levels"){(n*3.2,"OSM building:levels × model 3.2 m")}else{(3.2,"Схематический объём; фактическая высота и этажность неизвестны")};source.height_basis=basis.into();
+                        if prism(&poly,h.clamp(2.,300.)).is_some(){imported_buildings.push((poly,h.clamp(2.,300.),source));buildings+=1;}
                     }else if let Some(kind)=tags.get("highway").or_else(||tags.get("railway")){
                         let w=match kind.as_str(){"primary"=>12.,"secondary"=>9.,"footway"|"path"|"cycleway"=>2.,_=>6.};
                         if poly.len()<2{continue} let road_class = RoadClass::from_highway(tags.get("highway").map(String::as_str));
                         let direction = Direction::from_osm(tags.get("oneway").map(String::as_str), tags.get("junction").is_some_and(|tag| tag == "roundabout") || kind == "motorway");
                         let speed_limit_kph = tags.get("maxspeed").and_then(|value| parse_speed_limit(value));
-                        let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{id:new_id(),points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{road_class,direction,speed_limit_kph,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
+                        let lanes=tags.get("lanes").and_then(|s|s.parse::<u32>().ok()).unwrap_or(if w>8.{4}else if w>3.{2}else{1}).clamp(1,8); imported.push(Street{source:Some(source),id:new_id(),points:poly,profile:if tags.contains_key("railway"){Profile{rail:if matches!(kind.as_str(),"tram"|"light_rail"){1}else{2},lanes:0,sidewalk:0.,lamps:false,..default()}}else{Profile{road_class,direction,speed_limit_kph,lanes,lane_width:w/lanes as f32,sidewalk:if w>3.{1.5}else{0.},lamps:w>3.,..default()}},name:tags.get("name").cloned().unwrap_or_else(||kind.clone()),layer:tags.get("layer").and_then(|s|s.parse().ok()).unwrap_or(if tags.get("bridge").is_some_and(|s|s!="no"){1}else if tags.get("tunnel").is_some_and(|s|s!="no"){-1}else{0})});
                         roads+=1;
                     }
                 }
                 if buildings+roads>0{
-                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();plan.existing_footprints=footprints;plan.imported_buildings=imported_buildings;
+                    for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();buildings=0;for (ring,height,source) in imported_buildings{if plan.import_native_building(ring,height,Some(source)).is_some(){buildings+=1;}}
                     state.origin=Some([lat,lon]);orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Загружено зданий {buildings}, дорог {roads}");
                 }else{state.status="Нет подходящей геометрии OSM. Сцена сохранена.".into();}

@@ -1,7 +1,7 @@
 name: MCP 14j
 on:
   push:
-    branches: [feature/14j-mcp-ai]
+    branches: [feature/14j-mcp-ai, feature/14k-native-objects]
   workflow_dispatch:
 permissions:
   contents: read
