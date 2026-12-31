@@ -345,7 +345,9 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai,windows,primary):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>,NonSend<bevy::winit::WinitWindows>,Query<Entity,With<PrimaryWindow>>)){
+    // NonSend WinitWindows keeps native dialogs on the main thread (NSOpenPanel).
+    let parent=primary.get_single().ok().and_then(|entity|windows.get_window(entity)).map(|window|&**window);
     let ctx=contexts.ctx_mut();
     perf.tick();
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
@@ -359,7 +361,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         streets.ui_blocked=true;
         streets.keyboard_blocked=true;
         streets.ui_dragging=false;
-        project_ui(ctx,&mut project);
+        project_ui(ctx,&mut project,&mut clipboard,&keys,parent);
         return;
     }
     if let Some((center,distance))=project.take_open_fit(){
@@ -388,7 +390,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         streets.keyboard_blocked=true;
         book.show(ctx,&mut state,&mut project,&plan,&streets);
         streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
-        project_ui(ctx,&mut project);
+        project_ui(ctx,&mut project,&mut clipboard,&keys,parent);
         return;
     }
     use crate::design::{self,Action};
@@ -581,7 +583,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.checkbox(&mut atlas.browser.hide_reference,"Скрыть контуры ГИС");
             }
         }
-        if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit,&mut clipboard,&keys);return}
+        if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit,&mut clipboard,&keys,parent);return}
         if desk==Desk::Analytics{
             section(ui,"ТРАНСПОРТ");
             for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if i==1{section(ui,"ПРОЕКТ");}if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
@@ -827,7 +829,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !state.map_open && !state.terrain_editor.open && !atlas.access.open && atlas.desk!=Desk::Analytics && (atlas.desk!=Desk::Territory||atlas.browser.editing()){
         plan.precision_ui(ctx,&mut streets);
     }
-    if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
+    if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project,&mut clipboard,&keys,parent);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
     if state.map_open{map_dialog(ctx,&mut state);}
 
     if !plan.hold_scale(&streets,atlas.locked){

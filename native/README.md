@@ -16,6 +16,11 @@ cargo test --manifest-path native/Cargo.toml
 ```
 The editor starts on synthetic hills. New projects start flat. Map import is optional.
 
+### Opening local projects and atlases
+In **File → Open** (Ctrl/Cmd+O), **Choose file…** opens the system file picker with an .urbanthat filter. **Paste** replaces the entire path from the clipboard (including Windows Explorer's quoted paths and copying a single file/folder directly); manual entry remains available. A chosen path is only a candidate, and Open must still be clicked. Save As uses the same native picker; if no extension is supplied it adds .urbanthat, and the application's existing overwrite/backup confirmation is unchanged.
+
+In **Territory → GIS → Autonomous atlas**, **Choose folder…** opens the system folder picker for the .utproject folder itself, not its ZIP or a file inside. Click Open package afterward. Canceling either system dialog leaves the candidate and live model unchanged. On Windows and macOS the picker uses the native desktop dialog; on Linux it uses the XDG Desktop Portal (with Zenity fallback when available). Wayland support is dynamically loaded; no new development-system packages are required. If the host cannot provide a system dialog, use Paste or manual entry instead.
+
 ## Architectural atlas
 
 Use the scale menu next to Undo/Redo. **Auto** switches according to estimated metres per logical screen pixel at the view target. You can also pin a representation. Terrain and junction editing temporarily use Street so the 3D tools remain visible.

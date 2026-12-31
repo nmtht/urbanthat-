@@ -317,6 +317,16 @@ impl Browser {
         }
         self.wizard.banner(ctx);
     }
+    fn apply_package_selection(&mut self,choice:Option<std::path::PathBuf>){
+        match crate::file_dialog::PathKind::AtlasFolder.apply_choice(&mut self.path,choice){
+            Ok(true)=>self.error.clear(),Ok(false)=>(),Err(error)=>self.error=error.into(),
+        }
+    }
+    fn apply_package_paste(&mut self,text:Option<&str>,files:Vec<std::path::PathBuf>){
+        match crate::file_dialog::PathKind::AtlasFolder.apply_desktop_paste(&mut self.path,text,files){
+            Ok(())=>self.error.clear(),Err(error)=>self.error=error.into(),
+        }
+    }
     pub fn tools(
         &mut self,
         ui: &mut egui::Ui,
@@ -324,6 +334,7 @@ impl Browser {
         o: &mut Orbit,
         clipboard: &mut bevy_egui::EguiClipboard,
         keys: &ButtonInput<KeyCode>,
+        parent: Option<&winit::window::Window>,
     ) {
         ui.toggle_value(&mut self.wizard.show, "Создать территорию по карте");
         ui.separator();
@@ -341,27 +352,34 @@ impl Browser {
         } else {
             None
         };
-        let (paste, open) = ui
+        let (choose, paste, open) = ui
             .horizontal_wrapped(|ui| {
                 (
-                    ui.button("Вставить").clicked(),
+                    ui.button("Выбрать папку…").on_hover_text("Выберите саму папку .utproject").clicked(),
+                    ui.button("Вставить").on_hover_text("Заменить путь из буфера обмена").clicked(),
                     ui.button("Открыть пакет").clicked(),
                 )
             })
             .inner;
-        if paste || pasted.is_some() || (field.has_focus() && crate::osm::paste_shortcut(keys)) {
-            // Replace the entire path even when egui already inserted the clipboard at the caret.
+        if field.changed(){self.error.clear();}
+        if choose {
+            let choice = crate::file_dialog::PathKind::AtlasFolder.pick(&self.path, |dialog|
+                if let Some(window)=parent{dialog.set_parent(window)}else{dialog});
+            self.apply_package_selection(choice);
+        } else if paste || pasted.is_some() || (field.has_focus() && crate::osm::paste_shortcut(keys)) {
             let text = pasted.or_else(|| crate::osm::clipboard_text(clipboard));
-            if let Some(path) = text.as_deref().and_then(package_path) {
-                self.path = path.to_owned();
-                self.error.clear();
-            } else {
-                self.path = old_path;
-                self.error = "Скопируйте путь к одной папке .utproject и повторите.".into();
-            }
+            if !paste{self.path=old_path;}
+            self.apply_package_paste(text.as_deref(),crate::file_dialog::clipboard_files());
         }
         if open {
-            self.open(self.path.trim().to_owned(), state, o)
+            // Selecting a folder never opens it; explicit Open follows normal Catalog validation.
+            if let Some(path)=package_path(&self.path).map(std::path::PathBuf::from){
+                match crate::file_dialog::PathKind::AtlasFolder.apply_choice(&mut self.path,Some(path)){
+                    Ok(true)=>self.open(self.path.clone(),state,o),
+                    Ok(false)=>(),
+                    Err(error)=>self.error=error.into(),
+                }
+            }else{self.error="Укажите путь к одной папке .utproject.".into();}
         }
         if ui.button("Николаевка · demo").clicked() {
             self.open(NIKOLAEVKA.into(), state, o);
@@ -940,14 +958,33 @@ fn nikolaevka_benchmark() {
 }
 
 fn package_path(text: &str) -> Option<&str> {
-    let text = text.trim();
-    let path = ['"', '\'']
-        .into_iter()
-        .find_map(|q| text.strip_prefix(q)?.strip_suffix(q))
-        .unwrap_or(text);
-    (!path.is_empty() && !path.contains(['\n', '\r', '\0'])).then_some(path)
+    crate::file_dialog::single_path(text)
 }
 
+#[test]
+fn atlas_folder_picker_only_stages_path_until_explicit_open() {
+    let mut browser=Browser::default();
+    browser.path="original.utproject".into();
+    browser.loaded="original.utproject".into();
+    browser.error="previous status".into();
+    browser.apply_package_selection(None);
+    assert_eq!(browser.path,"original.utproject");
+    assert_eq!(browser.error,"previous status");
+    let target=r"C:\Мои карты\Николаевский район.utproject";
+    browser.apply_package_selection(Some(std::path::PathBuf::from(target)));
+    assert_eq!(browser.path,target);
+    assert!(browser.error.is_empty());
+    assert_eq!(browser.loaded,"original.utproject");
+    assert!(browser.catalog.is_none());
+    browser.apply_package_paste(Some("wrong.urbanthat"),vec![]);
+    assert_eq!(browser.path,target);
+    assert!(!browser.error.is_empty());
+    browser.apply_package_selection(None);
+    assert_eq!(browser.path,target);
+    assert!(!browser.error.is_empty());
+    assert_eq!(browser.loaded,"original.utproject");
+    assert!(browser.catalog.is_none());
+}
 #[test]
 fn atlas_clipboard_paths() {
     assert_eq!(

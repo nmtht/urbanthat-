@@ -37,6 +37,7 @@ use asset_pack::*;
 mod visual;
 use visual::*;
 mod project;
+mod file_dialog;
 mod views;
 mod publishing;
 use project::*;

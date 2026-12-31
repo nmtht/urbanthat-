@@ -32,8 +32,8 @@ impl ProjectData{
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo,Close}
 struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 #[derive(Resource)]
-pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
-impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open_fit:None,open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
+pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,path_error:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
+impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open_fit:None,open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),path_error:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Без названия.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{write_file(path,bytes,true)}
@@ -51,7 +51,37 @@ impl ProjectSession{
     pub fn show_file_dialog(&mut self,action:ProjectAction){
         self.dialog_action=action;
         self.dialog_path=if self.path.is_empty(){default_path().to_string_lossy().into_owned()}else{self.path.clone()};
+        self.path_error.clear();
         self.open=true;
+    }
+    fn path_kind(&self)->crate::file_dialog::PathKind{
+        if self.dialog_action==ProjectAction::Save{crate::file_dialog::PathKind::ProjectSave}else{crate::file_dialog::PathKind::ProjectOpen}
+    }
+    fn apply_picker_choice(&mut self,choice:Option<PathBuf>){
+        match self.path_kind().apply_choice(&mut self.dialog_path,choice){
+            Ok(true)=>self.path_error.clear(),Ok(false)=>(),Err(error)=>self.path_error=error.into(),
+        }
+    }
+    fn apply_clipboard_path(&mut self,text:Option<&str>,files:Vec<PathBuf>){
+        match self.path_kind().apply_desktop_paste(&mut self.dialog_path,text,files){
+            Ok(())=>self.path_error.clear(),Err(error)=>self.path_error=error.into(),
+        }
+    }
+    // The explicit app button is the only point that stages the real file action.
+    fn accept_dialog_path(&mut self)->bool{
+        let Some(path)=crate::file_dialog::single_path(&self.dialog_path).map(PathBuf::from)else{
+            self.path_error="Укажите один путь к файлу проекта.".into();return false;
+        };
+        match self.path_kind().apply_choice(&mut self.dialog_path,Some(path)){
+            Ok(true)=>{
+                self.path_error.clear();
+                self.pending_path=Some(self.dialog_path.clone());
+                self.request=Some(self.dialog_action);
+                true
+            },
+            Ok(false)=>false,
+            Err(error)=>{self.path_error=error.into();false},
+        }
     }
     fn save_then_continue(&mut self){
         if let Some(action)=self.confirm.take(){
@@ -61,7 +91,7 @@ impl ProjectSession{
     }
     fn cancel(&mut self){
         self.resume=None;self.confirm=None;self.pending_path=None;
-        self.discard=false;self.overwrite=false;self.open=false;
+        self.discard=false;self.overwrite=false;self.path_error.clear();self.open=false;
     }
     pub(crate) fn workspace_id(&self) -> u64 { self.recovery_id }
     /// A one-shot presentation hint on opening a large ordinary model.
@@ -99,7 +129,7 @@ fn open_path(input:&str)->&str{
 fn atlas_path(path:&Path)->bool{
     path.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("utproject"))||path.is_dir()&&path.join("manifest.json").is_file()
 }
-pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
+pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession,clipboard:&mut bevy_egui::EguiClipboard,keys:&ButtonInput<KeyCode>,parent:Option<&winit::window::Window>){
     if !p.open{if p.history_open{p.history_ui(ctx);}return}
     let mut open=p.open;let mut close=false;
     let title=if p.overwrite{"Заменить существующий файл?"}else if p.confirm.is_some(){"Несохранённые изменения"}else if p.dialog_action==ProjectAction::Save{"Сохранить проект как"}else{"Открыть проект"};
@@ -124,20 +154,37 @@ pub fn project_ui(ctx:&egui::Context,p:&mut ProjectSession){
                 egui::ScrollArea::vertical().max_height(180.).show(ui,|ui|{
                     for path in &p.recoveries{
                         if ui.button(path.file_name().unwrap().to_string_lossy().as_ref()).clicked(){
-                            p.dialog_path=path.to_string_lossy().into_owned();
+                            p.dialog_path=path.to_string_lossy().into_owned();p.path_error.clear();
                         }
                     }
                 });
             }
             ui.label("Файл проекта (.urbanthat)");
-            ui.add(egui::TextEdit::singleline(&mut p.dialog_path).desired_width(470.));
+            let previous=p.dialog_path.clone();
+            let field=ui.add(egui::TextEdit::singleline(&mut p.dialog_path).desired_width(470.));
+            if field.changed(){p.path_error.clear();}
+            let pasted=if field.has_focus(){ui.input(|i|i.events.iter().find_map(|e|match e{egui::Event::Paste(text)=>Some(text.clone()),_=>None}))}else{None};
+            let (choose,paste)=ui.horizontal_wrapped(|ui|(
+                ui.button("Выбрать файл…").on_hover_text("Системный диалог, только выбор пути").clicked(),
+                ui.button("Вставить").on_hover_text("Заменить путь из буфера обмена").clicked(),
+            )).inner;
+            if choose{
+                let choice=p.path_kind().pick(&p.dialog_path,|dialog|if let Some(window)=parent{dialog.set_parent(window)}else{dialog});
+                p.apply_picker_choice(choice);
+            }else if paste||pasted.is_some()||(field.has_focus()&&crate::osm::paste_shortcut(keys)){
+                let text=pasted.or_else(||crate::osm::clipboard_text(clipboard));
+                // egui may already have inserted a clipboard event at the caret.
+                // Restore the old whole candidate before validating replacement.
+                if !paste{p.dialog_path=previous;}
+                p.apply_clipboard_path(text.as_deref(),crate::file_dialog::clipboard_files());
+            }
+            if !p.path_error.is_empty(){ui.colored_label(ui.visuals().warn_fg_color,&p.path_error);}
             let is_atlas=p.dialog_action==ProjectAction::Open&&atlas_path(Path::new(open_path(&p.dialog_path)));
             if p.dialog_action==ProjectAction::Open{ui.small("Открывает сохранённый файл .urbanthat. Для папки .utproject используйте ГИС.");}
             if is_atlas{ui.colored_label(ui.visuals().warn_fg_color,ATLAS_OPEN_HINT);}else{ui.small(&p.message);}
             ui.horizontal(|ui|{
-                if ui.add_enabled(!is_atlas,egui::Button::new(if p.dialog_action==ProjectAction::Save{"Сохранить"}else{"Открыть"})).clicked(){
-                    let path=if p.dialog_action==ProjectAction::Save{p.dialog_path.trim()}else{open_path(&p.dialog_path)};
-                    p.pending_path=Some(path.to_owned());p.request=Some(p.dialog_action);close=true;
+                if ui.add_enabled(!is_atlas&&p.path_error.is_empty()&&crate::file_dialog::single_path(&p.dialog_path).is_some(),egui::Button::new(if p.dialog_action==ProjectAction::Save{"Сохранить"}else{"Открыть"})).clicked(){
+                    close=p.accept_dialog_path();
                 }
                 if ui.button("Отмена").clicked(){p.cancel();close=true;}
             });
@@ -197,7 +244,7 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
         if action==ProjectAction::Recover && session.pending_path.is_none(){
             session.recoveries=storage::recoveries();
             session.show_file_dialog(action);
-            session.dialog_path=session.recoveries.first().map(|p|p.to_string_lossy().into_owned()).unwrap_or_default();
+            session.dialog_path=session.recoveries.first().map(|p|p.to_string_lossy().into_owned()).unwrap_or_default();session.path_error.clear();
             return;
         }
         let discard=std::mem::take(&mut session.discard);
@@ -278,6 +325,68 @@ fn cached_snapshot_detects_terrain_and_model_edits() {
     assert!(atlas_path(Path::new(open_path(" '/tmp/Atlas.UTPROJECT' "))));
     assert!(!atlas_path(Path::new(open_path("project.urbanthat"))));
     assert!(storage::load(Path::new("missing.utproject")).err().unwrap().contains("Автономный атлас"));
+}
+#[test]
+fn native_project_picker_only_stages_the_path_and_cancel_keeps_document() {
+    let (streets,plan,env,import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    let bytes=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
+    let mut session=ProjectSession::default();
+    session.path="current.urbanthat".into();
+    session.reset_history(bytes.clone(),true);
+    let id=session.workspace_id();
+    session.show_file_dialog(ProjectAction::Open);
+    let before=session.dialog_path.clone();
+    session.apply_picker_choice(None);
+    assert_eq!(session.dialog_path,before);
+    assert!(session.open);
+    assert!(session.request.is_none()&&session.pending_path.is_none());
+    session.apply_picker_choice(Some(PathBuf::from(r"C:\Проекты\Мой новый проект.urbanthat")));
+    assert_eq!(session.dialog_path,r"C:\Проекты\Мой новый проект.urbanthat");
+    assert_eq!(session.path,"current.urbanthat");
+    assert_eq!(session.workspace_id(),id);
+    assert!(!session.dirty&&!session.can_undo()&&!session.can_redo());
+    assert_eq!(session.current.as_ref(),Some(&bytes));
+    assert!(session.request.is_none()&&session.pending_path.is_none());
+    assert!(session.accept_dialog_path()); // only the explicit app button queues Open
+    assert!(session.request==Some(ProjectAction::Open));
+    assert_eq!(session.pending_path.as_deref(),Some(r"C:\Проекты\Мой новый проект.urbanthat"));
+    // Simulate cancellation before project_tick performs I/O.
+    session.request=None;session.pending_path=None;
+    session.apply_clipboard_path(Some("wrong.utproject"),vec![]);
+    assert!(!session.path_error.is_empty());
+    assert_eq!(session.dialog_path,r"C:\Проекты\Мой новый проект.urbanthat");
+    session.apply_picker_choice(None);
+    assert!(!session.path_error.is_empty()); // cancel changes neither path nor error
+    session.cancel();
+    assert!(!session.open&&session.request.is_none()&&session.pending_path.is_none());
+    assert_eq!(session.path,"current.urbanthat");
+    assert_eq!(session.current.as_ref(),Some(&bytes));
+}
+#[test]
+fn save_picker_defers_write_and_preserves_project_history() {
+    let mut session=ProjectSession::default();
+    session.path="current.urbanthat".into();
+    session.reset_history(vec![1],true);
+    session.observe(vec![2]);
+    session.show_file_dialog(ProjectAction::Save);
+    let target=std::env::temp_dir().join(format!("Новый проект-{}",new_id()));
+    let file=target.with_extension("urbanthat");
+    assert!(!file.exists());
+    session.apply_picker_choice(Some(target));
+    assert_eq!(Path::new(&session.dialog_path),file);
+    assert!(!file.exists());
+    assert!(session.dirty&&session.can_undo()&&!session.can_redo());
+    assert!(session.request.is_none()&&session.pending_path.is_none());
+    assert_eq!(session.path,"current.urbanthat");
+    session.apply_picker_choice(None);
+    assert_eq!(Path::new(&session.dialog_path),file);
+    assert!(session.accept_dialog_path());
+    assert!(session.request==Some(ProjectAction::Save));
+    assert_eq!(session.pending_path.as_deref().map(Path::new),Some(file.as_path()));
+    assert!(!file.exists()); // the normal project_tick performs save/overwrite, not chooser
+    session.request=None;session.cancel();
+    assert!(!file.exists()&&session.dirty&&session.can_undo());
+    assert_eq!(session.current.as_deref(),Some(&[2][..]));
 }
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
 #[test]fn mcp_batch_is_one_history_change(){
