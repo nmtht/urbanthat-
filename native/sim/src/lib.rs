@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
     sync::Arc,
 };
-pub const VERSION: &str = "s0-s2/3";
+pub const VERSION: &str = "s0-s2/4";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Walk,

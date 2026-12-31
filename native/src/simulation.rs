@@ -119,6 +119,8 @@ pub struct Study {
     pub cache_hits: usize,
     pub model_version: String,
     pub source_notes: Vec<String>,
+    #[serde(default)]
+    pub layer_joins: Vec<LayerJoinEvidence>,
 }
 fn mm(x: f32) -> i64 {
     (f64::from(x) * 1000.).round() as i64
@@ -148,7 +150,167 @@ fn travel_ms(length_mm: u64, kph: u16) -> u64 {
 fn source_tag<'a>(s: Option<&'a ObjectSource>, key: &str) -> Option<&'a str> {
     s?.attributes.get(key).map(String::as_str)
 }
+fn modal_flags(profile: &Profile, source: Option<&ObjectSource>) -> [bool; 4] {
+    let access = source_tag(source, "access");
+    let deny = matches!(access, Some("no" | "private"));
+    let path_only = matches!(
+        source_tag(source, "highway"),
+        Some("footway" | "path" | "steps" | "pedestrian" | "cycleway" | "bridleway")
+    );
+    let motor = profile.band_count(BandKind::Travel) > 0
+        && !path_only
+        && !profile.fire_access
+        && !deny
+        && !matches!(source_tag(source, "motor_vehicle"), Some("no" | "private"))
+        && !matches!(source_tag(source, "motorcar"), Some("no" | "private"));
+    let sidewalk = profile.band_count(BandKind::Sidewalk) > 0;
+    let walk = (sidewalk || motor && profile.road_class != RoadClass::Expressway)
+        && !deny
+        && !matches!(source_tag(source, "foot"), Some("no" | "private"));
+    let cycle = (profile.band_count(BandKind::Cycle) > 0
+        || motor && profile.road_class != RoadClass::Expressway)
+        && !deny
+        && !matches!(source_tag(source, "bicycle"), Some("no" | "private"));
+    let rail =
+        (profile.band_count(BandKind::Rail) + profile.band_count(BandKind::Tram) > 0) && !deny;
+    [walk, motor, cycle, rail]
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LayerJoinEvidence {
+    pub elevated_way: String,
+    pub ground_way: String,
+    pub bridge_or_tunnel: String,
+}
+fn osm_way(s: &Street) -> bool {
+    s.source.as_ref().is_some_and(|o| {
+        o.provider.eq_ignore_ascii_case("OpenStreetMap")
+            && (source_tag(Some(o), "osm_type") == Some("way")
+                || o.reference
+                    .starts_with("https://www.openstreetmap.org/way/"))
+            && source_tag(Some(o), "osm_id").is_some()
+    })
+}
+fn explicit_structure(s: &Street) -> Option<&'static str> {
+    if s.layer == 0 || !osm_way(s) {
+        return None;
+    }
+    let tag = |key| {
+        source_tag(s.source.as_ref(), key).is_some_and(|v| !matches!(v, "no" | "false" | "0" | ""))
+    };
+    if tag("bridge") {
+        Some("bridge")
+    } else if tag("tunnel") {
+        Some("tunnel")
+    } else {
+        None
+    }
+}
+fn endpoint_key(p: Vec2) -> (u32, u32) {
+    let exact = |v: f32| if v == 0. { 0 } else { v.to_bits() };
+    (exact(p.x), exact(p.y))
+}
+fn endpoint_root(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x]
+    }
+    x
+}
+/// OSM layer is relative at crossings, not a refusal to follow a shared way endpoint.
+/// Accept only exact pre-snap endpoints of distinct sourced OSM ways, one with an explicit
+/// bridge/tunnel tag on a nonzero layer, the other at grade, with at least one shared mode.
+/// Never join nearby segments, a crossing interior or unsourced hand-drawn endpoints.
+fn osm_layer_continuations(
+    n: &NetworkGraph,
+    streets: &[Street],
+) -> (Vec<usize>, Vec<LayerJoinEvidence>) {
+    let mut parent = (0..n.nodes.len()).collect::<Vec<_>>();
+    let mut street_nodes = BTreeMap::<u64, BTreeSet<usize>>::new();
+    for e in &n.edges {
+        if let Some(r) = e.street {
+            street_nodes
+                .entry(r.id)
+                .or_default()
+                .extend([e.start, e.end]);
+        }
+    }
+    let mut ends = BTreeMap::<(u32, u32), Vec<(&Street, Vec2)>>::new();
+    for s in streets.iter().filter(|s| osm_way(s)) {
+        if s.points.len() < 2 {
+            continue;
+        }
+        ends.entry(endpoint_key(s.points[0]))
+            .or_default()
+            .push((s, s.points[0]));
+        let p = *s.points.last().unwrap();
+        ends.entry(endpoint_key(p)).or_default().push((s, p));
+    }
+    let node_at = |s: &Street, p: Vec2| {
+        street_nodes
+            .get(&s.id)?
+            .iter()
+            .copied()
+            .filter(|&i| n.nodes[i].1 == s.layer && n.nodes[i].0.distance(p) <= 0.35)
+            .min_by(|&a, &b| {
+                n.nodes[a]
+                    .0
+                    .distance_squared(p)
+                    .total_cmp(&n.nodes[b].0.distance_squared(p))
+                    .then_with(|| n.nodes[a].0.x.total_cmp(&n.nodes[b].0.x))
+                    .then_with(|| n.nodes[a].0.y.total_cmp(&n.nodes[b].0.y))
+            })
+    };
+    let mut evidence = BTreeSet::new();
+    for group in ends.values_mut() {
+        group.sort_by_key(|(s, _)| s.id);
+        for &(upper, p) in group.iter() {
+            let Some(tag) = explicit_structure(upper) else {
+                continue;
+            };
+            let Some(a) = node_at(upper, p) else { continue };
+            let modes = modal_flags(&upper.profile, upper.source.as_ref());
+            for &(ground, q) in group.iter() {
+                if ground.layer != 0 || ground.id == upper.id {
+                    continue;
+                }
+                // No road-to-rail continuation based on incidental sidewalk/profile data.
+                let same_family = ["highway", "railway"].iter().any(|key| {
+                    source_tag(upper.source.as_ref(), key).is_some()
+                        && source_tag(ground.source.as_ref(), key).is_some()
+                });
+                let ground_modes = modal_flags(&ground.profile, ground.source.as_ref());
+                if !same_family || !modes.iter().zip(ground_modes).any(|(&u, v)| u && v) {
+                    continue;
+                }
+                let Some(b) = node_at(ground, q) else {
+                    continue;
+                };
+                let a = endpoint_root(&mut parent, a);
+                let b = endpoint_root(&mut parent, b);
+                if a != b {
+                    // Prefer a layer-0 representative. Edges retain road ID, length, direction and mode;
+                    // turn rules now attach to the same true junction instead of artificial connector arcs.
+                    parent[a] = b;
+                }
+                evidence.insert(LayerJoinEvidence {
+                    elevated_way: upper.source.as_ref().unwrap().reference.clone(),
+                    ground_way: ground.source.as_ref().unwrap().reference.clone(),
+                    bridge_or_tunnel: tag.into(),
+                });
+            }
+        }
+    }
+    for i in 0..parent.len() {
+        parent[i] = endpoint_root(&mut parent, i);
+    }
+    (parent, evidence.into_iter().collect())
+}
+#[cfg(test)]
 fn graph(input: &Input) -> Result<sim::Graph, String> {
+    graph_with_joins(input).map(|x| x.0)
+}
+
+fn graph_with_joins(input: &Input) -> Result<(sim::Graph, Vec<LayerJoinEvidence>), String> {
     // Reuse the production topology builder. Explicit structures attach at their ends only;
     // unsourced generated fire axes are not ordinary public travel corridors.
     let links: Vec<_> = input
@@ -170,8 +332,14 @@ fn graph(input: &Input) -> Result<sim::Graph, String> {
         .cloned()
         .collect();
     let n = build_network(&eligible, &links, &[]);
+    let (parent, layer_joins) = osm_layer_continuations(&n, &eligible);
     let streets: BTreeMap<_, _> = input.streets.iter().map(|s| (s.id, s)).collect();
-    let mut order: Vec<_> = (0..n.nodes.len()).collect();
+    let mut order: Vec<_> = parent
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     order.sort_by_key(|&i| (n.nodes[i].1, mm(n.nodes[i].0.x), mm(n.nodes[i].0.y)));
     let mut index = vec![0; n.nodes.len()];
     let mut nodes = Vec::<sim::Node>::new();
@@ -186,6 +354,9 @@ fn graph(input: &Input) -> Result<sim::Graph, String> {
             nodes.push(node)
         }
         index[i] = nodes.len() - 1;
+    }
+    for i in 0..index.len() {
+        index[i] = index[parent[i]];
     }
     let mut edges = BTreeMap::<u64, sim::Edge>::new();
     let mut approach = BTreeMap::<usize, Vec<(u64, ApproachKey, bool)>>::new();
@@ -210,28 +381,7 @@ fn graph(input: &Input) -> Result<sim::Graph, String> {
         if platform {
             continue;
         }
-        let access = source_tag(source, "access");
-        let deny = matches!(access, Some("no" | "private"));
-        let path_only = matches!(
-            source_tag(source, "highway"),
-            Some("footway" | "path" | "steps" | "pedestrian" | "cycleway" | "bridleway")
-        );
-        let motor = profile.band_count(BandKind::Travel) > 0
-            && !path_only
-            && !profile.fire_access
-            && !deny
-            && !matches!(source_tag(source, "motor_vehicle"), Some("no" | "private"))
-            && !matches!(source_tag(source, "motorcar"), Some("no" | "private"));
-        let sidewalk = profile.band_count(BandKind::Sidewalk) > 0;
-        let walk = (sidewalk || motor && profile.road_class != RoadClass::Expressway)
-            && !deny
-            && !matches!(source_tag(source, "foot"), Some("no" | "private"));
-        let cycle = (profile.band_count(BandKind::Cycle) > 0
-            || motor && profile.road_class != RoadClass::Expressway)
-            && !deny
-            && !matches!(source_tag(source, "bicycle"), Some("no" | "private"));
-        let rail =
-            (profile.band_count(BandKind::Rail) + profile.band_count(BandKind::Tram) > 0) && !deny;
+        let [walk, motor, cycle, rail] = modal_flags(profile, source);
         let speed = profile.speed_limit_kph.unwrap_or(match profile.road_class {
             RoadClass::Access => 20,
             RoadClass::Local => 30,
@@ -328,7 +478,7 @@ fn graph(input: &Input) -> Result<sim::Graph, String> {
         motor_turn_bans: bans,
     };
     result.validate()?;
-    Ok(result)
+    Ok((result, layer_joins))
 }
 #[derive(Clone, Copy)]
 struct Census {
@@ -398,7 +548,10 @@ fn fap_match(d: &planning::districts::Feature) -> Option<&'static str> {
             (v.get(1) == Some(&osm)).then(|| v[0])
         })
 }
-fn pilot(input: &Input, c: &Config) -> Result<(sim::Baseline, u64, u64, Vec<String>), String> {
+fn pilot(
+    input: &Input,
+    c: &Config,
+) -> Result<(sim::Baseline, u64, u64, Vec<String>, Vec<LayerJoinEvidence>), String> {
     if !input.district {
         return Err("Откройте редактируемую модель Николаевского района с исходной границей ОКТМО 73625000; пилот не подставляет её население в другой проект.".into());
     }
@@ -517,12 +670,20 @@ fn pilot(input: &Input, c: &Config) -> Result<(sim::Baseline, u64, u64, Vec<Stri
         .iter()
         .filter(|x| x.place.label.starts_with("ФАП"))
         .count();
-    let notes=vec![format!("{} ФАП из тарифного перечня 2025 (21 строка; Клин исключён по спорной привязке) и 4 узла ЦРБ, привязанные к центрам поселений.",n_fap),"Doctor73 в undated описании упоминает 26 ФАП, тарифный перечень 2025 содержит 21 строку; не считаем ни один список исчерпывающим. Территория обслуживания ЦРБ включает Большой Чирклей и другие центры; привязка участка не подтверждает наличие/отсутствие местного здания или его ёмкость: https://doctor73.ru/clinics/nikolaevskij/4061/0/territory".into(),"3 OSM locality не имеют соответствия переписи; население им не присвоено. 59/59 законных населённых пунктов; 22 121 (ВПН-2021), 20 875 (2025), 5 523 городских / 15 352 сельских.".into(),"Статическая достижимость при свободном движении: пешеход 4 км/ч, велосипед 15 км/ч, железнодорожный коридор 50 км/ч (геометрическая связность, НЕ пассажирское расписание), авто по скорости профиля/условным классам 20/30/40/60/80 км/ч. Наземные центры привязаны к ближайшим вершинам режима, подход 4 км/ч; не учитывает локальные препятствия и реальные входы.".into(),"Альтернативный кандидат: максимальный условный вес среди центров без привязанной точки из использованного перечня. Это сигнал о пробеле данных, не доказательство отсутствия медпомощи. A — новый локальный объём первичной помощи (Канадей: опубликовано извещение закупки ФАП 02.12.2026, 0168500000626004013, не факт ввода); B — условный доступный шаттл к районному узлу. Бюджет только дополнительных мероприятий: нет реального единого бюджета или подтверждения полномочий. Приоритет распределения: минимальное время, затем стабильный ID; группы не прогноз индивидуального поведения.".into(),"Исходный бюджет старого района 2026: доходы/расходы 1 042 174 305,83 ₽, трансферты 923 100 305,83 ₽, собственные доходы 119 074 000 ₽, дорожный фонд 16 319 100 ₽, строка регулируемых перевозок 3 018 873,68 ₽/год. Не исполнение и не свободные средства. Бюджет нового округа 2027 неизвестен; OPEX B требует отдельного финансирования.".into(),"Показатели — условные визиты за горизонт, не число реально обслуженных людей. Один визит/чел/год — параметр; три чувствительности (время −20%/+25%, ёмкость +25%/−25%), не доверительные интервалы. Доступность до 15/30/60 мин учитывает и ёмкость.".into()];
-    let b=sim::Baseline{graph:graph(input)?,origins,services:facilities,assumptions:sim::Assumptions{as_of:"2025-01-01 baseline; roster 2025; scenario day 0 hypothetical".into(),price_year:2025,horizon_days:c.horizon_days,demand_per_1000:c.demand_per_1000,max_connector_m:c.connector_m,max_trip_minutes:c.travel_limit,budget_rub:c.budget,authority:AUTH.into(),population_basis:provenance(&format!("{POP_URL}; {CENSUS_URL}"),"2021 census; 2025-01-01","Census controls weighted to official 2025 urban/rural totals; not addresses or actual household groups",true),budget_basis:hypothesis("Лимит дополнительных расходов, не утверждённая бюджетная роспись. CAPEX при старте, OPEX пропорционально действию за горизонт; 365 дней в году")}};
-    Ok((b, target, hub.ok_or("Районный узел не найден")?, notes))
+    let mut notes=vec![format!("{} ФАП из тарифного перечня 2025 (21 строка; Клин исключён по спорной привязке) и 4 узла ЦРБ, привязанные к центрам поселений.",n_fap),"Doctor73 в undated описании упоминает 26 ФАП, тарифный перечень 2025 содержит 21 строку; не считаем ни один список исчерпывающим. Территория обслуживания ЦРБ включает Большой Чирклей и другие центры; привязка участка не подтверждает наличие/отсутствие местного здания или его ёмкость: https://doctor73.ru/clinics/nikolaevskij/4061/0/territory".into(),"3 OSM locality не имеют соответствия переписи; население им не присвоено. 59/59 законных населённых пунктов; 22 121 (ВПН-2021), 20 875 (2025), 5 523 городских / 15 352 сельских.".into(),"Статическая достижимость при свободном движении: пешеход 4 км/ч, велосипед 15 км/ч, железнодорожный коридор 50 км/ч (геометрическая связность, НЕ пассажирское расписание), авто по скорости профиля/условным классам 20/30/40/60/80 км/ч. Наземные центры привязаны к ближайшим вершинам режима, подход 4 км/ч; не учитывает локальные препятствия и реальные входы.".into(),"Альтернативный кандидат: максимальный условный вес среди центров без привязанной точки из использованного перечня. Это сигнал о пробеле данных, не доказательство отсутствия медпомощи. A — новый локальный объём первичной помощи (Канадей: опубликовано извещение закупки ФАП 02.12.2026, 0168500000626004013, не факт ввода); B — условный доступный шаттл к районному узлу. Бюджет только дополнительных мероприятий: нет реального единого бюджета или подтверждения полномочий. Приоритет распределения: минимальное время, затем стабильный ID; группы не прогноз индивидуального поведения.".into(),"Исходный бюджет старого района 2026: доходы/расходы 1 042 174 305,83 ₽, трансферты 923 100 305,83 ₽, собственные доходы 119 074 000 ₽, дорожный фонд 16 319 100 ₽, строка регулируемых перевозок 3 018 873,68 ₽/год. Не исполнение и не свободные средства. Бюджет нового округа 2027 неизвестен; OPEX B требует отдельного финансирования.".into(),"Показатели — условные визиты за горизонт, не число реально обслуженных людей. Один визит/чел/год — параметр; три чувствительности (время −20%/+25%, ёмкость +25%/−25%), не доверительные интервалы. Доступность до 15/30/60 мин учитывает и ёмкость.".into()];
+    let (graph, layer_joins) = graph_with_joins(input)?;
+    notes.push(format!("Связность OSM: {} подтверждённых совпадающих пар концов bridge/tunnel → наземный OSM way; соединены только точные исходные концы с совместимыми режимами, не пересечения уровней, без добавления новой дороги.",layer_joins.len()));
+    let b=sim::Baseline{graph,origins,services:facilities,assumptions:sim::Assumptions{as_of:"2025-01-01 baseline; roster 2025; scenario day 0 hypothetical".into(),price_year:2025,horizon_days:c.horizon_days,demand_per_1000:c.demand_per_1000,max_connector_m:c.connector_m,max_trip_minutes:c.travel_limit,budget_rub:c.budget,authority:AUTH.into(),population_basis:provenance(&format!("{POP_URL}; {CENSUS_URL}"),"2021 census; 2025-01-01","Census controls weighted to official 2025 urban/rural totals; not addresses or actual household groups",true),budget_basis:hypothesis("Лимит дополнительных расходов, не утверждённая бюджетная роспись. CAPEX при старте, OPEX пропорционально действию за горизонт; 365 дней в году")}};
+    Ok((
+        b,
+        target,
+        hub.ok_or("Районный узел не найден")?,
+        notes,
+        layer_joins,
+    ))
 }
 fn run_study(input: Input, mut c: Config) -> Result<Study, String> {
-    let (baseline, target, hub, source_notes) = pilot(&input, &c)?;
+    let (baseline, target, hub, source_notes, layer_joins) = pilot(&input, &c)?;
     c.target = target;
     let mut engine = sim::Engine::new(baseline)?;
     let o = engine
@@ -605,6 +766,7 @@ fn run_study(input: Input, mut c: Config) -> Result<Study, String> {
         cache_hits: engine.cache_hits(),
         model_version: sim::VERSION.into(),
         source_notes,
+        layer_joins,
     })
 }
 #[derive(Default)]
@@ -1161,6 +1323,27 @@ fn save_study(path: &Path, study: &Study) -> Result<(), String> {
     }
     result.map_err(|e| e.to_string())
 }
+fn car_component_summary(graph: &sim::Graph) -> (usize, usize) {
+    let mut parent = (0..graph.nodes.len()).collect::<Vec<_>>();
+    let mut incident = vec![false; graph.nodes.len()];
+    for e in &graph.edges {
+        if e.cost_ms[sim::Mode::Car.index()].is_none() {
+            continue;
+        }
+        incident[e.from] = true;
+        incident[e.to] = true;
+        let a = endpoint_root(&mut parent, e.from);
+        let b = endpoint_root(&mut parent, e.to);
+        parent[a] = b;
+    }
+    let mut sizes = BTreeMap::<usize, usize>::new();
+    for (i, yes) in incident.iter().enumerate() {
+        if *yes {
+            *sizes.entry(endpoint_root(&mut parent, i)).or_default() += 1;
+        }
+    }
+    (sizes.len(), sizes.values().copied().max().unwrap_or(0))
+}
 pub(crate) fn check(input: Input, candidate_largest: bool) -> Result<serde_json::Value, String> {
     let t = std::time::Instant::now();
     let mut config = Config::default();
@@ -1176,9 +1359,10 @@ pub(crate) fn check(input: Input, candidate_largest: bool) -> Result<serde_json:
         return Err("Нарушена воспроизводимость".into());
     }
     let b = &study.baseline;
+    let (car_components, largest_car_component) = car_component_summary(&b.graph);
     let report = &study.comparison;
     Ok(
-        serde_json::json!({"version":sim::VERSION,"nodes":b.graph.nodes.len(),"directed_edges":b.graph.edges.len(),"mode_edges":sim::Mode::ALL.map(|m|b.graph.edges.iter().filter(|e|e.cost_ms[m.index()].is_some()).count()),"origins":b.origins.len(),"population":b.origins.iter().flat_map(|x|x.residents).sum::<u32>(),"services":b.services.len(),"baseline_fingerprint":study.a.baseline_fingerprint,"scenario_target":b.origins.iter().find(|x|x.place.id==study.settings.target).map(|o|&o.place.label),"baseline":report.baseline.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"a":report.a.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b":report.b.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b_shuttle":report.b.iter().map(|r|&r.shuttles).collect::<Vec<_>>(),"budget_a":[report.a[0].capex_rub,report.a[0].opex_rub,report.a[0].balance_rub],"budget_b":[report.b[0].capex_rub,report.b[0].opex_rub,report.b[0].balance_rub],"cache_hits":study.cache_hits,"replay_exact":true,"source_unchanged":true,"solve_ms":solve_ms,"replay_ms":replay_t.elapsed().as_millis(),"elapsed_ms":t.elapsed().as_millis()}),
+        serde_json::json!({"version":sim::VERSION,"nodes":b.graph.nodes.len(),"directed_edges":b.graph.edges.len(),"mode_edges":sim::Mode::ALL.map(|m|b.graph.edges.iter().filter(|e|e.cost_ms[m.index()].is_some()).count()),"origins":b.origins.len(),"population":b.origins.iter().flat_map(|x|x.residents).sum::<u32>(),"services":b.services.len(),"baseline_fingerprint":study.a.baseline_fingerprint,"scenario_target":b.origins.iter().find(|x|x.place.id==study.settings.target).map(|o|&o.place.label),"baseline":report.baseline.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"a":report.a.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b":report.b.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b_shuttle":report.b.iter().map(|r|&r.shuttles).collect::<Vec<_>>(),"budget_a":[report.a[0].capex_rub,report.a[0].opex_rub,report.a[0].balance_rub],"budget_b":[report.b[0].capex_rub,report.b[0].opex_rub,report.b[0].balance_rub],"cache_hits":study.cache_hits,"replay_exact":true,"source_unchanged":true,"source_layer_joins":study.layer_joins.len(),"car_components":car_components,"largest_car_component":largest_car_component,"source_layer_join_ways":study.layer_joins,"solve_ms":solve_ms,"replay_ms":replay_t.elapsed().as_millis(),"elapsed_ms":t.elapsed().as_millis()}),
     )
 }
 // Public QA fixture: synthetic geometry generated from a grid, never the private district file.
@@ -1475,5 +1659,177 @@ mod tests {
             alternate.comparison.a[0].capex_rub + alternate.comparison.a[0].opex_rub,
             alternate.comparison.b[0].capex_rub + alternate.comparison.b[0].opex_rub
         );
+    }
+    #[test]
+    fn osm_source_tagged_bridge_and_tunnel_only_join_exact_compatible_endpoints() {
+        let source = |id: u64, structure: Option<&str>, highway: &str| {
+            let mut tags = BTreeMap::from([
+                ("osm_id".into(), id.to_string()),
+                ("osm_type".into(), "way".into()),
+                ("highway".into(), highway.into()),
+            ]);
+            if let Some(tag) = structure {
+                tags.insert(tag.into(), "yes".into());
+            }
+            ObjectSource {
+                provider: "OpenStreetMap".into(),
+                reference: format!("https://www.openstreetmap.org/way/{id}"),
+                attributes: tags,
+                ..default()
+            }
+        };
+        let make = |id: u64,
+                    a: Vec2,
+                    b: Vec2,
+                    layer: i32,
+                    structure: Option<&str>,
+                    direction: Direction| {
+            let mut s = road(
+                id,
+                a,
+                b,
+                layer,
+                Profile {
+                    direction,
+                    speed_limit_kph: Some(50),
+                    ..default()
+                },
+            );
+            s.source = Some(source(id, structure, "tertiary"));
+            s
+        };
+        let a = Vec2::ZERO;
+        let p = Vec2::X * 100.;
+        let q = Vec2::X * 200.;
+        let b = Vec2::X * 300.;
+        let crossing = make(
+            14,
+            Vec2::new(150., -100.),
+            Vec2::new(150., 100.),
+            0,
+            None,
+            Direction::Both,
+        );
+        let mut untagged = make(15, b, b + Vec2::Y * 100., 1, None, Direction::Both);
+        let mut unsourced = road(16, a, a + Vec2::Y * 100., -1, Profile::default());
+        unsourced.source = None;
+        let mut input = Input {
+            streets: vec![
+                make(11, a, p, 0, None, Direction::Both),
+                make(12, p, q, 1, Some("bridge"), Direction::Forward),
+                make(13, q, b, 0, None, Direction::Both),
+                crossing,
+                untagged.clone(),
+                unsourced,
+            ],
+            decks: vec![],
+            turns: vec![],
+            places: vec![],
+            district: false,
+        };
+        let (g, joins) = graph_with_joins(&input).unwrap();
+        assert_eq!(joins.len(), 2);
+        let at = |x: i64, y: i64, l: i32| {
+            g.nodes
+                .iter()
+                .position(|n| n.x_mm == x && n.y_mm == y && n.layer == l)
+                .unwrap()
+        };
+        let u = at(0, 0, 0);
+        let v = at(300_000, 0, 0);
+        let cross = at(150_000, -100_000, 0);
+        let bogus = at(300_000, 100_000, 1);
+        assert_eq!(
+            sim::route_ms(&g, u, v, sim::Mode::Car, &BTreeSet::new()).unwrap(),
+            Some(21600)
+        );
+        assert_eq!(
+            sim::route_ms(&g, v, u, sim::Mode::Car, &BTreeSet::new()).unwrap(),
+            None
+        );
+        assert!(sim::route_ms(&g, v, u, sim::Mode::Walk, &BTreeSet::new())
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            sim::route_ms(&g, u, cross, sim::Mode::Car, &BTreeSet::new()).unwrap(),
+            None
+        );
+        assert_eq!(
+            sim::route_ms(&g, u, bogus, sim::Mode::Car, &BTreeSet::new()).unwrap(),
+            None
+        );
+        let from = ApproachKey {
+            street: 11,
+            reversed: true,
+        };
+        let to = ApproachKey {
+            street: 12,
+            reversed: false,
+        };
+        input.turns.push((
+            p,
+            JunctionEdit {
+                id: 1,
+                anchor: p,
+                approaches: vec![from, to],
+                no_crosswalk: default(),
+                corners: vec![],
+                prohibited: BTreeSet::from([(from, to)]),
+                refuges: default(),
+                turn_lanes: default(),
+            },
+        ));
+        let banned = graph(&input).unwrap();
+        assert_eq!(
+            sim::route_ms(&banned, u, v, sim::Mode::Car, &BTreeSet::new()).unwrap(),
+            None
+        );
+        input.turns.clear();
+        input.streets[1].layer = -1;
+        input.streets[1].source = Some(source(12, Some("tunnel"), "tertiary"));
+        assert_eq!(graph_with_joins(&input).unwrap().1.len(), 2);
+        // Remove source evidence from the adjoining ground endpoint. An exact coordinate
+        // alone (or an untagged elevated road) does not establish a connection.
+        input.streets[0].source = None;
+        let (g, joins) = graph_with_joins(&input).unwrap();
+        assert_eq!(joins.len(), 1);
+        let u = g
+            .nodes
+            .iter()
+            .position(|n| n.x_mm == 0 && n.y_mm == 0 && n.layer == 0)
+            .unwrap();
+        let v = g
+            .nodes
+            .iter()
+            .position(|n| n.x_mm == 300_000 && n.y_mm == 0 && n.layer == 0)
+            .unwrap();
+        assert_eq!(
+            sim::route_ms(&g, u, v, sim::Mode::Car, &BTreeSet::new()).unwrap(),
+            None
+        );
+        // Untagged elevated source needs no invented transition even at a sourced endpoint.
+        untagged.source = Some(source(15, Some("bridge"), "tertiary"));
+        untagged.points[0] += Vec2::new(0.001, 0.);
+        input.streets[4] = untagged;
+        assert_eq!(graph_with_joins(&input).unwrap().1.len(), 1);
+        let mut rail = make(
+            17,
+            q,
+            q + Vec2::Y * 100.,
+            1,
+            Some("bridge"),
+            Direction::Both,
+        );
+        rail.profile = Profile {
+            lanes: 0,
+            sidewalk: 0.,
+            rail: 2,
+            ..default()
+        };
+        let o = rail.source.as_mut().unwrap();
+        o.attributes.remove("highway");
+        o.attributes.insert("railway".into(), "rail".into());
+        input.streets.push(rail);
+        assert_eq!(graph_with_joins(&input).unwrap().1.len(), 1);
     }
 }
