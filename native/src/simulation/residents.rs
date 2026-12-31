@@ -409,6 +409,7 @@ pub(super) struct Panel {
     message: String,
     variant: usize,
     selected: Option<u64>,
+    smoke_frames: u8,
 }
 impl Panel {
     fn start(&mut self, input: Input, key: Key, settings: Settings, expected: Option<String>) {
@@ -581,11 +582,25 @@ impl Panel {
                     "Параметры изменены; показан предыдущий расчёт.",
                 );
             }
-            if smoke && valid {
-                SMOKE_READY.store(true, std::sync::atomic::Ordering::Release);
-            }
             ui.separator();
-            show_results(ui, s, &mut self.variant, &mut self.selected, orbit);
+            // CI capture only: allow grid's first sizing pass, ScrollArea movement,
+            // chart layout and Egui compositor to settle. Normal UI is unaffected.
+            show_results(
+                ui,
+                s,
+                &mut self.variant,
+                &mut self.selected,
+                orbit,
+                smoke && valid && self.smoke_frames < 3,
+            );
+            if smoke && valid {
+                self.smoke_frames = self.smoke_frames.saturating_add(1);
+                if self.smoke_frames >= 8 {
+                    SMOKE_READY.store(true, std::sync::atomic::Ordering::Release);
+                } else {
+                    ui.ctx().request_repaint();
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Сохранить отдельный JSON S3").clicked() {
                     if let Some(path) = dialog(parent)
@@ -766,9 +781,19 @@ fn show_results(
     variant: &mut usize,
     selected: &mut Option<u64>,
     orbit: &mut Orbit,
+    smoke_scroll: bool,
 ) {
     let rs = reports(s);
-    ui.heading("День · сравнение вариантов");
+    let title = ui.heading("День · сравнение вариантов");
+    if smoke_scroll {
+        title.scroll_to_me(Some(egui::Align::TOP));
+    }
+    if std::env::args().any(|a| a == "--residents-ui-smoke") {
+        ui.colored_label(
+            Color32::LIGHT_RED,
+            "QA · СИНТЕТИЧЕСКАЯ СЕТКА, НЕ ГЕОГРАФИЯ РАЙОНА",
+        );
+    }
     ui.small(format!(
         "A: {} (+{} слотов); B: {} (+{} слотов)",
         lookup_label(s, 0, s.target_a),

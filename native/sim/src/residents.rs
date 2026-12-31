@@ -450,13 +450,25 @@ fn population(origins: &[Origin], c: &Config) -> Result<(Vec<Person>, Vec<Househ
     Ok((people, households))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OptionRoute {
     dest: usize,
     mode: Option<Mode>,
     out: u64,
     back: u64,
     within_limits: bool,
+}
+/// Reverse every directed edge (same ID, costs, corridor) and reverse prohibited
+/// turns. The reversed state graph has precisely the reversed paths and costs of
+/// the original, including one-way streets and restrictions. Both endpoint
+/// anchor sets/tie order remain unchanged because incident modes are symmetric.
+fn reversed_graph(graph: &Graph) -> Graph {
+    let mut reversed = graph.clone();
+    for e in &mut reversed.edges {
+        std::mem::swap(&mut e.from, &mut e.to);
+    }
+    reversed.motor_turn_bans = graph.motor_turn_bans.iter().map(|&(a, b)| (b, a)).collect();
+    reversed
 }
 fn options(
     base: &Baseline,
@@ -465,71 +477,108 @@ fn options(
     c: &Config,
     closed: &BTreeSet<u64>,
 ) -> Result<Vec<[Vec<OptionRoute>; 3]>, String> {
+    options_impl(base, origins, ds, c, closed, true)
+}
+fn options_impl(
+    base: &Baseline,
+    origins: &[Origin],
+    ds: &[Destination],
+    c: &Config,
+    closed: &BTreeSet<u64>,
+    reverse_trees: bool,
+) -> Result<Vec<[Vec<OptionRoute>; 3]>, String> {
     check(
         origins.len().saturating_mul(ds.len()) <= 100_000,
         "S3 origin/destination matrix limit 100000",
     )?;
-    let mut router = Router::new(Arc::new(base.graph.clone()));
     let max_m = base.assumptions.max_connector_m;
     let sens = SENSITIVITIES[0];
-    // Two rectangular sweeps keep routes with the same start adjacent, reusing the S1 tree.
-    let mut outbound = vec![[None; 3]; origins.len() * ds.len()];
     let modes = [Mode::Walk, Mode::Car, Mode::Cycle];
-    for (i, o) in origins.iter().enumerate() {
-        for (m, mode) in modes.into_iter().enumerate() {
-            for (j, d) in ds.iter().enumerate() {
-                outbound[i * ds.len() + j][m] =
-                    router.route(&o.place, &d.place, mode, closed, sens, max_m);
-            }
-        }
-    }
     let mut result = (0..origins.len())
         .map(|_| std::array::from_fn(|_| Vec::new()))
         .collect::<Vec<[Vec<OptionRoute>; 3]>>();
-    for (j, d) in ds.iter().enumerate() {
-        for (m, mode) in modes.into_iter().enumerate() {
-            for (i, o) in origins.iter().enumerate() {
-                let Some(out) = outbound[i * ds.len() + j][m] else {
-                    continue;
-                };
-                let Some(back) = router.route(&d.place, &o.place, mode, closed, sens, max_m) else {
-                    continue;
-                };
-                if out == 0 && back == 0 {
-                    if m == 0 {
-                        for g in 0..3 {
-                            result[i][g].push(OptionRoute {
-                                dest: j,
-                                mode: None,
-                                out,
-                                back,
-                                within_limits: true,
-                            })
-                        }
-                    }
-                    continue;
-                }
-                let trip_ok = out.max(back) <= u64::from(c.max_trip_minutes) * MS_MIN;
-                // Limited mobility: conservative short walking only, no unverified accessible service.
-                let walk_ok = out.max(back) <= u64::from(c.max_walk_minutes) * MS_MIN;
-                for g in 0..3 {
-                    let allowed = match mode {
-                        Mode::Walk => true,
-                        Mode::Car => g == 0,
-                        Mode::Cycle => g != 2,
-                        Mode::Rail => false,
-                    };
-                    if allowed {
-                        result[i][g].push(OptionRoute {
+    // Keep the route-option filter common to both optimized and reference sweeps.
+    let add_pair =
+        |result: &mut [Vec<OptionRoute>; 3], j: usize, mode: Mode, out: u64, back: u64| {
+            if out == 0 && back == 0 {
+                if mode == Mode::Walk {
+                    for row in result {
+                        row.push(OptionRoute {
                             dest: j,
-                            mode: Some(mode),
+                            mode: None,
                             out,
                             back,
-                            within_limits: trip_ok
-                                && (mode != Mode::Walk
-                                    || walk_ok && (g != 2 || out.max(back) <= 15 * MS_MIN)),
+                            within_limits: true,
                         });
                     }
+                }
+                return;
+            }
+            let trip_ok = out.max(back) <= u64::from(c.max_trip_minutes) * MS_MIN;
+            let walk_ok = out.max(back) <= u64::from(c.max_walk_minutes) * MS_MIN;
+            for (g, row) in result.iter_mut().enumerate() {
+                let allowed = match mode {
+                    Mode::Walk => true,
+                    Mode::Car => g == 0,
+                    Mode::Cycle => g != 2,
+                    Mode::Rail => false,
+                };
+                if allowed {
+                    row.push(OptionRoute {
+                        dest: j,
+                        mode: Some(mode),
+                        out,
+                        back,
+                        within_limits: trip_ok
+                            && (mode != Mode::Walk
+                                || walk_ok && (g != 2 || out.max(back) <= 15 * MS_MIN)),
+                    });
+                }
+            }
+        };
+    let mut router = Router::new(Arc::new(base.graph.clone()));
+    if reverse_trees {
+        let mut reverse = Router::new(Arc::new(reversed_graph(&base.graph)));
+        // At most two direction trees per origin/mode; no tree per POI. Keeping
+        // both routers separate also preserves the original bounded cache in each.
+        for (i, o) in origins.iter().enumerate() {
+            for mode in modes {
+                for (j, d) in ds.iter().enumerate() {
+                    let Some(out) = router.route(&o.place, &d.place, mode, closed, sens, max_m)
+                    else {
+                        continue;
+                    };
+                    let Some(back) = reverse.route(&o.place, &d.place, mode, closed, sens, max_m)
+                    else {
+                        continue;
+                    };
+                    add_pair(&mut result[i], j, mode, out, back);
+                }
+            }
+        }
+    } else {
+        // Original rectangular forward/original-return sweeps retained as reference
+        // for exact option/report regression tests.
+        let mut outbound = vec![[None; 3]; origins.len() * ds.len()];
+        for (i, o) in origins.iter().enumerate() {
+            for (m, mode) in modes.into_iter().enumerate() {
+                for (j, d) in ds.iter().enumerate() {
+                    outbound[i * ds.len() + j][m] =
+                        router.route(&o.place, &d.place, mode, closed, sens, max_m);
+                }
+            }
+        }
+        for (j, d) in ds.iter().enumerate() {
+            for (m, mode) in modes.into_iter().enumerate() {
+                for (i, o) in origins.iter().enumerate() {
+                    let Some(out) = outbound[i * ds.len() + j][m] else {
+                        continue;
+                    };
+                    let Some(back) = router.route(&d.place, &o.place, mode, closed, sens, max_m)
+                    else {
+                        continue;
+                    };
+                    add_pair(&mut result[i], j, mode, out, back);
                 }
             }
         }
@@ -630,6 +679,15 @@ pub fn run(
     config: &Config,
     closed: &BTreeSet<u64>,
 ) -> Result<Report, String> {
+    run_impl(baseline, destinations, config, closed, true)
+}
+fn run_impl(
+    baseline: &Baseline,
+    destinations: &[Destination],
+    config: &Config,
+    closed: &BTreeSet<u64>,
+    reverse_trees: bool,
+) -> Result<Report, String> {
     baseline.validate()?;
     config.validate()?;
     check(
@@ -675,7 +733,11 @@ pub fn run(
         .collect::<BTreeSet<_>>();
     check(closed.is_subset(&available), "unknown closed corridor")?;
     let (people, households) = population(&origins, config)?;
-    let routes = options(baseline, &origins, &ds, config, closed)?;
+    let routes = if reverse_trees {
+        options(baseline, &origins, &ds, config, closed)?
+    } else {
+        options_impl(baseline, &origins, &ds, config, closed, false)?
+    };
     let route_cache_pairs = routes.iter().flatten().map(Vec::len).sum();
     let n = people.len();
     let mut report=Report{
@@ -1594,6 +1656,186 @@ mod tests {
         assert_eq!(r.households_supervision_unresolved, r.totals.households);
         assert_eq!(r.attempted_legs, r.completed_legs + r.cancelled_legs);
         assert_eq!(r.queued_or_in_path, 0);
+    }
+    #[test]
+    fn reverse_tree_exact_asymmetric_routes_and_report() {
+        let (mut b, mut d) = fixture(200);
+        // Equal-distance snap tie: same node order and incident mode set in both graphs.
+        b.graph.nodes = vec![
+            Node {
+                x_mm: 0,
+                y_mm: 0,
+                layer: 0,
+            },
+            Node {
+                x_mm: 2_000_000,
+                y_mm: 0,
+                layer: 0,
+            },
+            Node {
+                x_mm: 4_000_000,
+                y_mm: 0,
+                layer: 0,
+            },
+            Node {
+                x_mm: 2_000_000,
+                y_mm: 2_000_000,
+                layer: 0,
+            },
+            Node {
+                x_mm: 4_000_000,
+                y_mm: 2_000_000,
+                layer: 0,
+            },
+        ];
+        let make = |id, from, to, car, walk, cycle| Edge {
+            id,
+            corridor: id,
+            from,
+            to,
+            length_mm: 2_000_000,
+            cost_ms: [walk, car, cycle, None],
+        };
+        b.graph.edges = vec![
+            make(1, 0, 1, Some(120_000), Some(1_200_000), Some(600_000)),
+            make(2, 1, 2, Some(180_000), Some(1_200_000), None),
+            make(3, 2, 1, Some(240_000), Some(1_300_000), Some(500_000)),
+            make(4, 1, 0, Some(360_000), Some(1_250_000), Some(610_000)),
+            make(5, 1, 3, Some(600_000), None, Some(700_000)),
+            make(6, 3, 4, Some(600_000), Some(1_400_000), Some(700_000)),
+            make(7, 4, 2, Some(600_000), Some(1_500_000), Some(700_000)),
+            make(8, 4, 3, None, Some(1_500_000), Some(700_000)),
+            make(9, 3, 1, None, Some(1_500_000), Some(700_000)),
+        ];
+        b.graph.motor_turn_bans = BTreeSet::from([(1, 2), (3, 4)]);
+        b.assumptions.max_connector_m = 1500;
+        b.origins[1].place = p(2, 3_000_000); // tied nearest nodes 1/2
+        for dest in &mut d {
+            dest.place = p(3, 4_000_000);
+        }
+        d.push(Destination {
+            place: b.origins[0].place.clone(),
+            purpose: Purpose::Service,
+            daily_capacity: 50,
+            capacity_basis: provenance(),
+        });
+        let c = Config {
+            service_per_1000: 1000,
+            other_per_1000: 1000,
+            ..Default::default()
+        };
+        let reverse = reversed_graph(&b.graph);
+        reverse.validate().unwrap();
+        for closed in [
+            BTreeSet::new(),
+            BTreeSet::from([5]),
+            BTreeSet::from([2, 7]),
+            BTreeSet::from([1, 4]),
+        ] {
+            for mode in Mode::ALL {
+                for a in 0..b.graph.nodes.len() {
+                    for z in 0..b.graph.nodes.len() {
+                        assert_eq!(
+                            route_ms(&b.graph, a, z, mode, &closed).unwrap(),
+                            route_ms(&reverse, z, a, mode, &closed).unwrap()
+                        );
+                    }
+                }
+            }
+            let original = options_impl(&b, &b.origins, &d, &c, &closed, false).unwrap();
+            let optimized = options(&b, &b.origins, &d, &c, &closed).unwrap();
+            assert_eq!(original, optimized);
+            let old = run_impl(&b, &d, &c, &closed, false).unwrap();
+            let new = run(&b, &d, &c, &closed).unwrap();
+            assert_eq!(old, new);
+            assert_eq!(
+                super::super::fingerprint(&old).unwrap(),
+                super::super::fingerprint(&new).unwrap()
+            );
+        }
+        // Both asymmetric prohibited turns genuinely alter original directed routes.
+        assert_eq!(
+            route_ms(&b.graph, 0, 2, Mode::Car, &BTreeSet::new()).unwrap(),
+            Some(1_920_000)
+        );
+        assert_eq!(
+            route_ms(&b.graph, 2, 0, Mode::Car, &BTreeSet::new()).unwrap(),
+            None
+        );
+    }
+    /// Explicit benchmark with pilot-like 59 × 340 anchors, deliberately small
+    /// synthetic grid. Not a district-model timing or calibration.
+    #[test]
+    #[ignore]
+    fn reverse_tree_route_matrix_benchmark() {
+        let (mut baseline, _) = fixture(1);
+        const N: usize = 32;
+        baseline.graph.nodes = (0..N * N)
+            .map(|i| Node {
+                x_mm: (i % N) as i64 * 100_000,
+                y_mm: (i / N) as i64 * 100_000,
+                layer: 0,
+            })
+            .collect();
+        baseline.graph.edges.clear();
+        for i in 0..N * N {
+            for j in [
+                (i % N + 1 < N).then_some(i + 1),
+                (i % N > 0).then(|| i - 1),
+                (i / N + 1 < N).then_some(i + N),
+                (i / N > 0).then(|| i - N),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let id = baseline.graph.edges.len() as u64 + 1;
+                baseline.graph.edges.push(Edge {
+                    id,
+                    corridor: id,
+                    from: i,
+                    to: j,
+                    length_mm: 100_000,
+                    cost_ms: [Some(90_000), Some(12_000), Some(30_000), None],
+                });
+            }
+        }
+        let place = |id, node: usize| Place {
+            id,
+            label: format!("grid-{id}"),
+            x_mm: baseline.graph.nodes[node].x_mm,
+            y_mm: baseline.graph.nodes[node].y_mm,
+            provenance: provenance(),
+        };
+        let origins = (0..59)
+            .map(|i| Origin {
+                place: place(i as u64 + 1, (i * 17) % (N * N)),
+                residents: [1, 1, 1],
+            })
+            .collect::<Vec<_>>();
+        let destinations = (0..340)
+            .map(|i| Destination {
+                place: place(i as u64 + 1000, (i * 3 + 7) % (N * N)),
+                purpose: [
+                    Purpose::Work,
+                    Purpose::Education,
+                    Purpose::Service,
+                    Purpose::Other,
+                ][i % 4],
+                daily_capacity: 100,
+                capacity_basis: provenance(),
+            })
+            .collect::<Vec<_>>();
+        let config = Config::default();
+        let closed = BTreeSet::new();
+        let now = std::time::Instant::now();
+        let reference =
+            options_impl(&baseline, &origins, &destinations, &config, &closed, false).unwrap();
+        let original = now.elapsed();
+        let now = std::time::Instant::now();
+        let optimized = options(&baseline, &origins, &destinations, &config, &closed).unwrap();
+        let elapsed = now.elapsed();
+        assert_eq!(reference, optimized);
+        eprintln!("59×340 synthetic anchor matrix on {} vertices/{} directed arcs: old {:?}; reverse {:?}",baseline.graph.nodes.len(),baseline.graph.edges.len(),original,elapsed);
     }
     #[test]
     fn twenty_thousand_person_day() {
