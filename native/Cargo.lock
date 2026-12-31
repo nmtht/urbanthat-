@@ -5635,11 +5635,20 @@ dependencies = [
  "svg2pdf",
  "tiff 0.10.3",
  "ureq",
+ "urbanthat-sim",
  "url",
  "uuid",
  "wayland-backend",
  "winit",
  "zip",
+]
+
+[[package]]
+name = "urbanthat-sim"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

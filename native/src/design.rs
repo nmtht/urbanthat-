@@ -41,6 +41,7 @@ pub const COMMANDS: &[Command] = &[
         "Architecture архитектура фасад facade massing roof",
     ),
     Command(Go(Analytics), "Аналитика", "Analytics аналитика статистика"),
+    Command(Go(Simulation), "Симуляция", "Simulation scenario сценарий доступность бюджет"),
     Command(Plan(PlanTool::Select), "Выбор", "Select выбрать V"),
     Command(Plan(PlanTool::Vertex), "Изменить вершины", "Edit vertices вершины M"),
     Command(Remove, "Удалить выбранное", "Delete selection удалить"),
@@ -102,8 +103,8 @@ impl Action {
             Report(_) => Analytics,
             Access | Walk(_) | Layer(_) => Map,
             Plan(PlanTool::Boundary) if !matches!(current, Site | Map | Zones) => Site,
-            Plan(PlanTool::Vertex) if matches!(current, Analytics | Territory) => Site,
-            Plan(PlanTool::Select) if matches!(current, Analytics | Territory) => Site,
+            Plan(PlanTool::Vertex) if matches!(current, Analytics | Territory | Simulation) => Site,
+            Plan(PlanTool::Select) if matches!(current, Analytics | Territory | Simulation) => Site,
             Plan(PlanTool::Select | PlanTool::Vertex | PlanTool::Boundary)
             | Remove
             | Materials
@@ -117,7 +118,7 @@ impl Action {
             Go(_) | Settings | Brush(_) | Walk(_) | Layer(_) | Access => false,
             Materials | Light => d == Architecture,
             Report(_) => d == Analytics,
-            _ => d != Analytics && self.target(d) == d,
+            _ => !matches!(d, Analytics | Simulation) && self.target(d) == d,
         }
     }
 }
@@ -130,7 +131,7 @@ fn glyph(a: Action) -> &'static str {
         Go(Architecture) => "architecture",
         Go(Territory) => "territory",
         Go(Map) => "master-plan",
-        Go(Analytics) => "analytics",
+        Go(Analytics) | Go(Simulation) => "analytics",
         Plan(PlanTool::Select) => "select",
         Plan(PlanTool::Vertex) => "edit-vertices",
         Remove => "delete-selection",

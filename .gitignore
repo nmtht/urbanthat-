@@ -61,3 +61,5 @@ coverage/
 /native/assets/starter/grass/arm.png
 /native/assets/starter/paving/arm.png
 /native/target/
+
+/native/sim/target/

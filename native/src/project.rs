@@ -143,6 +143,10 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     if let Some(e)=&legal{if !p.legal_diagnostic_state(e){return Err("Повторное открытие не сохранило зону, источник или видимость слоя".into())}}
     Ok(serde_json::json!({"model":summary,"streets":roads,"load_ms":load_ms,"rebuild_ms":rebuild_ms,"edit_rebuild_ms":edit_ms,"picked_architecture":true,"edit_roundtrip":true,"storage_save_reopen":true,"undo_redo":true,"source_preserved":true,"legal_diagnostic":legal.map(|e|serde_json::json!({"checks":e.report,"visibility_and_geometry_reopened":true,"undo_redo":true}))}))
 }
+/// Same scenario adapter as the native Simulation workspace; no writes to the model.
+pub(crate) fn check_simulation_project(path:&Path,candidate_largest:bool)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);let (data,_)=storage::load(path)?;let (mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());data.apply(&mut streets,&mut plan,&mut env,&mut import);let result=crate::simulation::check(plan.simulation_input(&streets),candidate_largest)?;if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Исходный файл изменился".into())}Ok(result)
+}
 fn big_boundary_fit(points:&[Vec2])->Option<(Vec2,f32)>{
     if points.len()<3||!points.iter().all(|p|p.is_finite()){return None}
     let mut lo=Vec2::splat(f32::INFINITY);let mut hi=Vec2::splat(f32::NEG_INFINITY);
@@ -254,10 +258,10 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
     let now=time.elapsed_secs();let recovery_result=session.recovery_worker.as_ref().and_then(|job|{match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Запись копии прервана".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None}});if let Some(result)=recovery_result{if let Some(job)=session.recovery_worker.take(){match result{Ok(())=>session.last_recovery=Some(job.bytes),Err(e)=>session.message=format!("Ошибка автосохранения — {e}")}}}
     if !session.open&&session.request.is_none()&&!streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
-        if cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
+        if atlas.desk!=Desk::Simulation&&cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
         if cmd&&keys.just_pressed(KeyCode::KeyS){if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){session.show_file_dialog(ProjectAction::Save);}else{session.request=Some(ProjectAction::Save);}}
         if cmd&&keys.just_pressed(KeyCode::KeyN){session.request=Some(ProjectAction::New);}
-        if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if atlas.desk!=Desk::Analytics && !atlas.access.open && plan.kind_matches(atlas.desk) && cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if atlas.desk!=Desk::Analytics && !atlas.access.open && cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
+        if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && plan.kind_matches(atlas.desk) && cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
     }
     if session.current.is_some() && (streets.ui_dragging||mouse.pressed(MouseButton::Left))&&session.request.is_none(){return}
     if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){

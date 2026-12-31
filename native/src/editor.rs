@@ -345,7 +345,7 @@ impl Performance {
         });
     }
 }
-pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai,windows,primary):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>,NonSend<bevy::winit::WinitWindows>,Query<Entity,With<PrimaryWindow>>)){
+pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>,mut contexts:EguiContexts,mut state:ResMut<ImportState>,mut streets:ResMut<StreetEditor>,mut orbit:ResMut<Orbit>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut project:ResMut<ProjectSession>,library:Res<VisualLibrary>,mut pack:ResMut<AssetPack>,server:Res<AssetServer>,mut appearance:ResMut<Appearance>,mut focus:Local<bool>,(mut clipboard,keys,mut perf,mut views,mut commands,mut book,mut vault,mut updater,mut ai,mut simulation,windows,primary):(ResMut<bevy_egui::EguiClipboard>,Res<ButtonInput<KeyCode>>,Local<Performance>,Local<crate::views::Panel>,Commands,Local<crate::publishing::Panel>,Local<crate::knowledge::Vault>,Local<crate::updates::Updates>,Local<crate::ai::Panel>,Local<crate::simulation::Panel>,NonSend<bevy::winit::WinitWindows>,Query<Entity,With<PrimaryWindow>>)){
     // NonSend WinitWindows keeps native dialogs on the main thread (NSOpenPanel).
     let parent=primary.get_single().ok().and_then(|entity|windows.get_window(entity)).map(|window|&**window);
     let ctx=contexts.ctx_mut();
@@ -503,7 +503,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
-    if !matches!(atlas.desk,Desk::Analytics|Desk::Territory){
+    if !matches!(atlas.desk,Desk::Analytics|Desk::Territory|Desk::Simulation){
         if atlas.map() && atlas.desk!=Desk::Map{
             atlas.previous=atlas.desk;
             atlas.desk=Desk::Map;
@@ -584,6 +584,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             }
         }
         if desk==Desk::Territory && !atlas.browser.editing(){if atlas.browser.sites(ui,&mut state,&orbit,&mut streets,&mut plan){command=Some(Action::Go(Desk::Site));}atlas.browser.tools(ui,&mut state,&mut orbit,&mut clipboard,&keys,parent);return}
+        if desk==Desk::Simulation{ui.heading("Сценарии");ui.label("Baseline / A / B · независимый снимок. Исходная геометрия только читается.");ui.small("Откройте настройки и расчёт справа. Сценарий сохраняется отдельным JSON-файлом.");return}
         if desk==Desk::Analytics{
             section(ui,"ТРАНСПОРТ");
             for &cmd in design::COMMANDS{if let Action::Report(i)=cmd.0{if i==1{section(ui,"ПРОЕКТ");}if design::button(ui,cmd,plan.stats_tab==i).clicked(){command=Some(cmd.0);}}}
@@ -664,7 +665,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 }
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
-                if matches!(next,Desk::Map|Desk::Territory|Desk::Analytics){atlas.locked=Some(Scale::Plan);}
+                if matches!(next,Desk::Map|Desk::Territory|Desk::Analytics|Desk::Simulation){atlas.locked=Some(Scale::Plan);}
                 else if next==Desk::Architecture && atlas.locked==Some(Scale::District){atlas.locked=Some(Scale::Street);}
                 else if next!=Desk::Analytics && (atlas.map()||atlas.locked==Some(Scale::Plan)){
                     atlas.locked=Some(if next==Desk::Architecture{Scale::Street}else{Scale::District});
@@ -672,7 +673,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 if state.link.attached() && (next==Desk::Territory || atlas.desk==Desk::Territory) {
                     if let Some(scale)=atlas.locked { atlas.scale=scale; }
                 }
-                if !matches!(next,Desk::Map|Desk::Analytics|Desk::Territory){atlas.previous=next;}
+                if !matches!(next,Desk::Map|Desk::Analytics|Desk::Territory|Desk::Simulation){atlas.previous=next;}
                 let tab=if atlas.desk==Desk::Analytics{plan.stats_tab}else{3};
                 atlas.desk=next;plan.enter(&mut streets,next);
                 if next==Desk::Analytics{plan.stats_tab=tab;}
@@ -727,14 +728,15 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     }
     if state.terrain_editor.open{atlas.access.open=false;}
     let desk=atlas.desk;
-    let report=desk==Desk::Analytics;
-    let props_rect=design::panel(ctx,if report{"Отчёты"}else{"Свойства"},mirror,float_props,if report{430.}else{335.},appearance.position(index+1),|ui|{
+    let report=matches!(desk,Desk::Analytics|Desk::Simulation);
+    let props_rect=design::panel(ctx,if report{"Отчёты"}else{"Свойства"},mirror,float_props,if desk==Desk::Simulation{495.}else if report{430.}else{335.},appearance.position(index+1),|ui|{
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             ui.heading(desk.title());
             ui.weak(if report { "Отчёты" } else { "Свойства" });
         });
         ui.separator();
+        if desk==Desk::Simulation{egui::ScrollArea::vertical().id_salt("simulation_workspace").show(ui,|ui|simulation.show(ui,&plan,&streets,project.workspace_id(),&mut orbit,parent));return}
         if desk==Desk::Map && plan.brief_open && !atlas.access.open {egui::ScrollArea::vertical().show(ui,|ui|plan.master_brief(ui));return}
         if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit,&mut vault));return}
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}
@@ -826,7 +828,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         });
     });}
     }
-    if !state.map_open && !state.terrain_editor.open && !atlas.access.open && atlas.desk!=Desk::Analytics && (atlas.desk!=Desk::Territory||atlas.browser.editing()){
+    if !state.map_open && !state.terrain_editor.open && !atlas.access.open && !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && (atlas.desk!=Desk::Territory||atlas.browser.editing()){
         plan.precision_ui(ctx,&mut streets);
     }
     if material_ui(ctx,&mut env,&library,&mut pack,&server,streets.quality){streets.dirty=true;plan.dirty=true;}project_ui(ctx,&mut project,&mut clipboard,&keys,parent);let season=env.season;environment_ui(ctx,&mut env);if env.season!=season||streets.season!=env.season{streets.season=env.season;streets.dirty=true;plan.dirty=true;}
@@ -847,6 +849,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
+    if atlas.desk==Desk::Simulation&&atlas.map()&&!state.map_open&&!project.open{simulation.draw(ctx,&orbit,(project.workspace_id(),streets.revision,plan.simulation_stamp()));}
     if atlas.map()&&!state.publishing&&!state.map_open&&!project.open{ai.sketch_overlay(ctx,&orbit);}
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}

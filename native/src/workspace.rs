@@ -11,6 +11,7 @@ pub enum Desk {
     Map,
     Analytics,
     Territory,
+    Simulation,
 }
 use Desk::*;
 const COLORS: [Ink; 7] = [
@@ -32,6 +33,7 @@ impl Desk {
             Map => "Мастер-планирование",
             Analytics => "Аналитика",
             Territory => "Территориальное планирование",
+            Simulation => "Симуляция",
         }
     }
     pub fn navigation(self, ui: &mut egui::Ui) -> Option<Self> {

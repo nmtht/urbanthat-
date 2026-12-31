@@ -200,6 +200,7 @@ fn ramp_has_extra_crossing(points:&[Vec2],streets:&[Street])->bool {
 }
 
 pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,window:Query<&Window,With<PrimaryWindow>>,camera:Query<(&Camera,&GlobalTransform),With<Camera3d>>,mut plan:ResMut<Planning>){
+    if atlas.desk==Desk::Simulation {return}
     if import.publishing{return}
     if (atlas.desk==Desk::Territory && !atlas.browser.editing()) || (atlas.map()&&atlas.access.open)||import.map_open||import.terrain_editor.owns_click()||plan.tool!=PlanTool::None{return}
     if !state.keyboard_blocked{
