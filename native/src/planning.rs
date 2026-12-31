@@ -1347,16 +1347,17 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     let grid=import.as_ref().is_some_and(|s|s.terrain.has_grid());
     if tiles.terrain!=grid {tiles.set_terrain(grid,&mut c);plan.dirty=true;}
     if tiles.scale!=Some(atlas.scale){tiles.scale=Some(atlas.scale);plan.dirty=true;}if !plan.dirty&&plan.last_revision==streets.revision&&plan.last_quality==streets.quality{tiles.poll(&mut c,&mut m,&mut a);return}plan.dirty=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for e in &old{c.entity(e).despawn_recursive();}
-    let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
+
+    let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let boundary_index=boundary.as_ref().map(spatial::BoundaryIndex::new);let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let unit_box=tiles.unit(&mut m);
     let mut metrics=PlanMetrics::default();let mut building_cache=BuildingRenderCache{scale:atlas.scale,style:env.visual.drawing(),accent:env.visual.accent,..default()};let mut access_axes=vec![];let prior_edits=generator::authored(plan);plan.buildings.clear();plan.audit_plates.clear();let mut fire_blockers:Vec<Polygon<f64>>=plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))).collect();
     fire_blockers.extend(plan.parking.iter().filter(|v|valid(v)).map(|v|poly(v)));for s in &plan.structures{if s.kind!=PlanTool::Tunnel&&s.a.distance(s.b)>1.{fire_blockers.push(corridor(s.a,s.b,s.profile.total()/2.));}}
     if plan.road_cache_revision!=streets.revision{plan.road_cache=road_obstacles(&streets);plan.road_cache_revision=streets.revision;}
     let mut obstacles=plan.road_cache.clone();
     let mut existing_count=0;let mut existing_area=0.;
-    for p in plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))){let area=clip(&p).unsigned_area();if area>0.01{existing_count+=1;existing_area+=area;}obstacles.push(p);}
+    for p in plan.existing_footprints.iter().filter(|v|valid(v)).map(|v|poly(v)).filter(|p|!plan.deleted_buildings.contains(&building_key(p,true))){let area=boundary_index.as_ref().map_or_else(||p.unsigned_area(),|index|index.area(&p));if area>0.01{existing_count+=1;existing_area+=area;}obstacles.push(p);}
     plan.existing_count=existing_count;plan.existing_area=existing_area;
-    plan.mobility_cache=mobility_metrics(&streets,boundary.as_ref());
+    plan.mobility_cache=mobility_metrics(&streets,boundary_index.as_ref());
     for s in &plan.structures{
         let l=clipped_length(s.a,s.b,boundary.as_ref()) as f64;
         let p=&s.profile;
@@ -2009,9 +2010,9 @@ fn clipped_length(a:Vec2,b:Vec2,region:Option<&Polygon<f64>>)->f32{
     }ts.sort_by(f32::total_cmp);ts.dedup_by(|a,b|(*a-*b).abs()<0.00001);
     ts.windows(2).filter(|w|{let q=a.lerp(b,(w[0]+w[1])/2.);region.intersects(&geo::Point::new(q.x as f64,q.y as f64))}).map(|w|(w[1]-w[0])*len).sum()
 }
-fn mobility_metrics(streets:&StreetEditor,boundary:Option<&Polygon<f64>>)->[f64;12]{
+fn mobility_metrics(streets:&StreetEditor,boundary:Option<&spatial::BoundaryIndex>)->[f64;12]{
     let(mut len,mut lane,mut bus,mut brt,mut bike,mut lrt,mut rail,mut walk,mut parking,mut green,mut area,mut lights)=(0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64,0_f64);
-            for s in &streets.streets{let l=s.points.windows(2).map(|w|clipped_length(w[0],w[1],boundary) as f64).sum::<f64>();let p=&s.profile;len+=l;lane+=l*p.band_count(BandKind::Travel) as f64;bus+=l*p.band_count(BandKind::Bus) as f64;brt+=l*p.band_count(BandKind::Brt) as f64;bike+=l*p.band_count(BandKind::Cycle) as f64;if p.band_count(BandKind::Tram)>0{lrt+=l;}if p.band_count(BandKind::Rail)>0{rail+=l;}walk+=l*p.edge_width(BandKind::Sidewalk) as f64;parking+=l*p.edge_width(BandKind::Parking) as f64;green+=l*p.edge_width(BandKind::Planting) as f64;area+=l*p.total() as f64;if p.lamps{lights+=l/p.lamp_spacing as f64;}}
+            for s in &streets.streets{let l=s.points.windows(2).map(|w|boundary.map_or_else(||w[0].distance(w[1]),|index|index.length(w[0],w[1])) as f64).sum::<f64>();let p=&s.profile;len+=l;lane+=l*p.band_count(BandKind::Travel) as f64;bus+=l*p.band_count(BandKind::Bus) as f64;brt+=l*p.band_count(BandKind::Brt) as f64;bike+=l*p.band_count(BandKind::Cycle) as f64;if p.band_count(BandKind::Tram)>0{lrt+=l;}if p.band_count(BandKind::Rail)>0{rail+=l;}walk+=l*p.edge_width(BandKind::Sidewalk) as f64;parking+=l*p.edge_width(BandKind::Parking) as f64;green+=l*p.edge_width(BandKind::Planting) as f64;area+=l*p.total() as f64;if p.lamps{lights+=l/p.lamp_spacing as f64;}}
     [len,lane,bus,brt,bike,lrt,rail,walk,parking,green,area,lights]
 }
 pub fn statistics(ui:&mut egui::Ui,plan:&mut Planning,streets:&StreetEditor){
