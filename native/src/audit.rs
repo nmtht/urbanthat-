@@ -611,10 +611,13 @@ impl Panel{
     pub(crate) fn mcp_poll(&mut self,ctx:&egui::Context){self.poll(ctx);}
     pub(crate) fn mcp_report(&mut self,p:&Planning,s:&StreetEditor,territory:bool,start:bool)->serde_json::Value{
         use serde_json::json;
-        if let Some(text)=self.latest(p,s,50){return json!({"status":"ready","report":text})}
-        if self.rx.is_some(){return json!({"status":"running"})}
+        let scope=Scope::preferred(p,territory);
+        if self.opts.scope==scope{
+            if let Some(text)=self.latest(p,s,50){return json!({"status":"ready","report":text})}
+        }
+        if self.rx.is_some(){return json!({"status":"running","message":"Выполняется локальный расчёт"})}
         if start{
-            self.opts=Options{scope:Scope::preferred(p,territory),..Default::default()};
+            self.opts=Options{scope,..Default::default()};
             self.start(p,s);
             if self.rx.is_some(){return json!({"status":"running"})}
         }

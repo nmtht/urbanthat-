@@ -678,6 +678,7 @@ impl settings::Panel {
                             return;
                         }
                         if chat.live.is_some(){
+                            if let Some(status)=chat.live_model.mcp_last_status(){ui.small(status);}
                             if t.model.preview()||t.pending.is_some(){
                                 if ui.small_button("Отключить MCP").clicked(){chat.live=None;chat.live_model=Default::default();chat.live_audit=Default::default();chat.live_notes=None;chat.copied=false;}
                             }else if ui.small_button("MCP включён · управление").clicked(){chat.wizard.active=false;chat.scenarios=true;}
