@@ -119,7 +119,7 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     let t=std::time::Instant::now();let(data,_)=storage::load(path)?;let load_ms=t.elapsed().as_millis();
     let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
     data.apply(&mut streets,&mut plan,&mut env,&mut import);
-    let mut app=App::new();app.insert_resource(streets).insert_resource(plan).insert_resource(env).insert_resource(import)
+    let mut app=App::new();app.add_plugins(bevy::app::TaskPoolPlugin::default()).insert_resource(streets).insert_resource(plan).insert_resource(env).insert_resource(import)
         .init_resource::<Atlas>().init_resource::<VisualLibrary>().init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>()
         .add_systems(Update,(rebuild_streets,rebuild_planning).chain());
@@ -135,8 +135,8 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     let after=capture(&app)?;let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());
     let undo=session.undo.back().ok_or("Правка не записана в историю")?;let undone=undo.apply(&after,false)?;let redone=undo.apply(&undone,true)?;
     if undone!=before||redone!=after{return Err("Undo/redo не восстановил модель".into())}
-    let temp=std::env::temp_dir().join(format!("UrbanThat-native-check-{}.urbanthat",new_id()));
-    let recovered=(||{storage::save(&temp,&redone,false)?;storage::load(&temp).map(|(data,_)|data)})();let _=std::fs::remove_file(&temp);let recovered=recovered?;
+    let folder=std::env::temp_dir().join(format!("UrbanThat-native-check-{}",new_id()));std::fs::create_dir(&folder).map_err(|e|e.to_string())?;let temp=folder.join("proof.urbanthat");
+    let recovered=(||{storage::save(&temp,&redone,false)?;storage::load(&temp).map(|(data,_)|data)})();let _=std::fs::remove_file(&temp);let _=std::fs::remove_dir(&folder);let recovered=recovered?;
     let(mut s,mut p,mut e,mut i)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());recovered.apply(&mut s,&mut p,&mut e,&mut i);
     if !p.native_test_state(id,height,&source){return Err("Повторное открытие не сохранило правку и источник".into())}
     Ok(serde_json::json!({"model":summary,"streets":roads,"load_ms":load_ms,"rebuild_ms":rebuild_ms,"edit_rebuild_ms":edit_ms,"picked_architecture":true,"edit_roundtrip":true,"storage_save_reopen":true,"undo_redo":true,"source_preserved":true}))
@@ -637,4 +637,16 @@ fn precision_array_is_one_reversible_edit(){
     assert!(!session.can_undo());
     session.replay(true).unwrap().unwrap().apply(&mut streets,&mut plan,&mut env,&mut import);
     assert_eq!(bytes(&plan,&streets,&env,&import),after);
+}
+
+#[test]
+fn native_project_diagnostic_initializes_terrain_task_pool(){
+    let mut streets=StreetEditor::default();streets.quality=0;
+    let mut plan=Planning::default();let source=ObjectSource{provider:"Test terrain fixture".into(),reference:"Synthetic source".into(),..default()};
+    plan.import_native_building(vec![Vec2::ZERO,Vec2::X*20.,Vec2::splat(20.),Vec2::Y*20.],3.2,Some(source)).unwrap();
+    let mut import=ImportState::default();import.terrain=TerrainProject::demo();
+    let bytes=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&Environment::default(),&import)).unwrap();
+    let dir=std::env::temp_dir().join(format!("UrbanThat-native-test-{}",new_id()));std::fs::create_dir(&dir).unwrap();let path=dir.join("source.urbanthat");storage::save(&path,&bytes,false).unwrap();
+    let result=check_native_project(&path);assert_eq!(std::fs::read(&path).unwrap(),bytes);std::fs::remove_file(&path).unwrap();std::fs::remove_dir(&dir).unwrap();
+    let result=result.unwrap();assert_eq!(result["model"]["native_architecture"],1);assert_eq!(result["source_preserved"],true);assert_eq!(result["storage_save_reopen"],true);assert_eq!(result["undo_redo"],true);
 }
