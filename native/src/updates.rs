@@ -4,41 +4,74 @@ use serde_json::Value;
 use std::{io::Read,fs,path::{Path,PathBuf},sync::{Mutex,mpsc},time::Duration};
 
 const API:&str="https://api.github.com/repos/nmtht/urbanthat-";
-const BRANCH:&str="feature/13b-mobility";
+// Release channel is bound to the repository and its real main workflow.
+// Previous 13b-mobility installations keep their old feed; bootstrap main once.
+const BRANCH:&str="main";
+const WORKFLOW:&str=".github/workflows/native-stability.yml";
+const RUNS:&str="actions/workflows/native-stability.yml/runs?branch=main&event=push&status=success&per_page=10";
+const REPOSITORY_ID:u64=1388884584;
+const LEGACY_FLOOR:u64=80;
 const MAC:bool=cfg!(target_os="macos");
 const NAME:&str=if MAC{"Update-macOS-ARM64"}else{"Update-Windows-X64"};
 fn version()->u64{option_env!("UT_BUILD").unwrap_or("0").parse().unwrap_or(0)}
 pub fn label()->String{
     let n=version();
-    format!("v{} · {}",env!("CARGO_PKG_VERSION"),if n==0{"локальная".into()}else{format!("сборка №{n}")})
+    format!("v{} · main · {}",env!("CARGO_PKG_VERSION"),if n==0{"локальная".into()}else{format!("сборка №{n}")})
+}
+pub(crate) fn build_info()->Value{
+    serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"build":version(),"channel":BRANCH,"release":!cfg!(debug_assertions),"auto_update":can_update()})
 }
 fn supported()->bool{cfg!(any(all(target_os="macos",target_arch="aarch64"),all(target_os="windows",target_arch="x86_64")))}
+fn can_update()->bool{supported()&&version()>LEGACY_FLOOR&&!cfg!(debug_assertions)}
 #[derive(Clone,Debug)]
 struct Package{build:u64,id:u64,sha:String,size:u64}
+#[derive(Clone,Debug)]
+struct Run{build:u64,id:u64,head:String}
+fn hex(value:&str,n:usize)->bool{value.len()==n&&value.bytes().all(|c|c.is_ascii_hexdigit())}
 fn api(path:&str)->Result<Value,String>{
     let reply=ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).redirects(0).build()
         .get(&format!("{API}/{path}")).set("User-Agent","UrbanThat-Update").call().map_err(|e|format!("GitHub · {e}"))?;
     serde_json::from_reader(reply.into_reader().take(4_000_000)).map_err(|e|e.to_string())
 }
-fn package(a:&Value,build:u64,run:u64)->Option<Package>{
+fn approved_run(r:&Value)->Option<Run>{
+    if r["path"]!=WORKFLOW||r["event"]!="push"||r["conclusion"]!="success"||r["status"]!="completed"
+        ||r["head_branch"]!=BRANCH||r["repository"]["id"]!=REPOSITORY_ID||r["head_repository"]["id"]!=REPOSITORY_ID{return None}
+    let build=r["run_number"].as_u64()?;
+    if build<=LEGACY_FLOOR{return None}
+    let head=r["head_sha"].as_str()?;
+    let id=r["id"].as_u64()?;
+    if !hex(head,40)||id==0{return None}
+    Some(Run{build,id,head:head.to_owned()})
+}
+fn package(a:&Value,run:&Run)->Option<Package>{
     let w=&a["workflow_run"];
-    if a["name"]!=NAME||a["expired"]!=false||w["id"]!=run||w["head_branch"]!=BRANCH||
-        w["repository_id"]!=1388884584_u64||w["head_repository_id"]!=1388884584_u64{return None}
+    if a["name"]!=NAME||a["expired"]!=false||w["id"]!=run.id||w["head_branch"]!=BRANCH||
+        w["head_sha"].as_str()!=Some(run.head.as_str())||
+        w["repository_id"]!=REPOSITORY_ID||w["head_repository_id"]!=REPOSITORY_ID{return None}
     let sha=a["digest"].as_str()?.strip_prefix("sha256:")?;
     let size=a["size_in_bytes"].as_u64()?;
-    if sha.len()!=64||!sha.bytes().all(|c|c.is_ascii_hexdigit())||!(100_000..=250_000_000).contains(&size){return None}
-    Some(Package{build,id:a["id"].as_u64()?,sha:sha.into(),size})
+    let id=a["id"].as_u64()?;
+    if !hex(sha,64)||!(100_000..=250_000_000).contains(&size)||id==0{return None}
+    Some(Package{build:run.build,id,sha:sha.into(),size})
+}
+fn select_package(runs:&[Value],current:u64,mut artifacts:impl FnMut(u64)->Result<Value,String>)->Result<Option<Package>,String>{
+    let mut approved:Vec<_>=runs.iter().filter_map(approved_run).collect();
+    if approved.is_empty(){return Err("Нет успешных сборок main после прежнего канала №80".into())}
+    approved.sort_by_key(|r|std::cmp::Reverse(r.build));
+    let mut newer=false;
+    for run in approved.iter().filter(|r|r.build>current.max(LEGACY_FLOOR)){
+        newer=true;
+        let data=artifacts(run.id)?;
+        if let Some(pkg)=data["artifacts"].as_array().and_then(|list|list.iter().find_map(|a|package(a,run))){
+            return Ok(Some(pkg))
+        }
+    }
+    if newer{Err("Пакет обновления main недоступен. Можно скачать проверенную сборку вручную.".into())}else{Ok(None)}
 }
 fn latest()->Result<Option<Package>,String>{
-    let data=api("actions/runs?branch=feature%2F13b-mobility&event=push&status=success&per_page=10")?;
+    let data=api(RUNS)?;
     let runs=data["workflow_runs"].as_array().ok_or("Нет данных сборки")?;
-    let Some(r)=runs.iter().find(|r|r["path"]==".github/workflows/native-stability.yml"&&r["event"]=="push"
-        &&r["conclusion"]=="success"&&r["head_branch"]==BRANCH&&r["head_repository"]["id"]==1388884584_u64) else{return Err("Нет успешных сборок канала".into())};
-    let build=r["run_number"].as_u64().ok_or("Нет номера сборки")?;
-    if build<=version(){return Ok(None)}
-    let run=r["id"].as_u64().ok_or("Нет номера запуска")?;
-    let data=api(&format!("actions/runs/{run}/artifacts"))?;
-    data["artifacts"].as_array().and_then(|list|list.iter().find_map(|a|package(a,build,run))).map(Some).ok_or("Пакет обновления недоступен".into())
+    select_package(runs,version(),|id|api(&format!("actions/runs/{id}/artifacts")))
 }
 fn stage(base:&Path,info:&Package)->Result<PathBuf,String>{
     let dir=base.join(format!(".ut-stage-{}",crate::project::new_id()));
@@ -168,7 +201,7 @@ impl Updates{
     pub fn tick(&mut self,ctx:&egui::Context){
         if !self.started{
             self.started=true;
-            if supported()&&version()!=0&&!cfg!(debug_assertions)&&std::env::var_os("URBANTHAT_NO_UPDATES").is_none(){self.check();}
+            if can_update()&&std::env::var_os("URBANTHAT_NO_UPDATES").is_none(){self.check();}
         }
         let result=self.job.as_ref().and_then(|r|match r.lock().ok()?.try_recv(){
             Ok(m)=>Some(m),Err(mpsc::TryRecvError::Disconnected)=>Some(ResultMsg::Check(Err("Проверка прервана".into()))),_=>None
@@ -190,8 +223,8 @@ impl Updates{
         let mut visible=true;
         egui::Window::new("Обновления Urban That").open(&mut visible).resizable(false).show(ctx,|ui|{
             ui.set_max_width(360.);
-            ui.small(format!("Канал предварительных сборок · {}",label()));
-            if !supported()||version()==0{ui.label("Обновление доступно в сборках Windows x64 и macOS ARM64 из GitHub Actions.");return}
+            ui.small(format!("Стабильный канал · {}",label()));
+            if !can_update(){ui.label("Автообновление main доступно после однократной установки проверенной release-сборки Windows x64 или macOS ARM64 с номером выше 80 из GitHub Actions.");return}
             ui.label(&self.status);
             if self.ready{return}
             if self.job.is_some(){ui.spinner();return}
@@ -210,17 +243,63 @@ impl Updates{
 #[cfg(test)]
 mod tests{
     use super::*;
-    #[test]
-    fn only_approved_packages(){
-        let mut a=serde_json::json!({"id":10,"expired":false,"size_in_bytes":4000000,"digest":format!("sha256:{}","a".repeat(64)),
-            "name":NAME,"workflow_run":{"id":27,"head_branch":BRANCH,"repository_id":1388884584,"head_repository_id":1388884584}});
-        assert!(package(&a,12,27).is_some());
-        assert!(package(&a,12,28).is_none());
-        a["workflow_run"]["head_branch"]="other".into();
-        assert!(package(&a,12,27).is_none());
-        a["workflow_run"]["head_branch"]=BRANCH.into();
-        a["digest"]="".into();
-        assert!(package(&a,12,27).is_none());
+    fn run(build:u64,id:u64)->Value{serde_json::json!({
+        "id":id,"run_number":build,"path":WORKFLOW,"event":"push",
+        "status":"completed","conclusion":"success","head_branch":BRANCH,
+        "head_sha":"a".repeat(40),
+        "repository":{"id":REPOSITORY_ID},"head_repository":{"id":REPOSITORY_ID}
+    })}
+    fn artifact(run:&Run)->Value{serde_json::json!({"id":10,"expired":false,"size_in_bytes":4000000,
+        "digest":format!("sha256:{}","a".repeat(64)),"name":NAME,
+        "workflow_run":{"id":run.id,"head_branch":BRANCH,"head_sha":run.head,
+        "repository_id":REPOSITORY_ID,"head_repository_id":REPOSITORY_ID}
+    })}
+    #[test]fn identity_matches_compile_time_build(){
+        let identity=build_info();
+        assert_eq!(identity["channel"],"main");assert_eq!(identity["build"],version());
+        assert_eq!(identity["release"],!cfg!(debug_assertions));assert_eq!(identity["auto_update"],can_update());
+    }
+    #[test]fn main_channel_only_and_monotonic_floor(){
+        assert!(approved_run(&run(80,27)).is_none());
+        assert!(approved_run(&run(81,27)).is_some());
+        for (field,wrong) in [
+            ("path","other.yml"),("event","workflow_dispatch"),("status","in_progress"),
+            ("conclusion","failure"),("head_branch","feature/13b-mobility"),("head_sha","bad")
+        ]{let mut r=run(81,27);r[field]=wrong.into();assert!(approved_run(&r).is_none(),"{field}");}
+        let mut r=run(81,27);r["repository"]["id"]=1.into();assert!(approved_run(&r).is_none());
+        let mut r=run(81,27);r["head_repository"]["id"]=1.into();assert!(approved_run(&r).is_none());
+    }
+    #[test]fn only_approved_packages(){
+        let r=approved_run(&run(81,27)).unwrap();
+        assert!(package(&artifact(&r),&r).is_some());
+        for (field,wrong) in [("head_branch","other"),("head_sha","b")]{let mut a=artifact(&r);a["workflow_run"][field]=wrong.into();assert!(package(&a,&r).is_none());}
+        let mut a=artifact(&r);a["workflow_run"]["id"]=28.into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["workflow_run"]["head_repository_id"]=1.into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["digest"]="".into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a.as_object_mut().unwrap().remove("digest");assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["digest"]=format!("sha256:{}","z".repeat(64)).into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["expired"]=true.into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["size_in_bytes"]=250_000_001_u64.into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["size_in_bytes"]=99_999_u64.into();assert!(package(&a,&r).is_none());
+        let mut a=artifact(&r);a["id"]=0.into();assert!(package(&a,&r).is_none());
+        for name in ["UrbanThat-MCP-Windows-X64","UrbanThat-Windows-X64","UrbanThat-macOS-ARM64","Update-Windows-ARM64"]{
+            let mut a=artifact(&r);a["name"]=name.into();assert!(package(&a,&r).is_none());
+        }
+    }
+    #[test]fn discovery_skips_unavailable_untrusted_and_never_downgrades(){
+        let mut other=run(999,99);other["head_branch"]="feature/14j-mcp-ai".into();
+        let runs=[run(81,21),other,run(83,23),run(82,22),run(80,20)];
+        let answer=|id|{
+            let r=approved_run(&run(id+60,id)).unwrap();
+            let mut a=artifact(&r);
+            if id==23{a["expired"]=true.into();}
+            Ok(serde_json::json!({"artifacts":[a]}))
+        };
+        let latest=select_package(&runs,81,answer).unwrap().unwrap();
+        assert_eq!(latest.build,82);assert_eq!(latest.id,10);
+        assert!(select_package(&runs,83,|_|panic!("no downgrade")).unwrap().is_none());
+        assert!(select_package(&runs,82,answer).is_err());
+        assert!(select_package(&[run(80,20)],0,|_|panic!("legacy never selected")).is_err());
     }
 }
 
@@ -258,6 +337,13 @@ fn packaged_update_exchange(){
     let saved=dir.join(if MAC{"Previous.app/before"}else{"previous.exe"});
     assert_eq!(fs::read_to_string(saved).unwrap(),"old");
     let new=if MAC{current.join("Contents/MacOS/urbanthat-native")}else{current};
-    assert!(fs::metadata(new).unwrap().len()>100000);
+    assert!(fs::metadata(&new).unwrap().len()>100000);
+    let output=std::process::Command::new(&new).arg("--build-info").output().expect("launch packaged build-info");
+    assert!(output.status.success());
+    let identity:Value=serde_json::from_slice(&output.stdout).expect("packaged build info JSON");
+    assert_eq!(identity["build"],version());
+    assert_eq!(identity["channel"],BRANCH);
+    assert_eq!(identity["release"],true);
+    assert_eq!(identity["auto_update"],true);
     fs::remove_dir_all(root).unwrap();
 }

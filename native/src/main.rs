@@ -81,6 +81,10 @@ fn window_brand(
 
 mod live;
 fn main() {
+    // A side-effect-free identity probe for CI, diagnostics and manual bootstrap.
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--build-info"){
+        println!("{}",updates::build_info());return;
+    }
     if std::env::args_os().nth(1).is_some_and(|s|s=="--mcp-live"){
         if let Err(e)=live::serve(){eprintln!("{e}");std::process::exit(1);}
         return;

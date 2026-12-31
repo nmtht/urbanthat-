@@ -47,6 +47,14 @@ jobs:
           name: formatting-${{ runner.os }}
           path: native/formatting.diff
       - run: cargo +stable build --release --locked
+      - name: Verify numbered main release identity
+        if: github.ref_name == 'main'
+        shell: bash
+        run: |
+          binary=target/release/urbanthat-native
+          if [[ "$RUNNER_OS" == 'Windows' ]]; then binary="$binary.exe"; fi
+          "$binary" --build-info > build-info.json
+          python -c 'import json,os; x=json.load(open("build-info.json")); assert x["channel"]=="main" and x["build"]==int(os.environ["UT_BUILD"]) and x["build"]>80 and x["release"] and x["auto_update"],x; print(x)'
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
