@@ -78,6 +78,23 @@ impl Planning {
     pub(crate) fn simulation_input(&self, streets:&StreetEditor)->crate::simulation::Input {
         crate::simulation::Input { streets:streets.streets.clone(), decks:self.structures.iter().map(|s|crate::simulation::Deck{id:s.id,a:s.a,b:s.b,profile:s.profile.clone(),raised:s.raised()}).collect(), turns:streets.applied_rules().map(|(p,r)|(p,r.clone())).collect(), places:self.districts.iter().filter(|d|d.kind==districts::Kind::SettlementPoint).cloned().collect(), district:self.simulation_district() }
     }
+    pub(crate) fn residents_input(&self, streets:&StreetEditor)->crate::simulation::Input {
+        let mut input=self.simulation_input(streets);
+        input.places=self.districts.iter().filter(|d|crate::simulation::resident_place_candidate(d)).cloned().collect();
+        input
+    }
+    pub(crate) fn residents_stamp(&self)->u64 {
+        use std::hash::{Hash,Hasher};
+        let mut h=std::collections::hash_map::DefaultHasher::new();
+        self.simulation_stamp().hash(&mut h);
+        for d in self.districts.iter().filter(|d|crate::simulation::resident_place_candidate(d)){
+            d.id.hash(&mut h);d.name.hash(&mut h);
+            std::mem::discriminant(&d.kind).hash(&mut h);
+            for p in &d.points{p.x.to_bits().hash(&mut h);p.y.to_bits().hash(&mut h);}
+            d.source.as_ref().map(|s|(&s.provider,&s.reference,&s.attributes)).hash(&mut h);
+        }
+        h.finish()
+    }
     pub(crate) fn simulation_stamp(&self)->u64 {
         use std::hash::{Hash,Hasher};let mut h=std::collections::hash_map::DefaultHasher::new();self.simulation_district().hash(&mut h);
         for d in self.districts.iter().filter(|d|d.kind==districts::Kind::SettlementPoint){d.id.hash(&mut h);d.name.hash(&mut h);for p in &d.points{p.x.to_bits().hash(&mut h);p.y.to_bits().hash(&mut h);}d.source.as_ref().map(|s|(&s.reference,&s.attributes)).hash(&mut h);}

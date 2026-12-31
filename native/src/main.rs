@@ -88,6 +88,10 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|s|s=="--build-info"){
         println!("{}",updates::build_info());return;
     }
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--residents-self-test"){match simulation::residents_fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--residents-pilot"){
+        let result=std::env::args_os().nth(2).ok_or("Укажите файл .urbanthat".to_owned()).and_then(|p|project::check_residents_project(std::path::Path::new(&p)));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
+    }
     if std::env::args_os().nth(1).is_some_and(|s|s=="--simulation-self-test"){match simulation::fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--simulation-pilot"){
         let result=std::env::args_os().nth(2).ok_or("Укажите файл .urbanthat".to_owned()).and_then(|p|project::check_simulation_project(std::path::Path::new(&p),std::env::args_os().skip(3).any(|s|s=="--candidate-largest")));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
@@ -111,7 +115,7 @@ fn main() {
     let preview=args.iter().any(|a|a=="--mobility-demo"||a=="--architecture-demo"||a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();
-    if let Some(path)=args.iter().position(|a|a=="--simulation-ui-smoke").and_then(|i|args.get(i+1)).cloned(){app.insert_resource(simulation::SmokeCapture::new(path)).add_systems(Update,simulation::screenshot_smoke.after(update_tree_models));}
+    if let Some(path)=args.iter().position(|a|a=="--simulation-ui-smoke"||a=="--residents-ui-smoke").and_then(|i|args.get(i+1)).cloned(){app.insert_resource(simulation::SmokeCapture::new(path)).add_systems(Update,simulation::screenshot_smoke.after(update_tree_models));}
     if args.iter().any(|a|a=="--engine-smoke") && args.iter().any(|a|a=="--benchmark=10000"){
         app.insert_resource(performance::Run(std::time::Instant::now()))
             .add_systems(Update,performance::smoke.after(update_tree_models));
@@ -239,7 +243,7 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         project.autosave=false;
         return;
     }
-    if std::env::args().any(|a|a=="--simulation-ui-smoke"){simulation::seed_smoke(&mut plan,&mut streets);atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Simulation;orbit.target=Vec3::new(1400.,0.,800.);orbit.distance=5000.;orbit.top=true;project.autosave=false;return;}
+    if std::env::args().any(|a|a=="--simulation-ui-smoke"||a=="--residents-ui-smoke"){simulation::seed_smoke(&mut plan,&mut streets);atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Simulation;orbit.target=Vec3::new(1400.,0.,800.);orbit.distance=5000.;orbit.top=true;project.autosave=false;return;}
     if std::env::args().any(|a|a=="--generator-demo"){
         generator_demo(&mut plan,&mut streets);
         streets.quality=2;orbit.distance=510.;orbit.pitch=0.98;orbit.yaw=0.22;orbit.target=Vec3::ZERO;

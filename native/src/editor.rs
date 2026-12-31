@@ -849,7 +849,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
-    if atlas.desk==Desk::Simulation&&atlas.map()&&!state.map_open&&!project.open{simulation.draw(ctx,&orbit,(project.workspace_id(),streets.revision,plan.simulation_stamp()));}
+    if atlas.desk==Desk::Simulation&&atlas.map()&&!state.map_open&&!project.open{simulation.draw(ctx,&orbit,(project.workspace_id(),streets.revision,plan.simulation_stamp()),&plan);}
     if atlas.map()&&!state.publishing&&!state.map_open&&!project.open{ai.sketch_overlay(ctx,&orbit);}
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
     if previous_desk != atlas.desk {perf.pending=perf.previous;}

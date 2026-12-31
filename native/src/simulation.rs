@@ -8,6 +8,10 @@ use std::{
     sync::{mpsc, Mutex},
 };
 use urbanthat_sim as sim;
+mod residents;
+pub(crate) fn resident_place_candidate(d: &planning::districts::Feature) -> bool {
+    residents::place_candidate(d)
+}
 const POP_URL: &str = "https://73.rosstat.gov.ru/storage/mediabank/0103_2025.pdf#page=21";
 const CENSUS_URL: &str = "https://doi.org/10.48612/tochno/allsettlements";
 const FAP_URL: &str = "https://base.garant.ru/411473263/9e534a707b90f3959c591b7a385541ab/";
@@ -782,6 +786,8 @@ pub(crate) struct Panel {
     selected: Option<u64>,
     history: Vec<Config>,
     prior: Option<Config>,
+    residents_tab: bool,
+    residents: residents::Panel,
 }
 impl Panel {
     fn poll(&mut self, ctx: &egui::Context, key: (u64, u64, u64)) {
@@ -830,6 +836,24 @@ impl Panel {
     ) {
         let key = (project, streets.revision, plan.simulation_stamp());
         self.poll(ui.ctx(), key);
+        if std::env::args().any(|a| a == "--residents-ui-smoke") {
+            self.residents_tab = true;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.residents_tab, false, "Доступность · S0–S2");
+            ui.selectable_value(&mut self.residents_tab, true, "Жители · S3");
+        });
+        if self.residents_tab {
+            self.residents.show(
+                ui,
+                plan,
+                streets,
+                (project, streets.revision, plan.residents_stamp()),
+                orbit,
+                parent,
+            );
+            return;
+        }
         let input_key = key;
         let valid = self.source_key == Some(key);
         let before = self.config.clone();
@@ -1063,7 +1087,18 @@ impl Panel {
             },
         );
     }
-    pub(crate) fn draw(&mut self, ctx: &egui::Context, orbit: &Orbit, key: (u64, u64, u64)) {
+    pub(crate) fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        orbit: &Orbit,
+        key: (u64, u64, u64),
+        plan: &Planning,
+    ) {
+        if self.residents_tab {
+            self.residents
+                .draw(ctx, orbit, (key.0, key.1, plan.residents_stamp()));
+            return;
+        }
         if self.source_key != Some(key) {
             return;
         }
@@ -1414,6 +1449,14 @@ fn fixture_input() -> Input {
         places,
         district: true,
     }
+}
+pub(crate) fn residents_check(input: Input) -> Result<serde_json::Value, String> {
+    residents::check(input)
+}
+pub(crate) fn residents_fixture_check() -> Result<serde_json::Value, String> {
+    let mut r = residents::check(fixture_input())?;
+    r["fixture"] = serde_json::json!("synthetic_grid_not_actual_geography");
+    Ok(r)
 }
 pub(crate) fn fixture_check() -> Result<serde_json::Value, String> {
     let mut r = check(fixture_input(), false)?;

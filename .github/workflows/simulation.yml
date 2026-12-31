@@ -1,4 +1,4 @@
-name: Simulation S0-S2
+name: Simulation S0-S3
 on:
   push:
     branches: [simulation-s0-s2]
@@ -44,11 +44,19 @@ jobs:
           python -c 'import json; d=json.load(open("build-info.json")); assert not d["release"] and not d["auto_update"],d; print(d)'
           "$binary" --simulation-self-test > simulation-smoke.json
           python -c 'import json; d=json.load(open("simulation-smoke.json")); assert d["replay_exact"] and d["population"]==20875 and d["services"]==24 and d["origins"]==59, d; print(d)'
+      - name: Native synthetic residents diagnostic
+        shell: bash
+        run: |
+          binary=target/debug/urbanthat-native
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          "$binary" --residents-self-test > residents-smoke.json
+          python tools/residents_verify.py residents-smoke.json
       - uses: actions/upload-artifact@v4
         with:
           name: Simulation-diagnostic-${{ runner.os }}
           path: |
             native/simulation-smoke.json
+            native/residents-smoke.json
             native/build-info.json
       - name: Actual simulation desk screenshot
         if: runner.os == 'Linux'
@@ -57,11 +65,15 @@ jobs:
         run: |
           timeout 180s xvfb-run -a ./target/debug/urbanthat-native --simulation-ui-smoke "$RUNNER_TEMP/simulation.png"
           test -s "$RUNNER_TEMP/simulation.png"
+          timeout 240s xvfb-run -a ./target/debug/urbanthat-native --residents-ui-smoke "$RUNNER_TEMP/residents.png"
+          test -s "$RUNNER_TEMP/residents.png"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: Simulation-UI-qa
-          path: ${{ runner.temp }}/simulation.png
+          path: |
+            ${{ runner.temp }}/simulation.png
+            ${{ runner.temp }}/residents.png
       - name: Smoke executable stdio MCP
         shell: bash
         run: |
@@ -77,7 +89,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-Simulation-S0-S2-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-Simulation-S0-S3-${{ runner.os }}-${{ runner.arch }}
           path: |
             native/target/debug/urbanthat-native
             native/target/debug/urbanthat-native.exe

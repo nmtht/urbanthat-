@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 pub const VERSION: &str = "s0-s2/4";
+pub mod residents;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Walk,
