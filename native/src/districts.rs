@@ -6,6 +6,31 @@ use serde_json::{Value,json};
 #[derive(Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize,Debug)]
 pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub,Settlement,Facility,Linear,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportArea,HeritageArea,LegalZone,TransportPoint,TransportLine,HeritagePoint}
 use Kind::*;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum DocumentGroup { Gp, Pzz, Other }
+// Composite source identity prevents part IDs from separate maps colliding.
+type LegalGroupKey<'a>=(&'a str,&'a str,&'a str,&'a str,&'a str,&'a str,&'a str,u64);
+pub(super) fn legal_layer_stats(items:&[Feature])->Value {
+    let mut parts=[0usize;3];let mut groups:[std::collections::BTreeSet<LegalGroupKey<'_>>;3]=std::array::from_fn(|_|Default::default());let mut rough_parts=0usize;let mut rough_groups=std::collections::BTreeSet::new();
+    for x in items{if let Some(key)=x.legal_group_key(){let i=match x.document_group(){DocumentGroup::Gp=>0,DocumentGroup::Pzz=>1,DocumentGroup::Other=>2};parts[i]+=1;groups[i].insert(key);if x.rough_draft(){rough_parts+=1;rough_groups.insert(key);}}}
+    json!({"gp_fragments":parts[0],"pzz_fragments":parts[1],"other_fragments":parts[2],"gp_source_groups":groups[0].len(),"pzz_source_groups":groups[1].len(),"other_source_groups":groups[2].len(),"legal_fragments":parts.iter().sum::<usize>(),"legal_source_groups":groups.iter().map(|g|g.len()).sum::<usize>(),"rough_draft_fragments":rough_parts,"rough_draft_source_groups":rough_groups.len(),"non_draft_fragments":parts.iter().sum::<usize>()-rough_parts,"non_draft_source_groups":groups.iter().map(|g|g.len()).sum::<usize>()-rough_groups.len()})
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct LegalLayers{gp:bool,pzz:bool,other:bool,context:bool,rough_draft:bool}
+impl Default for LegalLayers{fn default()->Self{Self{gp:true,pzz:true,other:true,context:true,rough_draft:false}}}
+impl LegalLayers{
+    fn visible(self,x:&Feature)->bool{if x.kind!=LegalZone{return self.context}if x.rough_draft()&&!self.rough_draft{return false}match x.document_group(){DocumentGroup::Gp=>self.gp,DocumentGroup::Pzz=>self.pzz,DocumentGroup::Other=>self.other}}
+    fn ui(&mut self,ui:&mut egui::Ui,draft_fragments:usize)->bool{let mut changed=false;ui.collapsing("Слои документов ГП / ПЗЗ",|ui|{
+        changed|=ui.checkbox(&mut self.gp,"ГП · функциональные зоны").changed();
+        changed|=ui.checkbox(&mut self.pzz,"ПЗЗ · территориальные зоны").changed();
+        changed|=ui.checkbox(&mut self.other,"Прочие зоны документов").changed();
+        changed|=ui.checkbox(&mut self.context,"Контекст · тематические объекты").changed();
+        changed|=ui.checkbox(&mut self.rough_draft,format!("Черновики низкой уверенности · {draft_fragments} фрагм.")).on_hover_text("Скрыты по умолчанию. Включайте только для осторожного просмотра, не для юридических решений.").changed();
+        ui.small("Видимость управляет картой, выделением и привязками. Исходные зоны сохраняются раздельно.");
+    });changed}
+}
+
 const TYPES:[Kind;22]=[District,Settlement,Facility,Linear,Park,Water,Greenway,Stream,Axis,Hub,LegalZone,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportPoint,TransportLine,TransportArea,HeritagePoint,HeritageArea];
 impl Kind{
     pub fn point(self)->bool{matches!(self,Hub|Facility|SettlementPoint|TransportPoint|HeritagePoint)}
@@ -115,12 +140,41 @@ impl Feature{
         (if self.kind.area(){valid(p)&&precision::simple_ring(p)}else if self.kind.point(){p.len()==1}else{p.len()>1&&p.windows(2).all(|x|x[0]!=x[1])})&&
         self.width>0.&&self.width<=5000.&&self.spec.height>0.&&self.spec.height<=1000.&&(0.0..=50.).contains(&self.spec.far)&&(0.0..=1.).contains(&self.spec.green)&&(0.0..=1.).contains(&self.spec.coverage)
     }
+    fn attr(&self,key:&str)->Option<&str>{self.source.as_ref()?.attributes.get(key).map(String::as_str)}
+    fn document_group(&self)->DocumentGroup{
+        match self.attr("document_type"){
+            Some(v) if v.eq_ignore_ascii_case("GP")||v=="ГП"=>DocumentGroup::Gp,
+            Some(v) if v.eq_ignore_ascii_case("PZZ")||v=="ПЗЗ"=>DocumentGroup::Pzz,
+            _=>DocumentGroup::Other,
+        }
+    }
+    fn legal_group_key(&self)->Option<LegalGroupKey<'_>>{
+        if self.kind!=LegalZone{return None}
+        let attr=|k|self.attr(k).unwrap_or_default();let source_id=if attr("source_group_id").is_empty(){attr("source_feature_id")}else{attr("source_group_id")};let identity=self.source.as_ref().map(|s|(s.provider.as_str(),s.reference.as_str())).unwrap_or(("",""));
+        Some((identity.0,identity.1,attr("document_type"),attr("document_number"),attr("map_sheet"),source_id,if self.rough_draft(){"rough_draft"}else{attr("confidence_tier")},if source_id.is_empty(){self.id}else{0}))
+    }
+    fn zone_group_label(&self)->String{let name=self.attr("zone_name").or_else(||self.attr("zone_class")).or_else(||self.attr("zone_code")).unwrap_or(&self.name);let doc=match self.document_group(){DocumentGroup::Gp=>"ГП",DocumentGroup::Pzz=>"ПЗЗ",DocumentGroup::Other=>"Документ"};format!("{doc} · {name}{}",if self.rough_draft(){" · ЧЕРНОВИК"}else{""})}
+    fn rough_draft(&self)->bool{self.attr("confidence_tier")==Some("rough_draft")||self.attr("low_confidence").is_some_and(|v|v.eq_ignore_ascii_case("true")||v=="1")}
+    fn raster_derived(&self)->bool{self.attr("geometry_origin")==Some("digitized_from_official_raster")}
+    fn approximate(&self)->bool{self.raster_derived()||self.attr("geometry_accuracy")==Some("approximate_non_legal_coordinates")}
+    fn legal_warning(&self,ui:&mut egui::Ui){
+        if self.rough_draft(){ui.colored_label(ui.visuals().error_fg_color,"ЧЕРНОВИК НИЗКОЙ УВЕРЕННОСТИ. Частичная ориентировочная оцифровка; не использовать как подтверждённую зону.");}
+        if self.attr("coverage_partial").is_some_and(|v|v.eq_ignore_ascii_case("true")||v=="1"){ui.small("Охват частичный: отсутствие зоны на карте не означает её отсутствие в документе.");}
+        if self.raster_derived(){ui.colored_label(Ink::from_rgb(225,126,30),"Оцифровка растровой карты: приближённая геометрия, не официальные координаты границы.");}
+        else if self.approximate(){ui.colored_label(Ink::from_rgb(225,126,30),"Приближённый контур; не официальные координаты границы.");}
+        else{ui.small("Координатная точность и юридическая сила геометрии не подтверждаются редактором.");}
+        for (k,label) in [("document_date","Дата документа"),("document_number","Номер документа"),("map_type","Тип карты"),("map_sheet","Лист"),("zone_code","Код зоны"),("zone_name","Наименование зоны"),("zone_class","Класс по исходной легенде"),("source_feature_id","Исходная геометрия"),("source_group_id","Код исходной группы"),("part_index","Часть"),("part_count","Частей у источника"),("control_points","Контрольные точки"),("rmse_m","RMSE, м"),("holdout_max_m","Максимальная ошибка контрольных точек, м"),("confidence_tier","Уровень уверенности"),("accuracy_note","Примечание о точности")]{if let Some(v)=self.attr(k){ui.small(format!("{label}: {v}"));}}
+        ui.small("Не создаёт застройку автоматически. Для юридических решений сверяйте действующий первичный документ и официальные координаты.");
+    }
     pub fn apply(&self,z:&mut ZoneSpec){
         z.use_type=self.spec.use_type;z.height=self.spec.height;z.far=self.spec.far;
         z.green=self.spec.green;z.coverage=self.spec.coverage;
     }
     pub fn legend_title(&self)->&'static str{
-        if let Some(c)=self.card.get(){c.title}else if self.kind==District{zone_title(self.spec.use_type)}else{self.kind.label()}
+        if let Some(c)=self.card.get(){c.title}else if self.kind==District{zone_title(self.spec.use_type)}else if self.kind==LegalZone&&self.rough_draft(){match self.document_group(){DocumentGroup::Gp=>"ГП · ЧЕРНОВИК",DocumentGroup::Pzz=>"ПЗЗ · ЧЕРНОВИК",DocumentGroup::Other=>"Документ · ЧЕРНОВИК"}}else if self.kind==LegalZone{match(self.document_group(),self.approximate()){
+            (DocumentGroup::Gp,true)=>"ГП · приближённые контуры",(DocumentGroup::Pzz,true)=>"ПЗЗ · приближённые контуры",(DocumentGroup::Other,true)=>"Документ · приближённый контур",
+            (DocumentGroup::Gp,false)=>"ГП · функциональная зона",(DocumentGroup::Pzz,false)=>"ПЗЗ · территориальная зона",_=>"Зона документа",
+        }}else{self.kind.label()}
     }
     pub fn color(&self)->Ink{
         if let Some([r,g,b])=self.graphic.tone{return Ink::from_rgb(r,g,b)}
@@ -129,7 +183,7 @@ impl Feature{
             Park=>[185,227,75],Water=>[120,181,244],Greenway=>[105,152,43],Stream=>[38,198,215],
             Settlement=>[242,126,104],Facility=>[230,15,164],Linear=>[115,103,179],Axis=>[223,14,172],Hub=>[47,40,198],
             District=>return use_color(self.spec.use_type),
-            Forest=>[63,117,69],Farmland=>[210,180,102],LandCover=>[145,154,154],Protected=>[77,157,126],SettlementPoint=>[212,94,83],FacilityArea=>[230,15,164],TransportArea|TransportPoint|TransportLine=>[100,112,151],HeritageArea|HeritagePoint=>[171,100,54],LegalZone=>[197,80,224],
+            Forest=>[63,117,69],Farmland=>[210,180,102],LandCover=>[145,154,154],Protected=>[77,157,126],SettlementPoint=>[212,94,83],FacilityArea=>[230,15,164],TransportArea|TransportPoint|TransportLine=>[100,112,151],HeritageArea|HeritagePoint=>[171,100,54],LegalZone=>match self.document_group(){DocumentGroup::Gp=>[197,80,224],DocumentGroup::Pzz=>[30,155,167],DocumentGroup::Other=>[133,104,181]},
         };Ink::from_rgb(c[0],c[1],c[2])
     }
 }
@@ -181,7 +235,7 @@ impl Feature{
             let alpha=(g.opacity.min(100) as f32)*0.01;
             fill_ring(p,&pts,Ink::from_rgba_unmultiplied(color.r(),color.g(),color.b(),(255.*alpha) as u8));
             if g.hatch{hatch(p,&pts,unit,color);}
-            stroke(1.4*unit,color,g.dashed);
+            stroke(1.4*unit,color,g.dashed||(self.kind==LegalZone&&(self.approximate()||self.rough_draft())));
         }else if self.kind.point(){
             let at=pts[0];
             for i in 0..g.rings.min(5){
@@ -310,11 +364,46 @@ fn nearest(x:&Feature,p:Vec2,r:f32)->Option<usize>{
     x.points.iter().enumerate().filter(|(_,q)|q.distance(p)<=r)
         .min_by(|a,b|a.1.distance_squared(p).total_cmp(&b.1.distance_squared(p))).map(|(i,_)|i)
 }
-fn pick(items:&[Feature],p:Vec2,r:f32)->Option<usize>{
-    items.iter().rposition(|x| (x.kind.point() && x.points[0].distance(p)<=r*1.5)
-        || edge(x,p).is_some_and(|(_,q)|q.distance(p)<=r))
-        .or_else(||items.iter().enumerate().filter(|(_,x)|x.kind.area()&&poly(&x.points).contains(&geo::Point::new(p.x as f64,p.y as f64)))
+fn pick_visible(items:&[Feature],p:Vec2,r:f32,filter:LegalLayers)->Option<usize>{
+    items.iter().rposition(|x| filter.visible(x)&&((x.kind.point() && x.points[0].distance(p)<=r*1.5)
+        || edge(x,p).is_some_and(|(_,q)|q.distance(p)<=r)))
+        .or_else(||items.iter().enumerate().filter(|(_,x)|filter.visible(x)&&x.kind.area()&&poly(&x.points).contains(&geo::Point::new(p.x as f64,p.y as f64)))
             .min_by(|(_,a),(_,b)|poly(&a.points).unsigned_area().total_cmp(&poly(&b.points).unsigned_area())).map(|(i,_)|i))
+}
+#[cfg(test)]
+fn pick(items:&[Feature],p:Vec2,r:f32)->Option<usize>{pick_visible(items,p,r,LegalLayers::default())}
+/// Result of editing one genuine native document fragment in a disposable diagnostic copy.
+pub(crate) struct LegalEditEvidence{pub report:Value,id:u64,points:Vec<Vec2>,source:Option<ObjectSource>,layers:LegalLayers}
+impl Planning{
+    pub(crate) fn legal_diagnostic_edit(&mut self)->Result<Option<LegalEditEvidence>,String>{
+        use geo::InteriorPoint;
+        if !self.districts.iter().any(|f|f.kind==LegalZone){return Ok(None)}
+        let filter=|g,rough|LegalLayers{gp:g==DocumentGroup::Gp,pzz:g==DocumentGroup::Pzz,other:g==DocumentGroup::Other,context:false,rough_draft:rough};
+        let point=|x:&Feature|poly(&x.points).interior_point().map(|p|Vec2::new(p.x() as f32,p.y() as f32));
+        let mut selected=vec![];let mut layer_report=serde_json::Map::new();layer_report.insert("rough_fragments_visible_on_open".into(),json!(self.districts.iter().filter(|x|x.kind==LegalZone&&x.rough_draft()&&self.legal_layers.visible(x)).count()));
+        for (g,label) in [(DocumentGroup::Gp,"gp_pick"),(DocumentGroup::Pzz,"pzz_pick"),(DocumentGroup::Other,"other_pick")]{
+            let candidate=self.districts.iter().filter(|x|x.kind==LegalZone&&x.document_group()==g&&!x.rough_draft()).max_by(|a,b|poly(&a.points).unsigned_area().total_cmp(&poly(&b.points).unsigned_area()));
+            if let Some(x)=candidate{let p=point(x).ok_or("Нет внутренней точки документа")?;let active=filter(g,false);let i=pick_visible(&self.districts,p,0.01,active).ok_or("Видимая зона документа не выбрана")?;if !active.visible(&self.districts[i])||self.districts[i].document_group()!=g{return Err("Выбран скрытый или чужой документ".into())}selected.push((i,active));layer_report.insert(label.into(),Value::Bool(true));}
+            else{layer_report.insert(label.into(),Value::Null);}
+        }
+        if let Some((i,x))=self.districts.iter().enumerate().filter(|(_,x)|x.kind==LegalZone&&x.rough_draft()).max_by(|(_,a),(_,b)|poly(&a.points).unsigned_area().total_cmp(&poly(&b.points).unsigned_area())){
+            let p=point(x).ok_or("Нет внутренней точки черновика")?;let g=x.document_group();let off=filter(g,false);let on=filter(g,true);
+            if LegalLayers::default().visible(x)||off.visible(x)||!on.visible(x)||pick_visible(&self.districts,p,0.01,off).is_some_and(|j|self.districts[j].rough_draft())||pick_visible(std::slice::from_ref(x),p,0.01,on)!=Some(0){return Err("Черновой слой не изолируется выбором".into())}
+            layer_report.insert("rough_hidden_default".into(),Value::Bool(true));layer_report.insert("rough_pick_when_enabled".into(),Value::Bool(true));selected.push((i,on));
+        }else{layer_report.insert("rough_hidden_default".into(),Value::Null);layer_report.insert("rough_pick_when_enabled".into(),Value::Null);}
+        // Move only a copy of one actual visible fragment, never the source file or
+        // the entire legal feature group. Save/undo/redo checks this exact source/ID.
+        for (i,layers) in selected {
+            let x=&mut self.districts[i];let id=x.id;let source=x.source.clone();let points=x.points.iter().map(|p|*p+Vec2::splat(1.)).collect::<Vec<_>>();
+            if set_points(x,points.clone()).is_err(){continue}
+            if x.id!=id||x.source!=source{return Err("Правка изменила код или первичный источник зоны".into())}
+            self.legal_layers=layers;self.district_ui.selected=Some(i);self.dirty=true;
+            layer_report.insert("legal_fragment_edit".into(),Value::Bool(true));layer_report.insert("legal_source_preserved".into(),Value::Bool(true));
+            return Ok(Some(LegalEditEvidence{report:Value::Object(layer_report),id,points,source,layers}))
+        }
+        Err("Не найден редактируемый контур документа".into())
+    }
+    pub(crate) fn legal_diagnostic_state(&self,e:&LegalEditEvidence)->bool{self.legal_layers==e.layers&&self.districts.iter().any(|x|x.id==e.id&&x.points==e.points&&x.source==e.source)}
 }
 fn simplify_trace(v:&mut Vec<Vec2>,eps:f32){
     if v.len()<3{return}
@@ -418,7 +507,7 @@ impl Panel {
             c.assign(&mut x);x.name=format!("{} {}",c.title,items.len()+1);
         }
         if x.kind==District{x.spec=ZoneSpec::preset(self.usage);}
-        if x.kind==LegalZone {x.source=if self.edit==Edit::New{Some(self.source.clone())}else{self.selected.and_then(|i|items.get(i)).and_then(|f|f.source.clone())};if !x.source.as_ref().is_some_and(ObjectSource::identified){self.draft=x.points;return Err("Укажите название документа и точную ссылку/реквизиты источника".into())}}
+        if x.kind==LegalZone {x.source=if self.edit==Edit::New{let mut source=self.source.clone();source.attributes.entry("geometry_origin".into()).or_insert_with(||"manual_trace_unverified".into());source.attributes.entry("geometry_accuracy".into()).or_insert_with(||"approximate_non_legal_coordinates".into());Some(source)}else{self.selected.and_then(|i|items.get(i)).and_then(|f|f.source.clone())};if !x.source.as_ref().is_some_and(ObjectSource::identified){self.draft=x.points;return Err("Укажите название документа и точную ссылку/реквизиты источника".into())}}
         if !x.valid(){
             if self.mode==ShapeMode::Nodes{self.draft=x.points;}else if let Some(v)=control{self.draft=v;}
             return Err("Проверьте число точек и самопересечения. Минимальная площадь 4 м².".into());
@@ -528,8 +617,9 @@ impl Planning{
         }
     }
     pub fn district_input(&mut self,ctx:&egui::Context,o:&Orbit){
-        let t=&mut self.district_ui;
+        let filter=self.legal_layers;let t=&mut self.district_ui;
         let items=&mut self.districts;
+        if t.selected.is_some_and(|i|items.get(i).is_none_or(|x|!filter.visible(x))){t.selected=None;t.reset();}
         if ctx.wants_keyboard_input(){return}
         let (esc,enter,back,pos,press,down,release,double,shift)=ctx.input(|i|(
             i.key_pressed(egui::Key::Escape),i.key_pressed(egui::Key::Enter),
@@ -557,6 +647,7 @@ impl Planning{
         if !t.loose && (t.draw||t.drag.is_some()) && (t.mode!=ShapeMode::Trace||t.draft.is_empty()||t.drag.is_some()){
             let mut best=r;
             for (i,x) in items.iter().enumerate(){
+                if !filter.visible(x){continue}
                 if t.drag.is_some()&&Some(i)==t.selected{continue}
                 if let Some(j)=nearest(x,raw,best){p=x.points[j];best=p.distance(raw);}
                 else if let Some((_,v))=edge(x,raw).filter(|(_,v)|v.distance(raw)<best){
@@ -633,10 +724,12 @@ impl Planning{
                 return
             }
         }
-        if press {t.selected=pick(items,raw,r);t.filter.clear();t.message.clear();}
+        if press {t.selected=pick_visible(items,raw,r,filter);t.filter.clear();t.message.clear();}
     }
     pub fn district_tools(&mut self,ui:&mut egui::Ui){
         let t=&mut self.district_ui;
+        let draft_fragments=self.districts.iter().filter(|x|x.kind==LegalZone&&x.rough_draft()).count();
+        if self.legal_layers.ui(ui,draft_fragments)&&t.selected.is_some_and(|i|self.districts.get(i).is_none_or(|x|!self.legal_layers.visible(x))){t.selected=None;t.reset();}
         ui.strong("Документ");
         ui.horizontal(|ui|{
             ui.selectable_value(&mut self.strategy.scheme,false,"Генплан");
@@ -671,6 +764,10 @@ impl Planning{
                 ui.small("Только зона подтверждённого документа, не OSM landuse и не проектная гипотеза.");
                 ui.label("Документ / орган");ui.text_edit_singleline(&mut t.source.provider);
                 ui.label("Ссылка, номер, лист карты");ui.text_edit_singleline(&mut t.source.reference);
+                let mut doc=t.source.attributes.get("document_type").cloned().unwrap_or_default();
+                ui.horizontal(|ui|{ui.selectable_value(&mut doc,"GP".into(),"ГП");ui.selectable_value(&mut doc,"PZZ".into(),"ПЗЗ");ui.selectable_value(&mut doc,String::new(),"Другой");});
+                if doc.is_empty(){t.source.attributes.remove("document_type");t.source.attributes.remove("map_type");}else{t.source.attributes.insert("document_type".into(),doc.clone());t.source.attributes.insert("map_type".into(),if doc=="GP"{"functional"}else{"territorial"}.into());}
+                ui.small("Ручное построение сохраняется как приближённое, а не официальные координаты.");
             }
             if t.kind==District&&t.edit==Edit::New{
                 ui.strong("Назначение зоны");
@@ -717,13 +814,28 @@ impl Planning{
             if ui.button("Отменить · Esc").clicked(){t.reset();}
             return
         }
-        ui.strong(format!("Объекты на карте · {}",self.districts.len()));
+        // Documentary geometries with holes may be decomposed into native simple rings.
+        // Group by original source identity, never count fragments as separate legal zones.
         if !self.districts.is_empty(){
-            ui.add(egui::TextEdit::singleline(&mut t.filter).hint_text("Найти по названию"));
+            let mut legal:std::collections::BTreeMap<LegalGroupKey<'_>,Vec<usize>>=Default::default();let mut context=vec![];
+            for (i,x) in self.districts.iter().enumerate(){if !self.legal_layers.visible(x){continue}if let Some(key)=x.legal_group_key(){legal.entry(key).or_default().push(i);}else{context.push(i);}}
+            let n_fragments=legal.values().map(Vec::len).sum::<usize>();
+            ui.strong(format!("Контекст · {} объектов",context.len()));
+            if !legal.is_empty(){ui.strong(format!("Документы · {} исходных групп / {} фрагментов",legal.len(),n_fragments));ui.small("Одна исходная геометрия может состоять из нескольких редактируемых контуров.");}
+            ui.add(egui::TextEdit::singleline(&mut t.filter).hint_text("Найти по названию, типу, коду или источнику"));
             let query=t.filter.trim().to_lowercase();
-            egui::ScrollArea::vertical().id_salt("tp_list").max_height(136.).show(ui,|ui|{
-                for (i,x) in self.districts.iter().enumerate(){
-                    let label=if x.name.trim().is_empty(){format!("{} {}",x.kind.label(),i+1)}else{x.name.clone()};
+            egui::ScrollArea::vertical().id_salt("tp_list").max_height(190.).show(ui,|ui|{
+                for (key,parts) in &legal{
+                    let x=&self.districts[parts[0]];let title=x.zone_group_label();
+                    if !query.is_empty()&&!title.to_lowercase().contains(&query)&&!parts.iter().any(|&i|self.districts[i].name.to_lowercase().contains(&query)||self.districts[i].attr("source_feature_id").is_some_and(|id|id.to_lowercase().contains(&query)))&&!key.5.to_lowercase().contains(&query){continue}
+                    let selected=t.selected.is_some_and(|i|parts.contains(&i));
+                    ui.push_id(key,|ui|{ui.horizontal(|ui|{
+                        let (dot,_)=ui.allocate_exact_size(egui::vec2(12.,16.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),5.,x.color());
+                        if ui.selectable_label(selected,format!("{title} · {} фрагм.",parts.len())).clicked(){t.selected=Some(parts[0]);t.reset();}
+                    });});
+                }
+                for i in context{
+                    let x=&self.districts[i];let label=if x.name.trim().is_empty(){format!("{} {}",x.kind.label(),i+1)}else{x.name.clone()};
                     if !label.to_lowercase().contains(&query){continue}
                     ui.horizontal(|ui|{
                         let (dot,_)=ui.allocate_exact_size(egui::vec2(12.,16.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),5.,x.color());
@@ -731,13 +843,18 @@ impl Planning{
                     });
                 }
             });
-        }else{ui.label("Выберите «Функциональная зона» слева и обведите территорию на карте.");}
+        }else{ui.label("Выберите тип объекта слева и обведите территорию на карте.");}
         ui.separator();
-        if let Some(i)=t.selected.filter(|&i|i<self.districts.len()){
+        if let Some(mut i)=t.selected.filter(|&i|i<self.districts.len()){
+            if let Some(key)=self.districts[i].legal_group_key(){
+                let mut parts=self.districts.iter().enumerate().filter(|(_,x)|self.legal_layers.visible(x)&&x.legal_group_key()==Some(key)).map(|(i,_)|i).collect::<Vec<_>>();
+                parts.sort_by_key(|&j|self.districts[j].attr("part_index").and_then(|v|v.parse::<usize>().ok()).unwrap_or(usize::MAX));
+                if parts.len()>1{let mut index=parts.iter().position(|&j|j==i).unwrap_or(0)+1;ui.strong(format!("Исходная группа · {} фрагментов",parts.len()));ui.small("Подсвечена вся группа, редактируется только выбранный контур.");if ui.button("Показать всю исходную группу").clicked(){let points=parts.iter().flat_map(|&j|self.districts[j].points.iter().copied());if let (Some(lo),Some(hi))=(points.clone().reduce(Vec2::min),points.reduce(Vec2::max)){orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);}}if ui.add(egui::DragValue::new(&mut index).range(1..=parts.len()).prefix("Фрагмент ")).changed(){i=parts[index-1];t.selected=Some(i);t.reset();}}
+            }
             let x=&mut self.districts[i];
             ui.strong(x.kind.label());
             ui.text_edit_singleline(&mut x.name);ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);}
-            if x.kind==LegalZone{ui.small("Граница из документа; текущую редакцию и юридическую силу проверяйте по источнику. Не создаёт застройку автоматически.");}
+            if x.kind==LegalZone{x.legal_warning(ui);}
             ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
             if ui.button(if x.note.is_empty(){"Связать с заметкой".into()}else{format!("Смыслы · {}",x.note)}).clicked(){vault.object(i,x);}
             if matches!(x.kind,Facility|Linear){
@@ -860,16 +977,21 @@ impl Planning{
     pub fn district_legend(&self)->Vec<(&'static str,Ink)>{
         let mut rows=vec![];
         for x in &self.districts{
+            if !self.legal_layers.visible(x){continue}
             let label=x.legend_title();
             if !rows.iter().any(|(s,c)|*s==label&&*c==x.color()){rows.push((label,x.color()));}
         }
         rows
     }
     pub fn draw_districts(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2+Copy,px:f32){
-        let t=&self.district_ui;
+        let t=&self.district_ui;let group=if t.open{t.selected.and_then(|i|self.districts.get(i)).and_then(Feature::legal_group_key)}else{None};
         for layer in 0..3{
             for (i,x) in self.districts.iter().enumerate(){
-                if (if x.kind.area(){0}else if x.kind.point(){2}else{1})==layer{x.draw(p,project,px,1.,t.open&&t.selected==Some(i));}
+                if !self.legal_layers.visible(x){continue}
+                if (if x.kind.area(){0}else if x.kind.point(){2}else{1})==layer{
+                    let selected=t.open&&t.selected==Some(i);x.draw(p,project,px,1.,selected);
+                    if !selected&&group.is_some()&&x.legal_group_key()==group{let mut path=x.points.iter().copied().map(project).collect::<Vec<_>>();if let Some(first)=path.first().copied(){path.push(first);}p.add(egui::Shape::line(path,egui::Stroke::new(1.7_f32,Ink::from_rgb(50,56,184))));}
+                }
             }
         }
         if t.open && (t.draw||t.drag.is_some()||t.anchor.is_some()){
@@ -1012,4 +1134,36 @@ fn typed_native_features_create_edit_export_with_source(){
     let mut missing=legal.clone();missing.source=None;assert!(!missing.valid());
     let bytes=encode(&items,None,true).unwrap();let copy=decode(&bytes,None,true).unwrap();assert_eq!(copy.iter().map(|x|x.kind).collect::<Vec<_>>(),items.iter().map(|x|x.kind).collect::<Vec<_>>());assert_eq!(copy.iter().find(|x|x.kind==LegalZone).unwrap().source,legal.source);
     assert!(parent(&[legal.clone()],&[Vec2::ONE,Vec2::splat(2.),Vec2::new(1.,2.)]).is_none());
+}
+
+#[test]
+fn digitized_gp_pzz_remain_separate_selectable_layers_and_never_generate(){
+    let ring=vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.];
+    let make=|doc:&str|{let mut f=Feature::new(LegalZone,ring.clone(),doc.into());f.source=Some(ObjectSource{provider:"Test original map".into(),reference:"Sheet test".into(),attributes:std::collections::BTreeMap::from([("document_type".into(),doc.into()),("geometry_origin".into(),"digitized_from_official_raster".into()),("geometry_accuracy".into(),"approximate_non_legal_coordinates".into())]),..default()});f};
+    let gp=make("GP");let pzz=make("PZZ");assert!(gp.valid()&&pzz.valid()&&gp.approximate()&&pzz.approximate());assert_ne!(gp.color(),pzz.color());assert_ne!(gp.legend_title(),pzz.legend_title());let objects=[gp,pzz];
+    let point=Vec2::splat(50.);let only_gp=LegalLayers{gp:true,pzz:false,other:false,context:false,rough_draft:false};let only_pzz=LegalLayers{gp:false,pzz:true,other:false,context:false,rough_draft:false};
+    assert_eq!(pick_visible(&objects,point,0.5,only_gp),Some(0));assert_eq!(pick_visible(&objects,point,0.5,only_pzz),Some(1));assert_eq!(pick_visible(&objects,point,0.5,LegalLayers{gp:false,..only_gp}),None);assert!(parent(&objects,&ring).is_none());
+    let bytes=serde_json::to_string(&only_gp).unwrap();let restored:LegalLayers=serde_json::from_str(&bytes).unwrap();assert!(restored.visible(&objects[0])&&!restored.visible(&objects[1]));
+}
+
+#[test]
+fn source_fragments_count_as_one_document_geometry_not_separate_zones(){
+    let make=|doc:&str,feature:&str,part:&str|{let mut x=Feature::new(LegalZone,vec![Vec2::ZERO,Vec2::X*10.,Vec2::splat(10.),Vec2::Y*10.],feature.into());x.source=Some(ObjectSource{provider:"Test maps".into(),reference:"Sheet".into(),attributes:std::collections::BTreeMap::from([("document_type".into(),doc.into()),("source_feature_id".into(),feature.into()),("part_index".into(),part.into()),("geometry_origin".into(),"digitized_from_official_raster".into())]),..default()});x};
+    let items=vec![make("GP","a","1"),make("GP","a","2"),make("PZZ","a","1"),make("PZZ","b","1")];let stats=legal_layer_stats(&items);
+    assert_eq!(stats["legal_fragments"],4);assert_eq!(stats["legal_source_groups"],3);assert_eq!(stats["gp_source_groups"],1);assert_eq!(stats["pzz_source_groups"],2);assert_eq!(items[0].legal_group_key(),items[1].legal_group_key());assert_ne!(items[0].legal_group_key(),items[2].legal_group_key());assert!(items.iter().all(Feature::valid));
+}
+
+#[test]
+fn rough_document_drafts_are_hidden_by_default_and_independent_of_document_filter(){
+    let mut sure=Feature::new(LegalZone,vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.],"Validated".into());
+    sure.source=Some(ObjectSource{provider:"Test GP".into(),reference:"Sheet".into(),attributes:std::collections::BTreeMap::from([("document_type".into(),"GP".into()),("source_feature_id".into(),"one".into()),("geometry_origin".into(),"digitized_from_official_raster".into()),("confidence_tier".into(),"validated_overview".into())]),..default()});
+    let mut rough=sure.clone();rough.id=new_id();let a=&mut rough.source.as_mut().unwrap().attributes;a.insert("confidence_tier".into(),"rough_draft".into());a.insert("low_confidence".into(),"true".into());a.insert("coverage_partial".into(),"true".into());
+    let items=[sure,rough];let default=LegalLayers::default();assert!(default.visible(&items[0])&&!default.visible(&items[1]));assert_eq!(pick_visible(&items,Vec2::ZERO,2.,default),Some(0));let show=LegalLayers{rough_draft:true,..default};assert!(show.visible(&items[1]));assert_eq!(pick_visible(&items,Vec2::ZERO,2.,show),Some(1));assert!(!LegalLayers{gp:false,..show}.visible(&items[1]));assert_ne!(items[0].legal_group_key(),items[1].legal_group_key());assert!(items[1].legend_title().contains("ЧЕРНОВИК"));
+    let old:LegalLayers=serde_json::from_str(r#"{"gp":true,"pzz":true,"other":true,"context":true}"#).unwrap();assert!(!old.visible(&items[1]));let stats=legal_layer_stats(&items);assert_eq!(stats["legal_source_groups"],2);assert_eq!(stats["rough_draft_source_groups"],1);assert_eq!(stats["non_draft_source_groups"],1);
+}
+
+#[test]
+fn actual_legal_editor_diagnostic_preserves_source_geometry_and_filter_in_snapshot(){
+    let make=|doc:&str,rough:bool|{let mut x=Feature::new(LegalZone,vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.],doc.into());x.source=Some(ObjectSource{provider:"Test original raster".into(),reference:"Sheet".into(),attributes:std::collections::BTreeMap::from([("document_type".into(),doc.into()),("source_feature_id".into(),"one".into()),("confidence_tier".into(),if rough{"rough_draft"}else{"validated_overview"}.into()),("geometry_origin".into(),"digitized_from_official_raster".into())]),..default()});x};
+    let mut p=Planning::default();p.districts=vec![make("GP",false),make("PZZ",false),make("GP",true)];let original=p.snapshot();let evidence=p.legal_diagnostic_edit().unwrap().unwrap();assert_eq!(evidence.report["gp_pick"],true);assert_eq!(evidence.report["pzz_pick"],true);assert_eq!(evidence.report["rough_hidden_default"],true);assert_eq!(evidence.report["rough_pick_when_enabled"],true);assert!(p.legal_diagnostic_state(&evidence));let changed=p.snapshot();let bytes=serde_json::to_vec(&changed).unwrap();p.restore(original);assert!(!p.legal_diagnostic_state(&evidence));p.restore(serde_json::from_slice(&bytes).unwrap());assert!(p.legal_diagnostic_state(&evidence));
 }

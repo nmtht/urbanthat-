@@ -131,6 +131,7 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     let before=capture(&app)?;
     let key=app.world().resource::<Planning>().native_test_pick(app.world().resource::<ImportState>()).ok_or("Независимое здание не выбрано лучом")?;
     let(id,height,source)=app.world_mut().resource_mut::<Planning>().native_test_edit(key)?;
+    let legal=app.world_mut().resource_mut::<Planning>().legal_diagnostic_edit()?;
     let t=std::time::Instant::now();app.update();let edit_ms=t.elapsed().as_millis();
     let after=capture(&app)?;let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());
     let undo=session.undo.back().ok_or("Правка не записана в историю")?;let undone=undo.apply(&after,false)?;let redone=undo.apply(&undone,true)?;
@@ -139,7 +140,8 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     let recovered=(||{storage::save(&temp,&redone,false)?;storage::load(&temp).map(|(data,_)|data)})();let _=std::fs::remove_file(&temp);let _=std::fs::remove_dir(&folder);let recovered=recovered?;
     let(mut s,mut p,mut e,mut i)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());recovered.apply(&mut s,&mut p,&mut e,&mut i);
     if !p.native_test_state(id,height,&source){return Err("Повторное открытие не сохранило правку и источник".into())}
-    Ok(serde_json::json!({"model":summary,"streets":roads,"load_ms":load_ms,"rebuild_ms":rebuild_ms,"edit_rebuild_ms":edit_ms,"picked_architecture":true,"edit_roundtrip":true,"storage_save_reopen":true,"undo_redo":true,"source_preserved":true}))
+    if let Some(e)=&legal{if !p.legal_diagnostic_state(e){return Err("Повторное открытие не сохранило зону, источник или видимость слоя".into())}}
+    Ok(serde_json::json!({"model":summary,"streets":roads,"load_ms":load_ms,"rebuild_ms":rebuild_ms,"edit_rebuild_ms":edit_ms,"picked_architecture":true,"edit_roundtrip":true,"storage_save_reopen":true,"undo_redo":true,"source_preserved":true,"legal_diagnostic":legal.map(|e|serde_json::json!({"checks":e.report,"visibility_and_geometry_reopened":true,"undo_redo":true}))}))
 }
 fn big_boundary_fit(points:&[Vec2])->Option<(Vec2,f32)>{
     if points.len()<3||!points.iter().all(|p|p.is_finite()){return None}
