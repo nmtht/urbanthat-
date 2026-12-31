@@ -119,7 +119,7 @@ pub(crate) fn check_native_project(path:&Path)->Result<serde_json::Value,String>
     let t=std::time::Instant::now();let(data,_)=storage::load(path)?;let load_ms=t.elapsed().as_millis();
     let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
     data.apply(&mut streets,&mut plan,&mut env,&mut import);
-    let mut app=App::new();app.add_plugins(bevy::app::TaskPoolPlugin::default()).insert_resource(streets).insert_resource(plan).insert_resource(env).insert_resource(import)
+    let mut app=App::new();app.add_plugins(bevy::core::TaskPoolPlugin::default()).insert_resource(streets).insert_resource(plan).insert_resource(env).insert_resource(import)
         .init_resource::<Atlas>().init_resource::<VisualLibrary>().init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>()
         .add_systems(Update,(rebuild_streets,rebuild_planning).chain());
