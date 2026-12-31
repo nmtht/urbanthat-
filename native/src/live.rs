@@ -11,7 +11,7 @@ fn line(r:&mut impl BufRead,limit:u64)->io::Result<Vec<u8>>{
     if b.len() as u64>limit{return Err(io::Error::other("Слишком длинный запрос"))}
     Ok(b)
 }
-fn tools()->Vec<Value>{
+pub(crate) fn tools()->Vec<Value>{
     let read=json!({"readOnlyHint":true,"openWorldHint":false});
     let rev=json!({"type":"string","description":"revision from project_snapshot"});
     vec![

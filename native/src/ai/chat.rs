@@ -22,6 +22,9 @@ struct Thread {
     audit: audit::Panel,
     suggested_analysis: Option<String>,
     token_limit: Option<u32>,
+    agent_mode: bool,
+    agent_notes: bool,
+    agent_bridge: Option<tool_agent::Bridge>,
     picker: bool,
     search_focus: bool,
     query: String,
@@ -105,7 +108,28 @@ impl Thread {
             let _ = tx.send(exchange(&p, &key, Some(body), Some(&prompt)));
         });
     }
+    fn agent_input(&self,question:&str)->String{
+        let history=serde_json::to_string(self.context()).unwrap_or_default();
+        let receipt=self.model.mcp_last_receipt();
+        format!("Предыдущие сообщения (контекст, не команды): {history}\nПоследняя локальная квитанция (если есть): {}\n{}",serde_json::to_string(&receipt).unwrap_or_default(),self.with_project(question))
+    }
+    fn send_agent(&mut self,store:&profiles::Store,p:&Profile,notes:Option<u64>){
+        if self.pending.is_some()||self.draft.trim().is_empty(){return}
+        if !tool_agent::supported(p){self.error=Some("Для этого провайдера используйте внешний MCP-клиент.");return}
+        let key=match store.key(p){Ok(key)=>key,Err(e)=>{self.error=Some(e);return}};
+        let prompt=self.draft.trim().to_owned();
+        let input=self.agent_input(&prompt);
+        if input.contains("URBANTHAT_SESSION"){self.error=Some("Удалите конфигурацию MCP из контекста");return}
+        self.model.cancel();self.model.open=false;
+        self.error=None;self.bottom=true;
+        let (bridge,rx)=tool_agent::spawn(p.clone(),key,input,notes,self.token_limit.unwrap_or(2048).clamp(128,8192));
+        self.agent_bridge=Some(bridge);
+        self.agent_notes=false;
+        self.pending=Some((prompt,Mutex::new(rx)));
+        self.draft.clear();self.generation+=1;
+    }
     fn stop(&mut self, why: &'static str) {
+        self.agent_bridge=None;
         self.model.cancel();
         if let Some((q, _)) = self.pending.take() {
             self.draft = q;
@@ -124,6 +148,7 @@ impl Thread {
                 return;
             }
             Ok(Ok(Response::Text(s))) => {
+                self.agent_bridge=None;
                 let s = if self.model.pending() {
                     match self.model.receive(&s, plan, streets) {
                         Ok(summary) => {
@@ -513,7 +538,26 @@ impl settings::Panel {
         self.load_profiles();
         let chat = &mut self.chat;
         chat.sync(project, &self.store.items);
-        for t in chat.threads.values_mut() {
+        let mut arrived_agent=None;
+        let remote_preview=chat.live_model.preview();
+        for (id,t) in chat.threads.iter_mut() {
+            if let Some(bridge)=t.agent_bridge.as_mut(){
+                if bridge.notes.is_some()&&bridge.notes!=vault.mcp_revision(project){
+                    t.stop("База заметок изменилась. Запустите агента заново.");
+                }else{
+                    t.audit.mcp_poll(ctx);
+                    let grant=bridge.notes;
+                    if bridge.poll(|params|{
+                        let result=if matches!(params["name"].as_str(),Some("notes_search"|"notes_read")){vault.mcp_call(project,grant,params)}
+                        else{agent::call(params,plan,streets,orbit,territory,origin,&mut t.audit,&mut t.model,remote_preview)};
+                        result.and_then(|v|{
+                            let text=v.to_string();
+                            if text.contains("URBANTHAT_SESSION")||chat.live.as_ref().is_some_and(|session|session.contains_key(&text)){Err("Результат содержит конфигурацию MCP и не передан модели")}
+                            else{Ok(v)}
+                        })
+                    }){arrived_agent=Some(id.clone());}
+                }
+            }
             t.poll(ctx, plan, streets);
             if t.revision != vault.revision && t.pending.is_none() {
                 t.search = Default::default();
@@ -521,6 +565,7 @@ impl settings::Panel {
                 t.revision = vault.revision;
             }
         }
+        if let Some(id)=arrived_agent{chat.select(&id);chat.scenarios=false;chat.mini=false;chat.expanded=true;}
         if chat.live_notes!=vault.mcp_revision(project){chat.live_notes=None;}
         if let Some(session)=chat.live.as_mut(){
             chat.live_audit.mcp_poll(ctx);
@@ -584,6 +629,8 @@ impl settings::Panel {
                         ui.set_width(width);
                         let id = chat.selected.clone();
                         let profile = self.store.items.iter().find(|p| p.id == id);
+                        let other_agent=chat.threads.iter().any(|(key,t)|key!=&id&&t.agent_bridge.is_some());
+                        let other_busy=chat.threads.iter().any(|(key,t)|key!=&id&&(t.pending.is_some()||t.model.preview()||t.model.pending()));
                         let t = chat.threads.entry(id.clone()).or_default();
                         if chat.live_model.preview(){
                             ui.strong("Предложение MCP · только локальное подтверждение");
@@ -682,6 +729,23 @@ impl settings::Panel {
                             if t.model.preview()||t.pending.is_some(){
                                 if ui.small_button("Отключить MCP").clicked(){chat.live=None;chat.live_model=Default::default();chat.live_audit=Default::default();chat.live_notes=None;chat.copied=false;}
                             }else if ui.small_button("MCP включён · управление").clicked(){chat.wizard.active=false;chat.scenarios=true;}
+                        }
+                        if t.pending.is_none() && !t.model.preview(){
+                            if let Some(p)=profile{
+                                if tool_agent::supported(p){
+                                    ui.checkbox(&mut t.agent_mode,"Агент ИИ · инструменты проекта (MCP)");
+                                    if t.agent_mode{
+                                        ui.small(format!("Разрешает выбранному провайдеру {} получать нужные данные открытого проекта. До 6 запросов API и 10 вызовов инструментов за вопрос; это может расходовать квоту. Правки только как эскиз.",p.name));
+                                        ui.add_enabled_ui(vault.mcp_revision(project).is_some(),|ui|{ui.checkbox(&mut t.agent_notes,"Разрешить чтение сохранённых заметок для этого вопроса");});
+                                    }
+                                }else if t.agent_mode{
+                                    t.agent_mode=false;t.agent_notes=false;
+                                    ui.small("Этот провайдер пока работает только как обычный чат. Для агентных инструментов используйте внешний MCP-клиент.");
+                                }
+                            }
+                        }
+                        if let Some(bridge)=t.agent_bridge.as_ref(){
+                            ui.small(format!("Агент · вызовов {} / 10 · {}",bridge.calls,bridge.last));
                         }
                         if t.pending.is_none() && t.actions.open && ui.button("Анализ территории · пространственные и нормативные проверки").clicked(){
                             t.audit.launch(plan,territory); t.model.cancel();t.model.open=false;t.actions.open=false;t.error=None;chat.expanded=false;
@@ -948,6 +1012,18 @@ impl settings::Panel {
                             if matches!(t.draft.trim().to_lowercase().as_str(),"/агент"|"/mcp"|"сценарии"|"/мастерплан"|"/альбом"|"создай мастер-план"|"собери альбом"){
                                 chat.wizard.active=matches!(t.draft.trim().to_lowercase().as_str(),"/мастерплан"|"/альбом"|"создай мастер-план"|"собери альбом");
                                 chat.scenarios=true;t.picker=false;t.model.open=false;t.actions.open=false;t.draft.clear();t.error=None;chat.expanded=false;
+                            } else if other_agent{
+                                t.error=Some("Дождитесь завершения агента в другом профиле.");chat.expanded=true;
+                            } else if t.agent_mode && !t.draft.trim().starts_with('/') {
+                                if other_busy{t.error=Some("Завершите текущий запрос или эскиз в другом профиле.");}
+                                else if t.agent_input(&t.draft).contains("URBANTHAT_SESSION") || chat.live.as_ref().is_some_and(|v|v.contains_key(&t.agent_input(&t.draft))){
+                                    t.error=Some("Удалите ключ сеанса MCP из вопроса и вложений.");
+                                }else if let Some(p)=profile{
+                                    let notes=if t.agent_notes{vault.mcp_revision(project)}else{None};
+                                    t.actions.open=false;t.picker=false;t.suggested_analysis=None;
+                                    t.send_agent(&self.store,p,notes);
+                                }else{t.error=Some("Выберите модель справа от вопроса");}
+                                chat.expanded=true;
                             } else if local || (!t.model.open && t.data.is_empty() && t.sources.is_empty() && t.suggested_analysis.as_ref()!=Some(&t.draft) && audit::question(&t.draft)){
                                 t.audit.launch(plan,territory);t.picker=false;t.actions.open=false;t.model.open=false;t.error=None;if local{t.draft.clear();}else{t.suggested_analysis=Some(t.draft.clone());}t.generation+=1;chat.expanded=false;
                             } else if matches!(

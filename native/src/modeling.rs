@@ -1188,6 +1188,9 @@ impl Composer {
         self.receipt=Some((id.clone(),"preview_only",count));
         self.mcp_status(&id)
     }
+    pub(crate) fn mcp_last_receipt(&self)->Option<serde_json::Value>{
+        self.receipt.as_ref().and_then(|(id,_,_)|self.mcp_status(id).ok())
+    }
     pub(crate) fn mcp_last_status(&self)->Option<&'static str>{
         self.receipt.as_ref().map(|(_,state,_)|match *state{"applied"=>"Последний эскиз MCP применён · отмена в верхней панели","discarded"=>"Последний эскиз MCP отклонён","preview_only"=>"Предложение ожидает локальной проверки",_=>"Сеанс MCP"})
     }

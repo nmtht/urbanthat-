@@ -6,6 +6,7 @@ use uuid::Uuid;
 mod profiles;
 mod settings;
 mod chat;
+mod tool_agent;
 mod geography;
 mod diagnostics;
 mod paste;
@@ -255,6 +256,15 @@ fn exchange(p: &Profile, key: &str, payload: Option<(&str, Value)>,question:Opti
     result
 }
 fn perform(p:&Profile,key:&str,payload:Option<(&str,Value)>,trace:&mut diagnostics::Trace)->Result<Response>{
+    let message=payload.is_some();
+    let value=perform_raw(p,key,payload,trace)?;
+    if message{return Ok(Response::Text(extract(p.provider,&value)?))}
+    let mut list:Vec<_>=value["data"].as_array().into_iter().flatten().filter_map(|v|v["id"].as_str()).filter(|s|!s.is_empty()&&s.len()<512).map(String::from).collect();
+    list.sort();list.dedup();
+    if list.is_empty(){return Err("Нет списка моделей. Введите название вручную")}
+    Ok(Response::Models(list))
+}
+fn perform_raw(p:&Profile,key:&str,payload:Option<(&str,Value)>,trace:&mut diagnostics::Trace)->Result<Value>{
     p.validate()?;
     if key.is_empty() && !p.provider.optional_key() {
         return Err("Укажите ключ доступа");
@@ -307,26 +317,12 @@ fn perform(p:&Profile,key:&str,payload:Option<(&str,Value)>,trace:&mut diagnosti
             trace.response(&res);
             let value=http(res)?;
             trace.metadata(&value);
-            Ok(Response::Text(extract(p.provider,&value)?))
+            Ok(value)
         }
         None=>{
             let res=req.call();
             trace.response(&res);
-            let r=http(res)?;
-            let mut list: Vec<_> = r["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v["id"].as_str())
-                .filter(|s| !s.is_empty() && s.len() < 512)
-                .map(String::from)
-                .collect();
-            list.sort();
-            list.dedup();
-            if list.is_empty() {
-                return Err("Нет списка моделей. Введите название вручную");
-            }
-            Ok(Response::Models(list))
+            http(res)
         }
     }
 }
