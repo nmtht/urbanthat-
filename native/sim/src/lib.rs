@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
     sync::Arc,
 };
-pub const VERSION: &str = "s0-s2/2";
+pub const VERSION: &str = "s0-s2/3";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Walk,
@@ -175,6 +175,17 @@ pub struct OriginResult {
     pub metrics: Metrics,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShuttleDiagnostic {
+    pub origin: u64,
+    pub service: u64,
+    pub outbound_ms: Option<u64>,
+    pub return_ms: Option<u64>,
+    pub wait_ms: u64,
+    pub feasible: bool,
+    pub slots: u64,
+    pub used: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub version: String,
     pub baseline_fingerprint: String,
@@ -190,6 +201,7 @@ pub struct Report {
     pub deferred_events: Vec<u64>,
     pub service_slots: u64,
     pub allocated_shuttle_seats: u64,
+    pub shuttles: Vec<ShuttleDiagnostic>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comparison {
@@ -608,6 +620,20 @@ impl Engine {
             .map(|(x, days)| scale(x.annual_seats, *days))
             .collect();
         let original_seats: u64 = seats.iter().sum();
+        let mut shuttle_diagnostics: Vec<_> = shuttles
+            .iter()
+            .enumerate()
+            .map(|(i, (x, _))| ShuttleDiagnostic {
+                origin: x.origin,
+                service: x.service,
+                outbound_ms: None,
+                return_ms: None,
+                wait_ms: u64::from(x.wait_minutes) * 60_000,
+                feasible: false,
+                slots: seats[i],
+                used: 0,
+            })
+            .collect();
         // Largest remainder on integer person-equivalent annual visit demand, preserving aggregate demand.
         let mut need = vec![0u64; baseline.origins.len() * 3];
         let factor = u64::from(a.demand_per_1000) * u64::from(a.horizon_days);
@@ -672,23 +698,27 @@ impl Engine {
                 }
                 for (p, (shuttle, _)) in shuttles.iter().enumerate() {
                     if shuttle.origin == o.place.id && shuttle.service == service.place.id {
-                        if let Some(ms) = car.filter(|_| {
-                            self.router
-                                .route(
-                                    &service.place,
-                                    &o.place,
-                                    Mode::Car,
-                                    &closed,
-                                    s,
-                                    a.max_connector_m,
-                                )
-                                .is_some()
-                        }) {
-                            let ms = ms + u64::from(shuttle.wait_minutes) * 60_000;
-                            offer(i * 3, j, Some(p), ms);
-                            offer(i * 3 + 1, j, Some(p), ms);
-                            if shuttle.accessible {
-                                offer(i * 3 + 2, j, Some(p), ms)
+                        let back = self.router.route(
+                            &service.place,
+                            &o.place,
+                            Mode::Car,
+                            &closed,
+                            s,
+                            a.max_connector_m,
+                        );
+                        let diag = &mut shuttle_diagnostics[p];
+                        diag.outbound_ms = car;
+                        diag.return_ms = back;
+                        if let (Some(out), Some(back)) = (car, back) {
+                            let ms = out.saturating_add(diag.wait_ms);
+                            diag.feasible =
+                                ms <= trip_limit && back.saturating_add(diag.wait_ms) <= trip_limit;
+                            if diag.feasible {
+                                offer(i * 3, j, Some(p), ms);
+                                offer(i * 3 + 1, j, Some(p), ms);
+                                if shuttle.accessible {
+                                    offer(i * 3 + 2, j, Some(p), ms)
+                                }
                             }
                         }
                     }
@@ -760,6 +790,9 @@ impl Engine {
             all.demand == all.served + all.unreachable + all.capacity_unserved,
             "flow conservation",
         )?;
+        for (i, d) in shuttle_diagnostics.iter_mut().enumerate() {
+            d.used = d.slots - seats[i];
+        }
         Ok(Report {
             version: VERSION.into(),
             baseline_fingerprint: self.fingerprint.clone(),
@@ -784,6 +817,7 @@ impl Engine {
             deferred_events: deferred,
             service_slots,
             allocated_shuttle_seats: original_seats - seats.iter().sum::<u64>(),
+            shuttles: shuttle_diagnostics,
         })
     }
 }

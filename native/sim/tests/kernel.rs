@@ -260,5 +260,9 @@ fn shuttle_requires_round_trip_and_capacity_is_not_double_counted() {
     branch.events.push(shuttle);
     let r = engine.run(&branch, SENSITIVITIES[0]).unwrap();
     assert_eq!(r.allocated_shuttle_seats, 0);
+    assert_eq!(r.shuttles.len(), 1);
+    assert!(r.shuttles[0].outbound_ms.is_some());
+    assert!(r.shuttles[0].return_ms.is_none());
+    assert!(!r.shuttles[0].feasible);
     assert!(r.metrics.unreachable > 0);
 }

@@ -21,6 +21,7 @@ pub struct View {
     name: String,
     scenario: String,
     mode: Mode,
+    #[serde(serialize_with = "serialize_project_desk")]
     pub desk: Desk,
     camera: Orbit,
     frame: [f32; 2],
@@ -36,6 +37,11 @@ pub struct View {
     origin: Option<[f64; 2]>,
     revision: u32,
     image: String,
+}
+// A simulation is an independent sidecar, never a new persistent v2 project desk.
+// This also guards any future capture path from emitting an enum unknown to main #83.
+fn serialize_project_desk<S:serde::Serializer>(desk:&Desk,serializer:S)->Result<S::Ok,S::Error>{
+    let compatible=if *desk==Desk::Simulation{Desk::Map}else{*desk};compatible.serialize(serializer)
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Book {
@@ -267,7 +273,7 @@ impl Panel {
                     ui.small("Ожидание геометрии карты…");
                 }
                 let ready = self.waiting.is_none()
-                    && a.desk != Desk::Analytics
+                    && !matches!(a.desk,Desk::Analytics|Desk::Simulation)
                     && (!loading || self.mode == Mode::Live);
                 if ui
                     .add_enabled(
@@ -286,7 +292,9 @@ impl Panel {
                 if self.waiting.is_some() {
                     ui.spinner();
                 }
-                if a.desk == Desk::Analytics {
+                if a.desk == Desk::Simulation {
+                    ui.small("Сценарий сохраняется отдельным JSON. Для сохранения вида откройте карту или сцену.");
+                }else if a.desk == Desk::Analytics {
                     ui.small("Откройте карту или сцену для захвата.");
                 }
                 ui.small(&self.message);
@@ -343,7 +351,7 @@ impl Panel {
                             {
                                 save = Some((v.id, v.name.clone(), v.scenario.clone(), v.mode));
                             }
-                            ui.menu_button("Ещё", |ui| {
+                            ui.add_enabled_ui(a.desk!=Desk::Simulation,|ui|{ui.menu_button("Ещё", |ui| {
                                 ui.label("Название");
                                 let old = v.name.clone();
                                 ui.text_edit_singleline(&mut v.name);
@@ -356,7 +364,7 @@ impl Panel {
                                     remove = Some(v.id);
                                     ui.close_menu();
                                 }
-                            });
+                            });});
                         });
                     });
                 }
@@ -409,6 +417,7 @@ impl Panel {
 // off-thread, including the actual glyph atlas and visible GIS tile textures.
 #[derive(Component)]
 pub struct MapCapture(mpsc::Sender<String>);
+impl MapCapture{pub(crate) fn new(sender:mpsc::Sender<String>)->Self{Self(sender)}}
 pub fn map_frame(
     mut commands: Commands,
     requests: Query<(Entity, &MapCapture)>,
@@ -515,7 +524,7 @@ fn raster(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn sample() -> View {
+    pub(super) fn sample() -> View {
         View {
             id: 11,
             project: 42,
@@ -615,6 +624,9 @@ mod tests {
         assert_eq!(out.get_pixel(12, 13).0, [255; 3]);
     }
 }
+
+#[cfg(test)]
+pub(crate) fn simulation_legacy_fixture()->Book{let mut v=tests::sample();v.desk=Desk::Simulation;Book{project:v.project,entries:vec![v]}}
 
 impl Book {
     pub fn frames(&self) -> impl Iterator<Item = (u64, &str, &str)> {

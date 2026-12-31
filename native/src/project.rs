@@ -656,3 +656,17 @@ fn native_project_diagnostic_initializes_terrain_task_pool(){
     let result=check_native_project(&path);assert_eq!(std::fs::read(&path).unwrap(),bytes);std::fs::remove_file(&path).unwrap();std::fs::remove_dir(&dir).unwrap();
     let result=result.unwrap();assert_eq!(result["model"]["native_architecture"],1);assert_eq!(result["source_preserved"],true);assert_eq!(result["storage_save_reopen"],true);assert_eq!(result["undo_redo"],true);
 }
+
+#[test]
+fn simulation_view_native_document_is_main83_compatible(){
+    // Main #83's exact persistent Desk variants. This intentionally cannot deserialize Simulation.
+    #[derive(serde::Deserialize,Debug,PartialEq,Eq)] enum Main83Desk{Site,Streets,Zones,Architecture,Map,Analytics,Territory}
+    #[derive(serde::Deserialize)] struct OldView{desk:Main83Desk}
+    let mut plan=Planning::default();let streets=StreetEditor::default();let env=Environment::default();let mut import=ImportState::default();
+    plan.import_native_building(vec![Vec2::ZERO,Vec2::new(10.,0.),Vec2::splat(10.),Vec2::new(0.,10.)],3.2,Some(ObjectSource{provider:"QA synthetic building".into(),reference:"fixture for compatibility test".into(),..default()})).unwrap();
+    import.views=crate::views::simulation_legacy_fixture();let bytes=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
+    let raw:serde_json::Value=serde_json::from_slice(&bytes).unwrap();let legacy:OldView=serde_json::from_value(raw["views"]["entries"][0].clone()).unwrap();assert_eq!(legacy.desk,Main83Desk::Map);assert!(!String::from_utf8_lossy(&bytes).contains("\"Simulation\""));
+    let path=std::env::temp_dir().join(format!("UrbanThat-sim-compat-{}.urbanthat",new_id()));storage::save(&path,&bytes,false).unwrap();let(data,_)=storage::load(&path).unwrap();std::fs::remove_file(&path).unwrap();let reopened=serde_json::to_value(data).unwrap();assert_eq!(reopened["views"]["entries"][0]["desk"],"Map");
+    // Optional source-only fixture for exact historical executable smoke; absent in normal CI.
+    if let Some(path)=std::env::var_os("UT_SIM_COMPAT_FIXTURE"){storage::save(Path::new(&path),&bytes,false).unwrap();}
+}

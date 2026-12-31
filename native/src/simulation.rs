@@ -517,7 +517,7 @@ fn pilot(input: &Input, c: &Config) -> Result<(sim::Baseline, u64, u64, Vec<Stri
         .iter()
         .filter(|x| x.place.label.starts_with("ФАП"))
         .count();
-    let notes=vec![format!("{} ФАП из тарифного перечня 2025 (21 строка; Клин исключён по спорной привязке) и 4 узла ЦРБ, привязанные к центрам поселений.",n_fap),"3 OSM locality не имеют соответствия переписи; население им не присвоено. 59/59 законных населённых пунктов; 22 121 (ВПН-2021), 20 875 (2025), 5 523 городских / 15 352 сельских.".into(),"Статическая достижимость при свободном движении: пешеход 4 км/ч, велосипед 15 км/ч, железнодорожный коридор 50 км/ч (геометрическая связность, НЕ пассажирское расписание), авто по скорости профиля/условным классам 20/30/40/60/80 км/ч. Наземные центры привязаны к ближайшим вершинам режима, подход 4 км/ч; не учитывает локальные препятствия и реальные входы.".into(),"Альтернативный кандидат: максимальный условный вес среди центров без привязанной точки из использованного перечня. Это сигнал о пробеле данных, не доказательство отсутствия медпомощи. A — новый локальный объём первичной помощи (Канадей: опубликовано извещение закупки ФАП 02.12.2026, 0168500000626004013, не факт ввода); B — условный доступный шаттл к районному узлу. Бюджет только дополнительных мероприятий: нет реального единого бюджета или подтверждения полномочий. Приоритет распределения: минимальное время, затем стабильный ID; группы не прогноз индивидуального поведения.".into(),"Исходный бюджет старого района 2026: доходы/расходы 1 042 174 305,83 ₽, трансферты 923 100 305,83 ₽, собственные доходы 119 074 000 ₽, дорожный фонд 16 319 100 ₽, строка регулируемых перевозок 3 018 873,68 ₽/год. Не исполнение и не свободные средства. Бюджет нового округа 2027 неизвестен; OPEX B требует отдельного финансирования.".into(),"Показатели — условные визиты за горизонт, не число реально обслуженных людей. Один визит/чел/год — параметр; три чувствительности (время −20%/+25%, ёмкость +25%/−25%), не доверительные интервалы. Доступность до 15/30/60 мин учитывает и ёмкость.".into()];
+    let notes=vec![format!("{} ФАП из тарифного перечня 2025 (21 строка; Клин исключён по спорной привязке) и 4 узла ЦРБ, привязанные к центрам поселений.",n_fap),"Doctor73 в undated описании упоминает 26 ФАП, тарифный перечень 2025 содержит 21 строку; не считаем ни один список исчерпывающим. Территория обслуживания ЦРБ включает Большой Чирклей и другие центры; привязка участка не подтверждает наличие/отсутствие местного здания или его ёмкость: https://doctor73.ru/clinics/nikolaevskij/4061/0/territory".into(),"3 OSM locality не имеют соответствия переписи; население им не присвоено. 59/59 законных населённых пунктов; 22 121 (ВПН-2021), 20 875 (2025), 5 523 городских / 15 352 сельских.".into(),"Статическая достижимость при свободном движении: пешеход 4 км/ч, велосипед 15 км/ч, железнодорожный коридор 50 км/ч (геометрическая связность, НЕ пассажирское расписание), авто по скорости профиля/условным классам 20/30/40/60/80 км/ч. Наземные центры привязаны к ближайшим вершинам режима, подход 4 км/ч; не учитывает локальные препятствия и реальные входы.".into(),"Альтернативный кандидат: максимальный условный вес среди центров без привязанной точки из использованного перечня. Это сигнал о пробеле данных, не доказательство отсутствия медпомощи. A — новый локальный объём первичной помощи (Канадей: опубликовано извещение закупки ФАП 02.12.2026, 0168500000626004013, не факт ввода); B — условный доступный шаттл к районному узлу. Бюджет только дополнительных мероприятий: нет реального единого бюджета или подтверждения полномочий. Приоритет распределения: минимальное время, затем стабильный ID; группы не прогноз индивидуального поведения.".into(),"Исходный бюджет старого района 2026: доходы/расходы 1 042 174 305,83 ₽, трансферты 923 100 305,83 ₽, собственные доходы 119 074 000 ₽, дорожный фонд 16 319 100 ₽, строка регулируемых перевозок 3 018 873,68 ₽/год. Не исполнение и не свободные средства. Бюджет нового округа 2027 неизвестен; OPEX B требует отдельного финансирования.".into(),"Показатели — условные визиты за горизонт, не число реально обслуженных людей. Один визит/чел/год — параметр; три чувствительности (время −20%/+25%, ёмкость +25%/−25%), не доверительные интервалы. Доступность до 15/30/60 мин учитывает и ёмкость.".into()];
     let b=sim::Baseline{graph:graph(input)?,origins,services:facilities,assumptions:sim::Assumptions{as_of:"2025-01-01 baseline; roster 2025; scenario day 0 hypothetical".into(),price_year:2025,horizon_days:c.horizon_days,demand_per_1000:c.demand_per_1000,max_connector_m:c.connector_m,max_trip_minutes:c.travel_limit,budget_rub:c.budget,authority:AUTH.into(),population_basis:provenance(&format!("{POP_URL}; {CENSUS_URL}"),"2021 census; 2025-01-01","Census controls weighted to official 2025 urban/rural totals; not addresses or actual household groups",true),budget_basis:hypothesis("Лимит дополнительных расходов, не утверждённая бюджетная роспись. CAPEX при старте, OPEX пропорционально действию за горизонт; 365 дней в году")}};
     Ok((b, target, hub.ok_or("Районный узел не найден")?, notes))
 }
@@ -769,12 +769,25 @@ impl Panel {
         ui.separator();
         ui.heading("Сопоставление · центральный вариант");
         grid(ui, cmp);
+        for sh in &cmp.b[0].shuttles {
+            let mins = |x: Option<u64>| {
+                x.map(|ms| format!("{:.1} мин", ms as f64 / 60_000.))
+                    .unwrap_or("маршрут не найден".into())
+            };
+            ui.small(format!("B · условный маршрут туда: {}; обратно: {}; ожидание {:.1} мин; слоты {}/{} использованы",mins(sh.outbound_ms),mins(sh.return_ms),sh.wait_ms as f64/60_000.,sh.used,sh.slots));
+            if !sh.feasible {
+                ui.colored_label(Color32::YELLOW,"Граф не подтвердил оба направления в заданный порог. Проверьте сеть/привязки; это НЕ свидетельство отсутствия реального транспортного сообщения.");
+            } else if sh.used == 0 {
+                ui.small("Маршрут по модели доступен, но ни один дополнительный слот не востребован при данных допущениях.");
+            }
+        }
+
         if cmp.a[0].metrics == cmp.baseline[0].metrics
             && cmp.b[0].metrics == cmp.baseline[0].metrics
         {
             ui.label("При этих допущениях ни A, ни B не меняют показатели доступности. Это не подтверждает реальную достаточность услуг: вместимость и часы не измерены. Дополнительные затраты сами по себе не создают пользу.");
         }
-        ui.small("P50/P90 — время в одну сторону только выполненных визитов. Доля = число слотов / весь условный спрос; недостижимость и недостаток мест отдельно.");
+        ui.small("P50/P90 — время в одну сторону только выполненных визитов; 0 означает совпадение прокси-центров, не реальную поездку нулевой длительности. Доля = число слотов / весь условный спрос; недостижимость и недостаток мест отдельно.");
         ui.horizontal_wrapped(|ui| {
             if ui.button("Весь район").clicked() {
                 let (lo, hi) = study.baseline.origins.iter().fold(
@@ -1165,7 +1178,7 @@ pub(crate) fn check(input: Input, candidate_largest: bool) -> Result<serde_json:
     let b = &study.baseline;
     let report = &study.comparison;
     Ok(
-        serde_json::json!({"version":sim::VERSION,"nodes":b.graph.nodes.len(),"directed_edges":b.graph.edges.len(),"mode_edges":sim::Mode::ALL.map(|m|b.graph.edges.iter().filter(|e|e.cost_ms[m.index()].is_some()).count()),"origins":b.origins.len(),"population":b.origins.iter().flat_map(|x|x.residents).sum::<u32>(),"services":b.services.len(),"baseline_fingerprint":study.a.baseline_fingerprint,"scenario_target":b.origins.iter().find(|x|x.place.id==study.settings.target).map(|o|&o.place.label),"baseline":report.baseline.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"a":report.a.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b":report.b.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"budget_a":[report.a[0].capex_rub,report.a[0].opex_rub,report.a[0].balance_rub],"budget_b":[report.b[0].capex_rub,report.b[0].opex_rub,report.b[0].balance_rub],"cache_hits":study.cache_hits,"replay_exact":true,"source_unchanged":true,"solve_ms":solve_ms,"replay_ms":replay_t.elapsed().as_millis(),"elapsed_ms":t.elapsed().as_millis()}),
+        serde_json::json!({"version":sim::VERSION,"nodes":b.graph.nodes.len(),"directed_edges":b.graph.edges.len(),"mode_edges":sim::Mode::ALL.map(|m|b.graph.edges.iter().filter(|e|e.cost_ms[m.index()].is_some()).count()),"origins":b.origins.len(),"population":b.origins.iter().flat_map(|x|x.residents).sum::<u32>(),"services":b.services.len(),"baseline_fingerprint":study.a.baseline_fingerprint,"scenario_target":b.origins.iter().find(|x|x.place.id==study.settings.target).map(|o|&o.place.label),"baseline":report.baseline.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"a":report.a.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b":report.b.iter().map(|r|&r.metrics).collect::<Vec<_>>(),"b_shuttle":report.b.iter().map(|r|&r.shuttles).collect::<Vec<_>>(),"budget_a":[report.a[0].capex_rub,report.a[0].opex_rub,report.a[0].balance_rub],"budget_b":[report.b[0].capex_rub,report.b[0].opex_rub,report.b[0].balance_rub],"cache_hits":study.cache_hits,"replay_exact":true,"source_unchanged":true,"solve_ms":solve_ms,"replay_ms":replay_t.elapsed().as_millis(),"elapsed_ms":t.elapsed().as_millis()}),
     )
 }
 // Public QA fixture: synthetic geometry generated from a grid, never the private district file.
@@ -1250,10 +1263,15 @@ static SMOKE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub(crate) struct SmokeCapture {
     pub path: String,
     sent: Option<f32>,
+    rx: Option<Mutex<mpsc::Receiver<String>>>,
 }
 impl SmokeCapture {
     pub(crate) fn new(path: String) -> Self {
-        Self { path, sent: None }
+        Self {
+            path,
+            sent: None,
+            rx: None,
+        }
     }
 }
 pub(crate) fn screenshot_smoke(
@@ -1262,14 +1280,33 @@ pub(crate) fn screenshot_smoke(
     mut state: Option<ResMut<SmokeCapture>>,
     mut exit: EventWriter<AppExit>,
 ) {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
     let Some(ref mut s) = state else { return };
     let now = time.elapsed_secs();
     if let Some(t) = s.sent {
-        if std::fs::metadata(&s.path).is_ok_and(|m| m.len() > 10000) {
-            println!("Simulation workspace UI capture: {}", s.path);
-            exit.send(AppExit::Success);
-        } else if now - t > 30. {
-            eprintln!("Simulation screenshot timeout");
+        let result = s.rx.as_ref().and_then(|r| match r.lock().ok()?.try_recv() {
+            Ok(v) => Some(Ok(v)),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Egui capture worker disconnected")),
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(result) = result {
+            let saved=result.map_err(str::to_owned).and_then(|v|STANDARD.decode(v).map_err(|e|e.to_string())).and_then(|b|image::load_from_memory(&b).map_err(|e|e.to_string())).and_then(|img|{
+                let rgb=img.to_rgb8();let dark=rgb.pixels().filter(|p|p.0.iter().all(|&x|x<120)).count();let chromatic=rgb.pixels().filter(|p|p.0.iter().max().unwrap()-p.0.iter().min().unwrap()>30).count();
+                if rgb.width()<640||rgb.height()<480||dark<1000||chromatic<100{return Err(format!("Empty/incorrect Egui frame: {}x{}, dark {dark}, chromatic {chromatic}",rgb.width(),rgb.height()))}rgb.save(&s.path).map_err(|e|e.to_string())?;println!("Simulation workspace native Egui frame: {}x{}, dark={dark}, chromatic={chromatic}",rgb.width(),rgb.height());Ok(())
+            });
+            match saved {
+                Ok(()) => {
+                    exit.send(AppExit::Success);
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    exit.send(AppExit::error());
+                }
+            }
+            return;
+        }
+        if now - t > 60. {
+            eprintln!("Simulation Egui capture timeout");
             exit.send(AppExit::error());
         }
         return;
@@ -1280,11 +1317,13 @@ pub(crate) fn screenshot_smoke(
         return;
     }
     if now > 3. && SMOKE_READY.load(std::sync::atomic::Ordering::Acquire) {
+        // Bevy's Window screenshot occurs BEFORE the Egui pass. Reuse the production
+        // map-frame compositor to capture actual live UI meshes and glyphs instead.
+        let (tx, rx) = mpsc::channel();
         let _ = std::fs::remove_file(&s.path);
-        commands
-            .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-            .observe(bevy::render::view::screenshot::save_to_disk(s.path.clone()));
+        commands.spawn(crate::views::MapCapture::new(tx));
         s.sent = Some(now);
+        s.rx = Some(Mutex::new(rx));
     }
 }
 #[cfg(test)]
