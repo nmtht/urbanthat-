@@ -458,16 +458,18 @@ impl Planning {
                 .changed()
             {
                 self.draft.clear();
+                self.rectangle_drag = false;
             }
             if ui
                 .selectable_value(&mut self.building_rectangle, false, "Контур")
                 .changed()
             {
                 self.draft.clear();
+                self.rectangle_drag = false;
             }
         });
         ui.small(if self.building_rectangle {
-            "Два противоположных угла в сцене."
+            "Два противоположных угла или перетащите мышью."
         } else {
             "Укажите вершины. Enter или щелчок по началу завершает контур."
         });

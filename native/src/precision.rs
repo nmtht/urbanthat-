@@ -162,6 +162,10 @@ impl Planning {
                 s.add(if n==3{crate::streets::quadratic(p[0],p[1],p[2])}else{p});
                 self.adopt_street(s);
             }
+        }else if self.tool==PlanTool::Building&&self.building_rectangle{
+            // The numeric tool supplies the same two-corner gesture, not a
+            // polygon draft that would require three vertices to close.
+            rectangle_pointer(self,s,Some(q),true,true);
         }else{
             if !closed && last.is_some_and(|a|a.distance(q)<10.){self.notice="Длина сооружения от 10 м.".into();return}
             self.draft.push(q);
