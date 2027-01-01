@@ -152,19 +152,17 @@ pub fn panel(ui: &mut bevy_egui::egui::Ui, frames: &std::collections::VecDeque<f
     static START: std::sync::Once = std::sync::Once::new();
     OPEN.store(2, Relaxed);
     START.call_once(|| {
-        std::thread::spawn(|| {
-            loop {
-                if OPEN
-                    .fetch_update(Relaxed, Relaxed, |x| x.checked_sub(1))
-                    .is_ok()
-                {
-                    if let Some((cpu, rss)) = sample() {
-                        CPU.store((cpu * 10.) as u64, Relaxed);
-                        RSS.store(rss, Relaxed);
-                    }
+        std::thread::spawn(|| loop {
+            if OPEN
+                .fetch_update(Relaxed, Relaxed, |x| x.checked_sub(1))
+                .is_ok()
+            {
+                if let Some((cpu, rss)) = sample() {
+                    CPU.store((cpu * 10.) as u64, Relaxed);
+                    RSS.store(rss, Relaxed);
                 }
-                std::thread::sleep(std::time::Duration::from_secs(2));
             }
+            std::thread::sleep(std::time::Duration::from_secs(2));
         });
     });
 }
