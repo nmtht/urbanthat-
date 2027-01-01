@@ -167,15 +167,18 @@ pub(crate) struct Metric {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Book {
     pub schema: u32,
-    pub notes: Vec<Note>,
-    pub metrics: Vec<Metric>,
+    pub notes: crate::shared_project::Shared<Vec<Note>>,
+    pub metrics: crate::shared_project::Shared<Vec<Metric>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sync: Option<crate::shared_project::Shared<crate::wiki_sync::State>>,
 }
 impl Default for Book {
     fn default() -> Self {
         Self {
             schema: 1,
-            notes: vec![],
-            metrics: vec![],
+            notes: Default::default(),
+            metrics: Default::default(),
+            sync: None,
         }
     }
 }
@@ -232,6 +235,9 @@ impl Book {
         }
         let mut ids = BTreeSet::new();
         let notes: BTreeSet<_> = self.notes.iter().map(|n| n.id).collect();
+        if let Some(sync) = &self.sync {
+            sync.validate(&notes)?;
+        }
         for n in &self.notes {
             if n.id == 0
                 || n.id == u64::MAX
@@ -292,11 +298,23 @@ impl Book {
         Ok(())
     }
     pub fn retain(&mut self, live: &BTreeSet<u64>) {
-        for n in &mut self.notes {
-            detach_missing(&mut n.object_ids, &mut n.detached_object_ids, live);
+        if self
+            .notes
+            .iter()
+            .any(|n| n.object_ids.iter().any(|id| !live.contains(id)))
+        {
+            for n in &mut self.notes {
+                detach_missing(&mut n.object_ids, &mut n.detached_object_ids, live);
+            }
         }
-        for m in &mut self.metrics {
-            detach_missing(&mut m.object_ids, &mut m.detached_object_ids, live);
+        if self
+            .metrics
+            .iter()
+            .any(|m| m.object_ids.iter().any(|id| !live.contains(id)))
+        {
+            for m in &mut self.metrics {
+                detach_missing(&mut m.object_ids, &mut m.detached_object_ids, live);
+            }
         }
     }
     pub(crate) fn remove(&mut self, id: u64) {
@@ -305,6 +323,30 @@ impl Book {
         for n in &mut self.notes {
             n.related_notes.retain(|x| *x != id);
         }
+        self.detach_sync_notes();
+    }
+    fn detach_sync_notes(&mut self) {
+        if self.sync.is_none() {
+            return;
+        }
+        let notes: BTreeSet<_> = self.notes.iter().map(|n| n.id).collect();
+        if self.sync.as_ref().is_some_and(|sync| {
+            sync.records
+                .iter()
+                .any(|r| r.note_id.is_some_and(|id| !notes.contains(&id)))
+        }) {
+            self.sync.as_mut().unwrap().detach_notes(&notes);
+        }
+    }
+    pub(crate) fn same_storage(&self, other: &Self) -> bool {
+        self.schema == other.schema
+            && self.notes.ptr_eq(&other.notes)
+            && self.metrics.ptr_eq(&other.metrics)
+            && match (&self.sync, &other.sync) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                _ => false,
+            }
     }
     pub(crate) fn next_id(&self) -> u64 {
         loop {
@@ -315,7 +357,11 @@ impl Book {
         }
     }
     pub fn summary(&self) -> serde_json::Value {
-        serde_json::json!({"schema":self.schema,"notes":self.notes.len(),"metrics":self.metrics.len(),"linked_notes":self.notes.iter().filter(|n|!n.object_ids.is_empty()).count(),"located_notes":self.notes.iter().filter(|n|n.location.is_some()).count(),"sources":self.notes.iter().map(|n|n.sources.len()).sum::<usize>()+self.metrics.iter().map(|m|m.sources.len()).sum::<usize>(),"note":"Project-owned evidence; source status is author supplied, not independently certified."})
+        let mut result = serde_json::json!({"schema":self.schema,"notes":self.notes.len(),"metrics":self.metrics.len(),"linked_notes":self.notes.iter().filter(|n|!n.object_ids.is_empty()).count(),"located_notes":self.notes.iter().filter(|n|n.location.is_some()).count(),"sources":self.notes.iter().map(|n|n.sources.len()).sum::<usize>()+self.metrics.iter().map(|m|m.sources.len()).sum::<usize>(),"note":"Project-owned evidence; source status is author supplied, not independently certified."});
+        if let Some(s) = &self.sync {
+            result["external_sources"] = serde_json::json!({"bindings":s.bindings.len(),"records":s.records.len(),"present":s.records.iter().filter(|r|r.availability==crate::wiki_sync::Availability::Present).count(),"read_only_offline_snapshots":true});
+        }
+        result
     }
     fn matches(title: &str, body: &str, tags: &[String], sources: &[Source], query: &str) -> bool {
         query.is_empty()
@@ -385,6 +431,13 @@ impl Book {
                 }
             }
         }
+        if let Some(r) = self
+            .sync
+            .as_ref()
+            .and_then(|s| s.records.iter().find(|r| r.note_id == Some(id)))
+        {
+            out["external_source"] = serde_json::json!({"provider_binding":r.binding_id,"file_id":r.file_key,"file_name":r.external.name,"revision":r.external.revision,"modified":r.external.modified,"hash":r.external.hash,"source_url":r.external.url,"availability":r.availability,"history_versions":r.history.len(),"offline_snapshot":true});
+        }
         Some(out)
     }
 }
@@ -392,6 +445,7 @@ impl Book {
 #[derive(Default)]
 pub(crate) struct Panel {
     pub open: bool,
+    pub(crate) sync_ui: crate::wiki_sync::ui::Panel,
     pub map_layer: bool,
     pub(crate) consume_pick: bool,
     pub(crate) changed: bool,
@@ -614,6 +668,7 @@ impl Panel {
             m.detached_object_ids
                 .retain(|id| !m.object_ids.contains(id));
         }
+        candidate.detach_sync_notes();
         match candidate.validate(live) {
             Ok(()) => {
                 *b = Some(candidate);
@@ -637,6 +692,15 @@ impl Panel {
     ) {
         let mut open = self.open;
         let live = objects.iter().map(|o| o.id).collect::<BTreeSet<_>>();
+        if self.sync_ui.open && self.sync_ui.show(ctx, book, &live) {
+            self.changed = true;
+            self.note = None;
+            self.metric = None;
+            self.selected = None;
+        }
+        if !self.open {
+            return;
+        }
         let mut b = book.clone().unwrap_or_default();
         if std::env::args().any(|a| a == "--wiki-edit-ui-smoke") && self.smoke_frames == 2 {
             if let Some(n) = b.notes.first_mut() {
@@ -653,7 +717,7 @@ impl Panel {
         egui::Window::new("Пространственная Wiki · проект").id(egui::Id::new("native_wiki")).default_pos(egui::pos2(32.,90.)).default_width(700.).default_height(680.).open(&mut open).vscroll(true).show(ctx,|ui|{
             ui.small("Факты и допущения проекта. Ссылки не дают программе доступ к внешним файлам. Отдельные записи с расходящимися значениями не перезаписывают друг друга.");
             ui.horizontal_wrapped(|ui|{ui.checkbox(&mut self.map_layer,"Показывать метки на карте / в 3D");if ui.button("Все записи").clicked(){self.scope=None;}if let Some(id)=scope{if ui.button("Записи выделенного объекта").clicked(){self.scope=Some(id);}}if let Some(id)=self.scope{ui.small(format!("Фильтр ID {id}"));}});
-            ui.horizontal(|ui|{ui.selectable_value(&mut self.catalog,false,"Записи Wiki");ui.selectable_value(&mut self.catalog,true,"Каталог нативных объектов");});
+            ui.horizontal(|ui|{ui.selectable_value(&mut self.catalog,false,"Записи Wiki");ui.selectable_value(&mut self.catalog,true,"Каталог нативных объектов");if ui.button("Внешние источники / синхронизация").clicked(){self.sync_ui.open=true;}});
             if self.catalog{ui.small("Нативная геометрия и источник остаются в соответствующем редакторе. Переход выбирает объект, а не создаёт копию. Скрытые документальные слои не включаются автоматически.");ui.text_edit_singleline(&mut self.object_query);let q=self.object_query.to_lowercase();let result=objects.iter().filter(|o|q.is_empty()||o.kind.to_lowercase().contains(&q)||o.name.to_lowercase().contains(&q)||o.id.to_string().contains(&q)).collect::<Vec<_>>();ui.label(format!("{} / {} объектов",result.len(),objects.len()));egui::ScrollArea::vertical().id_salt("native_catalog").max_height(275.).show_rows(ui,22.,result.len(),|ui,rows|{for i in rows{let o=result[i];if ui.selectable_label(self.catalog_id==Some(o.id),format!("{} · {} · {}",o.kind,o.name,o.id)).clicked(){self.catalog_id=Some(o.id);}}});if let Some(o)=objects.iter().find(|o|Some(o.id)==self.catalog_id){ui.strong(format!("{} · {}",o.kind,o.name));ui.label(format!("ID {} · вершин {}",o.id,o.points.len()));if !o.visible{ui.colored_label(egui::Color32::YELLOW,"Скрыт исходным фильтром");}if let Some(s)=sources.get(&o.id){ui.label(format!("{} · {}",s.provider,s.reference));ui.collapsing("Исходные атрибуты",|ui|{for(k,v)in &s.attributes{ui.label(format!("{k}: {v}"));}});}else{ui.small("Источник не задан / проектный объект");}ui.horizontal_wrapped(|ui|{if ui.button("Выбрать на сцене").clicked(){self.focus=Some(o.id);}if ui.button("Записи объекта").clicked(){self.scope=Some(o.id);self.catalog=false;}if ui.button("+ Заметка объекта").clicked(){let id=b.next_id();self.selected=Some(id);self.note=Some(Note{id,object_ids:vec![o.id],..default()});self.metric=None;self.catalog=false;}if ui.button("+ Показатель объекта").clicked(){let id=b.next_id();self.selected=Some(id);self.metric=Some(Metric{id,object_ids:vec![o.id],..default()});self.note=None;self.catalog=false;}});}ui.small("Создание и правка геометрии: рабочие области Улицы, Архитектура, Зонирование, Территориальное планирование → нативные объекты. Все 22 территориальных типа имеют собственные инструменты создания.");return;}
             ui.horizontal_wrapped(|ui|{ui.label("Поиск");if ui.text_edit_singleline(&mut self.query).changed(){self.page=0;}for(i,s) in ["Все","Заметки","Показатели"].into_iter().enumerate(){if ui.selectable_value(&mut self.kind,i as u8,s).changed(){self.page=0;}}egui::ComboBox::from_id_salt("wiki_filter_status").selected_text(self.status.map(Status::label).unwrap_or("Все статусы")).show_ui(ui,|ui|{ui.selectable_value(&mut self.status,None,"Все статусы");for s in Status::ALL{ui.selectable_value(&mut self.status,Some(s),s.label());}});});
             let result=b.search(&self.query,["all","note","metric"][self.kind as usize],self.scope,self.status,self.page*50,50);let total=result["total"].as_u64().unwrap_or(0) as usize;let items=result["items"].as_array().unwrap();ui.horizontal(|ui|{ui.small(format!("Найдено {total} · страница {}",self.page+1));if ui.add_enabled(self.page>0,egui::Button::new("◀")).clicked(){self.page=self.page.saturating_sub(1);}if ui.add_enabled((self.page+1)*50<total,egui::Button::new("▶")).clicked(){self.page+=1;}});if self.page>0&&self.page*50>=total{self.page=0;}
@@ -801,7 +865,8 @@ mod tests {
                     title: "Contradicts".into(),
                     ..default()
                 },
-            ],
+            ]
+            .into(),
             metrics: vec![
                 Metric {
                     id: 3,
@@ -820,7 +885,9 @@ mod tests {
                     date: "2032".into(),
                     ..default()
                 },
-            ],
+            ]
+            .into(),
+            sync: None,
         }
     }
     #[test]

@@ -40,7 +40,7 @@ jobs:
       - run: cargo check --locked
       - name: Format changed simulation modules
         shell: bash
-        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs src/boundary_preview.rs
+        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs src/boundary_preview.rs src/wiki_sync.rs src/wiki_sync/local.rs src/wiki_sync/google.rs src/wiki_sync/ui.rs
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
       - name: Baseline CPU profile binary (Linux only, not user distribution)
@@ -106,6 +106,8 @@ jobs:
           python -c 'import json; d=json.load(open("universal-inputs-smoke.json",encoding="utf-8")); assert d["simulation_input_persistence"] and d["legacy_v2_missing_guard"] and d["population_before"]==501 and d["population_after"]==502, d'
           "$binary" --check-wiki-project > wiki-smoke.json
           python -c 'import json; d=json.load(open("wiki-smoke.json")); assert d["note_metric_crud"] and d["save_reopen"] and d["version"]==4 and d["native_selection"] and d["deleted_object_unlinked"]'
+          "$binary" --check-wiki-sync-project > wiki-sync-smoke.json
+          python -c 'import json; d=json.load(open("wiki-sync-smoke.json")); assert d["source_unchanged"] and d["native_existing_note_attach"] and d["native_links_tags_sources_preserved"] and d["rename_edit_conflict"] and d["missing_preserved"] and d["no_duplicate_replay"] and d["undo_redo"] and d["v5_save_reopen"] and d["old_reader_guard"] and not d["google_live_verified"],d'
           python tools/wiki_mcp_verify.py "$binary" tests/fixtures/alder-dune-wiki.urbanthat > wiki-mcp-smoke.json
           "$binary" --calibration-self-test > calibration-smoke.json
           python tools/calibration_verify.py calibration-smoke.json
@@ -130,6 +132,7 @@ jobs:
             native/calibration-smoke.json
             native/universal-inputs-smoke.json
             native/wiki-smoke.json
+            native/wiki-sync-smoke.json
             native/wiki-mcp-smoke.json
             native/s7-mcp-smoke.json
             native/build-info.json
@@ -162,6 +165,12 @@ jobs:
           timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --wiki-edit-ui-smoke "$RUNNER_TEMP/wiki-edit.png" | tee "$RUNNER_TEMP/wiki-edit.log"
           grep WIKI_UI_EDIT_APPLIED "$RUNNER_TEMP/wiki-edit.log"
           test -s "$RUNNER_TEMP/wiki-edit.png"
+          mkdir -p "$RUNNER_TEMP/wiki-sync-local"
+          printf '# Public QA source\nAn independently selected local Markdown document.\n' > "$RUNNER_TEMP/wiki-sync-local/Field-note.md"
+          printf 'Second local source, no private data.\n' > "$RUNNER_TEMP/wiki-sync-local/Metrics.txt"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --wiki-sync-ui-smoke "$RUNNER_TEMP/wiki-sync-local" "$RUNNER_TEMP/wiki-sync.png" | tee "$RUNNER_TEMP/wiki-sync.log"
+          grep WIKI_SYNC_UI_PREVIEW "$RUNNER_TEMP/wiki-sync.log"
+          test -s "$RUNNER_TEMP/wiki-sync.png"
           timeout 540s xvfb-run -a ./target/interactive/urbanthat-native --performance-ui-smoke "$RUNNER_TEMP/performance-ui.json"
           python -c 'import json,sys,os; d=json.load(open(sys.argv[1])); assert d["source_revision"]==os.environ["GITHUB_SHA"] and d["source_unchanged"] and len(d["cases"])==6 and all(c["frame_wall"]["samples"]==120 and all(v["samples"]==120 for v in c["scope_wall_ms"].values()) for c in d["cases"]) and d["wiki_undo_model_ready_ms"] is not None,d' "$RUNNER_TEMP/performance-ui.json"
       - uses: actions/upload-artifact@v4
@@ -180,6 +189,7 @@ jobs:
             ${{ runner.temp }}/simulation-edit.png
             ${{ runner.temp }}/wiki.png
             ${{ runner.temp }}/wiki-edit.png
+            ${{ runner.temp }}/wiki-sync.png
             ${{ runner.temp }}/performance-ui.json
       - name: Smoke executable stdio MCP
         shell: bash

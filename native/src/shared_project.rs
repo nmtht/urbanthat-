@@ -8,6 +8,11 @@ use std::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Shared<T>(Arc<T>);
+impl<T> Shared<T> {
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())

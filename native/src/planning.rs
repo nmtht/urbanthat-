@@ -190,9 +190,9 @@ impl Planning{
         let Some(p)=self.pick_id(id,streets)else{return false};self.district_ui.selected=None;self.clear_selection();self.set_tool(PlanTool::Select);self.selected=Some(p);streets.selected=if let Pick::Street(i)=p{Some(i)}else{None};let points=self.vertices(streets);if let Some(lo)=points.iter().copied().reduce(Vec2::min){let hi=points.iter().copied().reduce(Vec2::max).unwrap();orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).clamp(75.,100000.);}atlas.desk=if matches!(p,Pick::Building(_)){Desk::Architecture}else if matches!(p,Pick::Street(_)|Pick::Structure(_)|Pick::Stop(_)|Pick::Parking(_)){Desk::Streets}else{Desk::Site};if !atlas.map(){atlas.locked=Some(Scale::District);atlas.scale=Scale::District;}true
     }
     pub(crate) fn wiki_workspace(&mut self,ctx:&egui::Context,streets:&mut StreetEditor,orbit:&mut Orbit,atlas:&mut Atlas,import:&ImportState,scene:Option<(&Camera,&GlobalTransform)>){
-        let mut panel=std::mem::take(&mut self.wiki_ui);panel.consume_pick=false;if !panel.open&&!panel.map_layer{self.wiki_ui=panel;return;}
+        let mut panel=std::mem::take(&mut self.wiki_ui);panel.consume_pick=false;if !panel.open&&!panel.map_layer&&!panel.sync_ui.open{self.wiki_ui=panel;return;}
         if !panel.loaded||self.dirty||streets.dirty{panel.objects=self.phase_objects(streets);panel.sources=self.simulation_sources(streets);panel.loaded=true;}
-        let objects=std::mem::take(&mut panel.objects);let sources=std::mem::take(&mut panel.sources);let selection=self.wiki_selected(streets);if panel.open{panel.show(ctx,&mut self.wiki,&objects,&sources,selection);if std::mem::take(&mut panel.changed){self.model_revision=new_id();}}
+        let objects=std::mem::take(&mut panel.objects);let sources=std::mem::take(&mut panel.sources);let selection=self.wiki_selected(streets);if panel.open||panel.sync_ui.open{panel.show(ctx,&mut self.wiki,&objects,&sources,selection);if std::mem::take(&mut panel.changed){self.model_revision=new_id();}}
         if let Some(id)=panel.focus.take(){if !self.wiki_focus(id,streets,orbit,atlas){panel.focus_failed();}}
         if let Some(w)=&self.wiki{panel.draw_markers(ctx,w,&objects,import,orbit,atlas.map(),scene);}
         panel.objects=objects;panel.sources=sources;self.wiki_ui=panel;

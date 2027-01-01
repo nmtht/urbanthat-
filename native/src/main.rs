@@ -36,6 +36,7 @@ mod network;
 mod simulation;
 mod phases;
 mod wiki;
+mod wiki_sync;
 use network::*;
 #[cfg(feature="photo-starter")]
 mod starter_assets;
@@ -103,6 +104,7 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|s|s=="--benchmark-project"){
         let args=std::env::args().skip(2).collect::<Vec<_>>();let path=args.first().filter(|x|!x.starts_with("--")).map(std::path::Path::new);let n=args.iter().position(|a|a=="--frames").and_then(|i|args.get(i+1)).and_then(|x|x.parse::<usize>().ok()).unwrap_or(30);let focus=args.iter().position(|a|a=="--focus").and_then(|i|args.get(i+1).zip(args.get(i+2))).and_then(|(x,y)|Some(Vec2::new(x.parse().ok()?,y.parse().ok()?))).filter(|p|p.is_finite());let draw_only=args.iter().any(|a|a=="--draw-only");let distance=args.iter().position(|a|a=="--boundary-distance").and_then(|i|args.get(i+1)).and_then(|x|x.parse::<f32>().ok()).filter(|x|x.is_finite()&&(4.0..=600000.0).contains(x)).unwrap_or(5000.);match project::benchmark_project(path,n,focus,draw_only,distance){Ok(report)=>println!("{report}"),Err(e)=>{eprintln!("{e}");std::process::exit(1)}}return;
     }
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--check-wiki-sync-project"){let path=std::env::args_os().nth(2);match project::check_wiki_sync_project(path.as_ref().map(|p|std::path::Path::new(p))){Ok(v)=>println!("{v}"),Err(e)=>{eprintln!("{e}");std::process::exit(1)}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--check-wiki-project"){let path=std::env::args_os().nth(2);match project::check_wiki_project(path.as_ref().map(|p|std::path::Path::new(p))){Ok(v)=>println!("{v}"),Err(e)=>{eprintln!("{e}");std::process::exit(1)}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--check-simulation-inputs"){let path=std::env::args_os().nth(2);match project::check_simulation_input_persistence(path.as_ref().map(|p|std::path::Path::new(p))){Ok(v)=>println!("{v}"),Err(e)=>{eprintln!("{e}");std::process::exit(1)}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--calibration-self-test"){match simulation::calibration_fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
@@ -151,7 +153,7 @@ fn main() {
     if let Some(i)=args.iter().position(|a|a=="--performance-ui-smoke"||a=="--performance-ui-project"){
         let private=args[i]=="--performance-ui-project";let source=if private{args.get(i+1).map(std::path::PathBuf::from)}else{None};let out=args.get(i+if private{2}else{1}).map(std::path::PathBuf::from);let run=out.ok_or("Specify new UI benchmark JSON output".into()).and_then(|out|performance::UiRun::new(out,source));match run{Ok(run)=>{app.insert_resource(run).add_systems(Update,performance::ui_benchmark.after(update_tree_models));},Err(e)=>{eprintln!("{e}");std::process::exit(1);}}
     }
-    let capture_path=args.iter().position(|a|a=="--traffic-private-ui-smoke").and_then(|i|args.get(i+2)).or_else(||args.iter().position(|a|a=="--simulation-ui-smoke"||a=="--simulation-data-ui-smoke"||a=="--simulation-input-edit-ui-smoke"||a=="--residents-ui-smoke"||a=="--traffic-ui-smoke"||a=="--economy-ui-smoke"||a=="--governance-ui-smoke"||a=="--calibration-ui-smoke"||a=="--phases-ui-smoke"||a=="--wiki-ui-smoke"||a=="--wiki-edit-ui-smoke").and_then(|i|args.get(i+1))).cloned();
+    let capture_path=args.iter().position(|a|a=="--traffic-private-ui-smoke"||a=="--wiki-sync-ui-smoke").and_then(|i|args.get(i+2)).or_else(||args.iter().position(|a|a=="--simulation-ui-smoke"||a=="--simulation-data-ui-smoke"||a=="--simulation-input-edit-ui-smoke"||a=="--residents-ui-smoke"||a=="--traffic-ui-smoke"||a=="--economy-ui-smoke"||a=="--governance-ui-smoke"||a=="--calibration-ui-smoke"||a=="--phases-ui-smoke"||a=="--wiki-ui-smoke"||a=="--wiki-edit-ui-smoke").and_then(|i|args.get(i+1))).cloned();
     if let Some(path)=capture_path{
         if simulation::traffic_private() && !matches!(std::fs::symlink_metadata(&path),Err(e) if e.kind()==std::io::ErrorKind::NotFound){
             eprintln!("Private capture output must be a new file, never an existing path or symlink");std::process::exit(1);
@@ -296,6 +298,11 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
     if let Some(i)=capture_args.iter().position(|a|a=="--performance-ui-smoke"||a=="--performance-ui-project"){
         let result=if capture_args[i]=="--performance-ui-project"{capture_args.get(i+1).ok_or("Specify project".into()).and_then(|p|project::load_traffic_capture(std::path::Path::new(p),&mut streets,&mut plan,&mut env,&mut import))}else{project::seed_wiki_fixture(&mut plan,&mut streets)};
         if let Err(e)=result{eprintln!("{e}");std::process::exit(1)}atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Territory;plan.district_ui.open=true;let(lo,hi)=plan.boundary.iter().fold((Vec2::splat(f32::INFINITY),Vec2::splat(f32::NEG_INFINITY)),|(lo,hi),p|(lo.min(*p),hi.max(*p)));if lo.is_finite()&&hi.is_finite(){let c=(lo+hi)*0.5;orbit.target=Vec3::new(c.x,0.,c.y);orbit.distance=((hi-lo).max_element()*1.7).clamp(120.,600000.);}orbit.top=true;project.autosave=false;return;
+    }
+    if let Some(i)=capture_args.iter().position(|a|a=="--wiki-sync-ui-smoke"){
+        if let Err(e)=project::seed_wiki_fixture(&mut plan,&mut streets){eprintln!("{e}");std::process::exit(1);}
+        let Some(folder)=capture_args.get(i+1) else{eprintln!("Specify local Wiki fixture folder");std::process::exit(1);};
+        let Some(folder)=folder.to_str()else{eprintln!("Wiki fixture path must be UTF-8");std::process::exit(1);};plan.wiki_ui.sync_ui.qa_open_local(folder.to_owned());atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Territory;plan.district_ui.open=true;orbit.target=Vec3::new(400.,0.,200.);orbit.distance=1800.;orbit.top=true;project.autosave=false;return;
     }
     if std::env::args().any(|a|a=="--wiki-ui-smoke"||a=="--wiki-edit-ui-smoke"){
         if let Err(e)=project::seed_wiki_fixture(&mut plan,&mut streets){eprintln!("{e}");std::process::exit(1);}let b=plan.wiki.clone().unwrap();plan.wiki_ui.smoke(&b);atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Territory;plan.district_ui.open=true;orbit.target=Vec3::new(400.,0.,200.);orbit.distance=1800.;orbit.top=true;project.autosave=false;return;

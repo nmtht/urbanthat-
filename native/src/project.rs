@@ -16,13 +16,13 @@ impl ProjectData{
     fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut data=Self::capture_unretained(streets,plan,env,import);data.planning.retain_phases(&data.streets);data}
     // The asynchronous history worker prunes its own immutable snapshot; callers
     // that need immediate canonical bytes still use capture() above.
-    fn capture_unretained(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let planning=plan.snapshot();Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if plan.wiki.is_some(){4}else if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
+    fn capture_unretained(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let planning=plan.snapshot();Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if plan.wiki.as_ref().is_some_and(|b|b.sync.is_some()){5}else if plan.wiki.is_some(){4}else if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
     fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);streets.rings=self.rings;streets.junction_edits=self.junction_edits;plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.albums=self.albums;import.views=self.views;import.link=self.link;import.origin=self.origin;import.terrain=self.terrain;import.terrain_revision=import.terrain_revision.wrapping_add(1);streets.dirty=true;plan.dirty=true;}
     fn decode(bytes:&[u8])->Result<Self,String>{
         let mut d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
         if d.version==1 { d.version=VERSION; } // v1 optional fields use serde defaults.
-        if d.version!=VERSION&&d.version!=3&&d.version!=4{return Err(format!("Версия проекта {} не поддерживается",d.version))}
-        if d.planning.wiki.is_some()&&d.version!=4{return Err("Wiki требует версию проекта 4".into())}
+        if d.version!=VERSION&&d.version!=3&&d.version!=4&&d.version!=5{return Err(format!("Версия проекта {} не поддерживается",d.version))}
+        if d.planning.wiki.as_ref().is_some_and(|b|b.sync.is_some())&&d.version!=5{return Err("Синхронизация Wiki требует версию проекта 5".into())}if d.planning.wiki.is_some()&&!matches!(d.version,4|5){return Err("Wiki требует версию проекта 4 или 5".into())}
         if !d.terrain.valid()||d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||!d.default_profile.valid()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||!s.profile.valid()||s.source.as_ref().is_some_and(|x|!x.valid())){return Err("Ошибка настроек или геометрии улиц".into())}
         let mut junction_ids = std::collections::BTreeSet::new();
         if d.junction_edits.iter().any(|edit| !edit.valid() || !junction_ids.insert(edit.id)) {
@@ -1009,4 +1009,71 @@ fn shared_history_worker_retain_after_delete_is_canonical(){
     storage::save(&path,session.current.as_ref().unwrap(),false).unwrap();
     let(_,saved_bytes)=storage::load(&path).unwrap();std::fs::remove_file(path).unwrap();
     assert_eq!(saved_bytes,canonical);
+}
+
+/// Actual local provider acceptance on arbitrary native project or independent
+/// fixture. All external file writes are in an owned temporary QA directory;
+/// the input project's original bytes are read only.
+pub(crate) fn check_wiki_sync_project(path:Option<&Path>)->Result<serde_json::Value,String>{
+    use crate::wiki_sync::{self as sync,Binding,Provider,Decision,ChangeKind,Availability};
+    use std::sync::atomic::{AtomicBool,AtomicUsize};
+    let original=path.map(|p|std::fs::read(p).map(md5::compute)).transpose().map_err(|e|e.to_string())?;
+    let data=if let Some(p)=path{storage::load(p)?.0}else{ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune-wiki.urbanthat"))?};
+    let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());data.apply(&mut streets,&mut plan,&mut env,&mut import);
+    let before=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+    let live=plan.snapshot().phase_ids(&streets.streets);
+    let mut book=plan.wiki.clone().unwrap_or_default();
+    let original_book=book.clone();
+    let existing=book.notes.iter().find(|n|!n.object_ids.is_empty()&&!book.sync.as_ref().is_some_and(|s|s.records.iter().any(|r|r.note_id==Some(n.id)))).or_else(||book.notes.iter().find(|n|!book.sync.as_ref().is_some_and(|s|s.records.iter().any(|r|r.note_id==Some(n.id))))).cloned().ok_or("Для пилота нужна хотя бы одна существующая заметка")?;
+    let folder=std::env::temp_dir().canonicalize().map_err(|e|e.to_string())?.join(format!("urban-wiki-sync-native-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&folder).map_err(|e|e.to_string())?;
+    let result=(||->Result<serde_json::Value,String>{
+        let a=folder.join("external-attach.md");let b=folder.join("new-external.txt");
+        std::fs::write(&a,"# QA external document\nNot an observation.").map_err(|e|e.to_string())?;
+        std::fs::write(&b,"QA new external text.").map_err(|e|e.to_string())?;
+        let binding=Binding{id:uuid::Uuid::new_v4().to_string(),label:"QA external materials".into(),provider:Provider::Local{folder:Some(folder.to_string_lossy().into_owned()),files:vec![]}};
+        let scan=||sync::local::scan(&binding,&AtomicBool::new(false),&AtomicUsize::new(0));
+        let mut preview=sync::preview(&book,&binding,scan()?)?;
+        let attach=preview.changes.iter().position(|c|c.name=="external-attach.md").ok_or("Локальный файл не найден")?;
+        sync::choose_existing(&mut preview,attach,&book,Some(existing.id))?;
+        let decisions=preview.changes.iter().enumerate().map(|(i,c)|if i==attach{Decision::KeepLocal}else{c.default_decision()}).collect::<Vec<_>>();
+        book=sync::apply(&book,&preview,&decisions,&live)?;
+        if book.notes.len()!=original_book.notes.len()+1||book.notes.iter().find(|n|n.id==existing.id)!=Some(&existing)||book.metrics!=original_book.metrics{
+            return Err("Привязка изменила содержимое существующей Wiki".into())
+        }
+        let id=book.sync.as_ref().unwrap().records.iter().find(|r|r.external.name=="new-external.txt").and_then(|r|r.note_id).ok_or("Новая заметка отсутствует")?;
+        {let note=book.notes.iter_mut().find(|n|n.id==id).unwrap();note.body.push_str("\nNative annotation.");note.tags.push("qa-local-note".into());if let Some(&object)=live.iter().next(){note.object_ids.push(object);}}
+        let renamed=folder.join("renamed-external.txt");std::fs::rename(&b,&renamed).map_err(|e|e.to_string())?;
+        std::fs::write(&renamed,"QA changed external text.").map_err(|e|e.to_string())?;
+        let p=sync::preview(&book,&binding,scan()?)?;
+        let conflict_index=p.changes.iter().position(|c|c.note_id==Some(id)&&c.kind==ChangeKind::Conflict).ok_or("Переименование и внешняя правка не сопоставлены")?;
+        let decisions=p.changes.iter().enumerate().map(|(i,c)|if i==conflict_index {Decision::KeepLocal}else{c.default_decision()}).collect::<Vec<_>>();
+        book=sync::apply(&book,&p,&decisions,&live)?;
+        let n=book.notes.iter().find(|n|n.id==id).unwrap();if !n.body.ends_with("Native annotation.")||!n.tags.iter().any(|s|s=="qa-local-note"){return Err("Локальная аннотация потеряна".into())}
+        std::fs::remove_file(&renamed).map_err(|e|e.to_string())?;
+        let p=sync::preview(&book,&binding,scan()?)?;let decisions=p.changes.iter().map(|c|c.default_decision()).collect::<Vec<_>>();
+        book=sync::apply(&book,&p,&decisions,&live)?;
+        if book.sync.as_ref().unwrap().records.iter().find(|r|r.note_id==Some(id)).is_none_or(|r|r.availability!=Availability::Missing)||book.notes.iter().all(|n|n.id!=id){return Err("Отсутствующий документ удалил нативную заметку".into())}
+        // An unchanged scan must not duplicate records or erase annotations.
+        let p=sync::preview(&book,&binding,scan()?)?;let ds=p.changes.iter().map(|c|c.default_decision()).collect::<Vec<_>>();let again=sync::apply(&book,&p,&ds,&live)?;
+        if again!=book{return Err("Повторный проход изменил уже синхронизированную Wiki".into())}
+        let mut altered=serde_json::from_slice::<serde_json::Value>(&before).map_err(|e|e.to_string())?;
+        let before_without=altered["planning"].as_object_mut().ok_or("Планировка отсутствует")?.remove("wiki");
+        plan.wiki=Some(book);let after=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+        let mut after_value=serde_json::from_slice::<serde_json::Value>(&after).map_err(|e|e.to_string())?;
+        if after_value["version"]!=5{return Err("Неверная версия синхронизированного проекта".into())}
+        after_value["version"]=altered["version"].clone();after_value["planning"].as_object_mut().unwrap().remove("wiki");
+        if altered!=after_value{return Err("Синхронизация изменила геометрию/симуляцию/этапы".into())}
+        let _=before_without;
+        let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());
+        let change=session.undo.back().ok_or("Нет транзакции Wiki")?;
+        if change.apply(&after,false)?!=before||change.apply(&before,true)?!=after{return Err("История синхронизации не точна".into())}
+        let v5=folder.join("qa-snapshot.urbanthat");storage::save(&v5,&after,false)?;
+        let(reopened,reopened_bytes)=storage::load(&v5)?;if reopened_bytes!=after||reopened.version!=5{return Err("Ошибка повторного открытия v5".into())}
+        let mut wrong=serde_json::from_slice::<serde_json::Value>(&after).map_err(|e|e.to_string())?;wrong["version"]=serde_json::json!(4);if ProjectData::decode(&serde_json::to_vec(&wrong).unwrap()).is_ok(){return Err("Нет защитного ограничения v5".into())}
+        let external=plan.wiki.as_ref().unwrap().inspect(existing.id).ok_or("Нет связанной заметки")?;
+        if external.get("external_source").is_none(){return Err("Нет метаданных внешнего источника".into())}
+        let same=path.map(|p|std::fs::read(p).map(md5::compute)).transpose().map_err(|e|e.to_string())?==original;
+        if !same{return Err("Исходный проект изменён".into())}
+        Ok(serde_json::json!({"source_unchanged":same,"native_existing_note_attach":true,"native_links_tags_sources_preserved":true,"new_note_added":true,"rename_edit_conflict":true,"keep_local_annotation":true,"missing_preserved":true,"no_duplicate_replay":true,"geometry_simulation_phases_unchanged":true,"undo_redo":true,"v5_save_reopen":true,"old_reader_guard":true,"external_metadata":true,"local_provider":"actual filesystem; isolated synthetic external texts, no factual claims","google_live_verified":false,"google_auth_required":true,"source_notes":original_book.notes.len(),"result_notes":plan.wiki.as_ref().unwrap().notes.len()}))
+    })();let _=std::fs::remove_dir_all(folder);result
 }
