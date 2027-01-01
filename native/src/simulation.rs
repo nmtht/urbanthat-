@@ -12,6 +12,8 @@ mod residents;
 mod traffic;
 mod economy;
 mod governance;
+mod calibration;
+mod s7_mcp;
 pub(crate) fn traffic_private() -> bool {
     std::env::args().any(|a| {
         a == "--traffic-private-ui-smoke"
@@ -808,6 +810,8 @@ pub(crate) struct Panel {
     economy: economy::Panel,
     governance_tab: bool,
     governance: governance::Panel,
+    calibration_tab: bool,
+    calibration: calibration::Panel,
 }
 impl Panel {
     fn poll(&mut self, ctx: &egui::Context, key: (u64, u64, u64)) {
@@ -856,6 +860,7 @@ impl Panel {
     ) {
         let key = (project, streets.revision, plan.simulation_stamp());
         self.poll(ui.ctx(), key);
+        if std::env::args().any(|a|a=="--calibration-ui-smoke"){self.calibration_tab=true;self.governance_tab=false;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;}
         if std::env::args().any(|a| a == "--governance-ui-smoke") {self.governance_tab=true;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;}
         if std::env::args().any(|a| a == "--economy-ui-smoke") { self.economy_tab=true; self.residents_tab=false; self.traffic_tab=false; }
         if std::env::args().any(|a| a == "--residents-ui-smoke") {
@@ -868,7 +873,7 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .selectable_label(
-                    !self.residents_tab && !self.traffic_tab && !self.economy_tab && !self.governance_tab,
+                    !self.residents_tab && !self.traffic_tab && !self.economy_tab && !self.governance_tab && !self.calibration_tab,
                     "Доступность · S0–S2",
                 )
                 .clicked()
@@ -876,7 +881,7 @@ impl Panel {
                 self.residents_tab = false;
                 self.traffic_tab = false;
                 self.economy_tab = false;
-                self.governance_tab = false;
+                self.governance_tab = false;self.calibration_tab=false;
             }
             if ui
                 .selectable_label(self.residents_tab, "Жители · S3")
@@ -885,7 +890,7 @@ impl Panel {
                 self.residents_tab = true;
                 self.traffic_tab = false;
                 self.economy_tab = false;
-                self.governance_tab = false;
+                self.governance_tab = false;self.calibration_tab=false;
             }
             if ui
                 .selectable_label(self.traffic_tab, "Транспорт · S4")
@@ -894,11 +899,13 @@ impl Panel {
                 self.residents_tab = false;
                 self.traffic_tab = true;
                 self.economy_tab = false;
-                self.governance_tab = false;
+                self.governance_tab = false;self.calibration_tab=false;
             }
-            if ui.selectable_label(self.economy_tab,"Экономика · S5").clicked(){self.economy_tab=true;self.traffic_tab=false;self.residents_tab=false;self.governance_tab=false;}
-            if ui.selectable_label(self.governance_tab,"Решения · S6").clicked(){self.governance_tab=true;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;}
+            if ui.selectable_label(self.economy_tab,"Экономика · S5").clicked(){self.economy_tab=true;self.traffic_tab=false;self.residents_tab=false;self.governance_tab=false;self.calibration_tab=false;}
+            if ui.selectable_label(self.governance_tab,"Решения · S6").clicked(){self.governance_tab=true;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;self.calibration_tab=false;}
+            if ui.selectable_label(self.calibration_tab,"Достоверность · S7").clicked(){self.calibration_tab=true;self.governance_tab=false;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;}
         });
+        if self.calibration_tab{self.calibration.show(ui,plan,streets,key,parent);return;}
         if self.governance_tab {self.governance.show(ui,plan,streets,project,parent);return;}
         if self.economy_tab {self.economy.show(ui,plan,streets,key,parent);return;}
         if self.traffic_tab {
@@ -1167,7 +1174,7 @@ impl Panel {
         map: bool,
         scene: Option<(&Camera, &GlobalTransform, &ImportState)>,
     ) {
-        if self.economy_tab||self.governance_tab {return;}
+        if self.economy_tab||self.governance_tab||self.calibration_tab {return;}
         if self.traffic_tab {
             if map || scene.is_some() {
                 self.traffic
@@ -1985,3 +1992,9 @@ mod tests {
         assert_eq!(graph_with_joins(&input).unwrap().1.len(), 1);
     }
 }
+
+
+pub(crate) fn calibration_check(input:Input,traffic:bool)->Result<serde_json::Value,String>{calibration::check(input,traffic)}
+pub(crate) fn calibration_fixture_check()->Result<serde_json::Value,String>{calibration::check(fixture_input(),true)}
+pub(crate) fn calibration_frame(plan:&Planning,streets:&StreetEditor)->Result<image::RgbImage,String>{calibration::frame(plan,streets)}
+pub(crate) fn serve_simulation_mcp(path:Option<&Path>)->Result<(),String>{s7_mcp::serve(path)}

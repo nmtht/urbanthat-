@@ -140,6 +140,14 @@ impl PlanningData{
     }
 }
 impl Planning{
+    pub(crate) fn simulation_sources(&self,streets:&StreetEditor)->std::collections::BTreeMap<u64,ObjectSource>{
+        let mut result=std::collections::BTreeMap::new();
+        for x in &streets.streets{if let Some(v)=&x.source{result.insert(x.id,v.clone());}}
+        for x in &self.districts{if let Some(v)=&x.source{result.insert(x.id,v.clone());}}
+        if let Some(v)=&self.boundary_source{result.insert(self.boundary_id,v.clone());}
+        for x in self.buildings.iter().chain(self.pinned.values()){if let (Some(id),Some(v))=(self.building_ids.get(&x.key),x.source.as_ref()){if !self.deleted_buildings.contains(&x.key){result.insert(*id,v.clone());}}}
+        result
+    }
     pub(crate) fn phase_objects(&self,streets:&StreetEditor)->Vec<crate::phases::Object>{
         use crate::phases::{Object,Shape};
         let mut result=std::collections::BTreeMap::<u64,Object>::new();

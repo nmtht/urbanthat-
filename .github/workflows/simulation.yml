@@ -76,6 +76,14 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --governance-self-test > governance-smoke.json
           python tools/governance_verify.py governance-smoke.json
+      - name: Native S7 validation and actual MCP stdio
+        shell: bash
+        run: |
+          binary=target/debug/urbanthat-native
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          "$binary" --calibration-self-test > calibration-smoke.json
+          python tools/calibration_verify.py calibration-smoke.json
+          python tools/s7_mcp_verify.py "$binary" > s7-mcp-smoke.json
       - uses: actions/upload-artifact@v4
         with:
           name: Simulation-diagnostic-${{ runner.os }}
@@ -86,6 +94,8 @@ jobs:
             native/economy-smoke.json
             native/phases-smoke.json
             native/governance-smoke.json
+            native/calibration-smoke.json
+            native/s7-mcp-smoke.json
             native/build-info.json
       - name: Actual simulation desk screenshot
         if: runner.os == 'Linux'
@@ -104,6 +114,8 @@ jobs:
           test -s "$RUNNER_TEMP/phases.png"
           timeout 180s xvfb-run -a ./target/debug/urbanthat-native --governance-ui-smoke "$RUNNER_TEMP/governance.png"
           test -s "$RUNNER_TEMP/governance.png"
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --calibration-ui-smoke "$RUNNER_TEMP/calibration.png"
+          test -s "$RUNNER_TEMP/calibration.png"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -115,6 +127,7 @@ jobs:
             ${{ runner.temp }}/economy.png
             ${{ runner.temp }}/phases.png
             ${{ runner.temp }}/governance.png
+            ${{ runner.temp }}/calibration.png
       - name: Smoke executable stdio MCP
         shell: bash
         run: |
@@ -130,7 +143,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-Simulation-S0-S6-Phases-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-Simulation-S0-S7-Phases-${{ runner.os }}-${{ runner.arch }}
           path: |
             native/target/debug/urbanthat-native
             native/target/debug/urbanthat-native.exe

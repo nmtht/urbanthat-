@@ -1389,3 +1389,14 @@ mod tests {
         assert!(compute(input, phases, settings).is_err());
     }
 }
+
+
+pub(super) fn mcp_template(input:&Input,phases:&sim::phases::Book)->Result<serde_json::Value,String>{
+    serde_json::to_value(demo(input,phases,false)?).map_err(|e|e.to_string())
+}
+pub(super) fn mcp_run(input:Input,phases:sim::phases::Book,book:Option<g::Book>,date:u32,traffic:bool)->Result<serde_json::Value,String>{
+    let mut settings=match book{Some(book)=>Settings{book,date,traffic},None=>demo(&input,&phases,traffic)?};settings.date=date;
+    let snapshot=compute(input,phases,settings)?;
+    let mut value=serde_json::to_value(&snapshot).map_err(|e|e.to_string())?;
+    value["report_fingerprint"]=serde_json::json!(sim::fingerprint(&snapshot)?);Ok(value)
+}
