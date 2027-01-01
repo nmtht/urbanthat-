@@ -33,7 +33,7 @@ try:
  init=req("initialize",{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"actual-python-client","version":"1"}})
  assert init["result"]["protocolVersion"]=="2025-11-25"
  send({"jsonrpc":"2.0","method":"notifications/initialized"})
- tools=req("tools/list")["result"]["tools"];assert len(tools)==11
+ tools=req("tools/list")["result"]["tools"];assert len(tools)==14
  assert all(t["inputSchema"]["additionalProperties"]==False for t in tools)
  summary=call("project_summary");assert summary["configured"] and summary["total"]>0
  page=call("project_objects",{"limit":1});oid=page["items"][0]["id"]
@@ -43,6 +43,10 @@ try:
  call("project_summary",{"path":"../../etc/passwd"},True)
  call("project_objects",{"limit":51},True)
  assert req("tools/call",{"name":"shell","arguments":{}})["error"]["code"]==-32602
+ w=call("wiki_summary");assert "configured" in w
+ assert call("wiki_search",{"query":"zz-nonexistent-wiki"})["total"]==0
+ call("wiki_search",{"limit":51},True)
+ call("wiki_inspect",{"id":"../../etc/passwd"},True)
  ev=call("validation_register");assert isinstance(ev,dict)
  temp=call("scenario_templates");settings=temp["sensitivity"];assert settings["traffic"]==False
  call("scenario_run",{"kind":"sensitivity","settings":dict(settings,travel_low=0)},True)
@@ -62,7 +66,7 @@ try:
  modern={"io.modelcontextprotocol/protocolVersion":"2026-07-28"}
  discover=req("server/discover",{"_meta":modern,"clientCapabilities":{}})
  assert discover["result"]["supportedVersions"][0]=="2026-07-28"
- modern_list=req("tools/list",{"_meta":modern});assert len(modern_list["result"]["tools"])==11 and modern_list["result"]["resultType"]=="complete"
+ modern_list=req("tools/list",{"_meta":modern});assert len(modern_list["result"]["tools"])==14 and modern_list["result"]["resultType"]=="complete"
  assert req("tools/list",{"_meta":{"io.modelcontextprotocol/protocolVersion":"1900-01-01"}})["error"]["code"]==-32022
  assert call("project_summary")==summary
  if before is not None:assert Path(source).read_bytes()==before

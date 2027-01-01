@@ -55,6 +55,9 @@ fn tools() -> Vec<Value> {
             json!(["id", "date"]),
             true,
         ),
+        mk("wiki_summary","Read only counts and schema of project-owned spatial evidence.",json!({}),json!([]),true),
+        mk("wiki_search","Search project-owned notes or metrics by text, tags, source, status, optional native object ID; bounded page.",json!({"query":{"type":"string","maxLength":200},"kind":{"enum":["all","note","metric"]},"object_id":id,"status":{"enum":["Observed","Document","Assumption","Calculated","Unverified"]},"offset":int(0,10000),"limit":int(1,50)}),json!([]),true),
+        mk("wiki_inspect","Read one native Wiki record and its source, relations and exact linked ID strings; no URL fetching.",json!({"id":id}),json!(["id"]),true),
         mk(
             "validation_register",
             "Actual initial controls, provenance, unknown observations, holdout status.",
@@ -126,6 +129,24 @@ struct Page {
     #[serde(default)]
     query: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WikiPage {
+    #[serde(default)]
+    query: String,
+    kind: Option<String>,
+    object_id: Option<String>,
+    status: Option<crate::wiki::Status>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "limit50")]
+    limit: usize,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WikiId {
+    id: String,
+}
 fn limit50() -> usize {
     50
 }
@@ -184,6 +205,7 @@ struct Job {
 struct Server {
     input: Input,
     phases: sim::phases::Book,
+    wiki: Option<crate::wiki::Book>,
     objects: Vec<crate::phases::Object>,
     sources: BTreeMap<u64, ObjectSource>,
     revision: String,
@@ -230,6 +252,7 @@ impl Server {
         Ok(Self {
             input,
             phases: plan.phases,
+            wiki: plan.wiki,
             objects,
             sources,
             revision,
@@ -402,6 +425,40 @@ impl Server {
                 Ok(
                     json!({"id":p.id,"name":o.name,"kind":o.kind,"vertices_total":o.points.len(),"vertices":o.points.iter().skip(p.offset).take(p.limit).map(|v|[v.x,v.y]).collect::<Vec<_>>(),"units":"local project metres x/east, y/south","source":self.sources.get(&id),"phase_date":p.date,"phase_state":states,"assignment":self.phases.assignments.get(&id),"visible_in_saved_layers":o.visible}),
                 )
+            }
+            "wiki_summary" => {
+                let _: Empty = parse(args)?;
+                Ok(
+                    json!({"configured":self.wiki.is_some(),"summary":self.wiki.as_ref().map(crate::wiki::Book::summary),"scope":"explicit immutable project"}),
+                )
+            }
+            "wiki_search" => {
+                let p: WikiPage = parse(args)?;
+                let kind = p.kind.as_deref().unwrap_or("all");
+                if !["all", "note", "metric"].contains(&kind)
+                    || p.query.chars().count() > 200
+                    || p.offset > 10000
+                    || !(1..=50).contains(&p.limit)
+                {
+                    return Err("Invalid Wiki query/page".into());
+                }
+                let id = p.object_id.as_deref().map(numeric).transpose()?;
+                if id.is_some_and(|id| !self.objects.iter().any(|o| o.id == id)) {
+                    return Err("Unknown native object ID".into());
+                }
+                Ok(self
+                    .wiki
+                    .as_ref()
+                    .map(|w| w.search(&p.query, kind, id, p.status, p.offset, p.limit))
+                    .unwrap_or_else(|| json!({"total":0,"offset":p.offset,"items":[]})))
+            }
+            "wiki_inspect" => {
+                let p: WikiId = parse(args)?;
+                let id = numeric(&p.id)?;
+                self.wiki
+                    .as_ref()
+                    .and_then(|w| w.inspect(id))
+                    .ok_or("Unknown Wiki ID".into())
             }
             "validation_register" => {
                 let _: Empty = parse(args)?;

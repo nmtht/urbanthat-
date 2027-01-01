@@ -39,7 +39,7 @@ jobs:
       - run: cargo check --locked
       - name: Format changed simulation modules
         shell: bash
-        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs
+        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
       - run: cargo build --locked
@@ -89,6 +89,9 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --check-simulation-inputs > universal-inputs-smoke.json
           python -c 'import json; d=json.load(open("universal-inputs-smoke.json",encoding="utf-8")); assert d["simulation_input_persistence"] and d["legacy_v2_missing_guard"] and d["population_before"]==501 and d["population_after"]==502, d'
+          "$binary" --check-wiki-project > wiki-smoke.json
+          python -c 'import json; d=json.load(open("wiki-smoke.json")); assert d["note_metric_crud"] and d["save_reopen"] and d["version"]==4 and d["native_selection"] and d["deleted_object_unlinked"]'
+          python tools/wiki_mcp_verify.py "$binary" tests/fixtures/alder-dune-wiki.urbanthat > wiki-mcp-smoke.json
           "$binary" --calibration-self-test > calibration-smoke.json
           python tools/calibration_verify.py calibration-smoke.json
           python tools/s7_mcp_verify.py "$binary" > s7-mcp-smoke.json
@@ -104,6 +107,8 @@ jobs:
             native/governance-smoke.json
             native/calibration-smoke.json
             native/universal-inputs-smoke.json
+            native/wiki-smoke.json
+            native/wiki-mcp-smoke.json
             native/s7-mcp-smoke.json
             native/build-info.json
       - name: Actual simulation desk screenshot
@@ -129,6 +134,11 @@ jobs:
           test -s "$RUNNER_TEMP/simulation-data.png"
           timeout 180s xvfb-run -a ./target/debug/urbanthat-native --simulation-input-edit-ui-smoke "$RUNNER_TEMP/simulation-edit.png"
           test -s "$RUNNER_TEMP/simulation-edit.png"
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --wiki-ui-smoke "$RUNNER_TEMP/wiki.png"
+          test -s "$RUNNER_TEMP/wiki.png"
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --wiki-edit-ui-smoke "$RUNNER_TEMP/wiki-edit.png" | tee "$RUNNER_TEMP/wiki-edit.log"
+          grep WIKI_UI_EDIT_APPLIED "$RUNNER_TEMP/wiki-edit.log"
+          test -s "$RUNNER_TEMP/wiki-edit.png"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -143,6 +153,8 @@ jobs:
             ${{ runner.temp }}/calibration.png
             ${{ runner.temp }}/simulation-data.png
             ${{ runner.temp }}/simulation-edit.png
+            ${{ runner.temp }}/wiki.png
+            ${{ runner.temp }}/wiki-edit.png
       - name: Smoke executable stdio MCP
         shell: bash
         run: |
@@ -158,7 +170,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-Universal-S0-S7-Phases-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-U1-Spatial-Wiki-${{ runner.os }}-${{ runner.arch }}
           path: |
             native/target/debug/urbanthat-native
             native/target/debug/urbanthat-native.exe

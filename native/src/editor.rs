@@ -427,6 +427,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.checkbox(&mut streets.snap_enabled,"Привязка к геометрии");ui.separator();ui.small(&project.message);
             });
             if ui.button(if project.dirty{"Сохранить •"}else{"Сохранить"}).on_hover_text(&project.message).clicked(){project.request=Some(ProjectAction::Save);}
+            if ui.selectable_label(plan.wiki_ui.open,"Wiki").clicked(){if plan.wiki_ui.open{plan.wiki_ui.open=false;}else{let scope=plan.wiki_selected(&streets);plan.wiki_ui.start(scope);}}
             if ui.selectable_label(plan.phase_ui.open,"Этапность").clicked(){if plan.phase_ui.open{plan.phase_ui.open=false;}else{plan.phase_launch(&streets);}}
             if !narrow {
             let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Без названия");ui.add_sized([144.,ui.spacing().interact_size.y],egui::Label::new(egui::RichText::new(name).strong()).truncate()).on_hover_text(&project.path);
@@ -856,6 +857,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if atlas.desk==Desk::Analytics && plan.stats_tab>=3 && atlas.map() && !searching && !state.map_open{plan.analytics_input(ctx,&orbit);}
     if atlas.desk==Desk::Territory&&atlas.map()&&plan.district_ui.open&&!searching&&!state.map_open{plan.district_input(ctx,&orbit);}
     atlas.paint(ctx,&orbit,&plan,&streets,&state,&overlays);
+    if !state.map_open&&!project.open{plan.wiki_workspace(ctx,&mut streets,&mut orbit,&mut atlas,&state,cameras.get_single().ok());}
     if atlas.desk==Desk::Simulation&&!state.map_open&&!project.open{let scene=if atlas.map(){None}else{cameras.get_single().ok().map(|(c,t)|(c,t,&*state))};simulation.draw(ctx,&orbit,(project.workspace_id(),streets.revision,plan.simulation_stamp()),&plan,atlas.map(),scene);}
     if atlas.map()&&!state.publishing&&!state.map_open&&!project.open{ai.sketch_overlay(ctx,&orbit);}
     if !searching && atlas.map() && !state.map_open {atlas.access.run(ctx,&orbit,&mut plan,&streets,&state);}
@@ -864,7 +866,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     ai.show(ctx, &mut ai_paste);
     perf.show(ctx);
     appearance.show(ctx);
-    streets.ui_blocked=atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
+    streets.ui_blocked=plan.wiki_ui.consume_pick||atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=searching||state.map_open||ctx.wants_keyboard_input();
     streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
 }

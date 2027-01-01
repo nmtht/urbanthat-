@@ -336,7 +336,7 @@ pub struct Panel {
     mode: ShapeMode, edit: Edit, cursor: Option<Vec2>, drag: Option<usize>,
     class:&'static str,query:String,filter_kind:usize,
     pub wash:u8, radius:f32, split:bool, moving:bool, anchor:Option<Vec2>,
-    loose: bool, fine: bool, filter: String, usage: LandUse, source: ObjectSource,
+    loose: bool, fine: bool, filter: String, usage: LandUse, source: ObjectSource, source_for:Option<u64>,
 }
 pub(crate) fn zone_title(u: LandUse) -> &'static str {
     match u {
@@ -632,6 +632,8 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
 }
 
 impl Planning{
+    pub(crate) fn remove_district_id(&mut self,id:u64)->bool{if let Some(i)=self.districts.iter().position(|x|x.id==id){self.districts.remove(i);self.dirty=true;self.wiki_ui.loaded=false;true}else{false}}
+    pub(crate) fn create_wiki_diagnostic_forest(&mut self)->Result<u64,String>{let mut panel=Panel::default();panel.start(Forest,Edit::New);panel.mode=ShapeMode::Nodes;panel.draft=vec![Vec2::ZERO,Vec2::X*20.,Vec2::splat(20.),Vec2::Y*20.];panel.finish(&mut self.districts)?;let x=self.districts.last_mut().ok_or("Нет нового леса")?;x.name="QA temporary native forest".into();let old_id=x.id;let moved=x.points.iter().map(|p|*p+Vec2::new(10.,10.)).collect();set_points(x,moved)?;if x.id!=old_id||!x.valid(){return Err("Правка леса потеряла ID".into())}self.dirty=true;Ok(old_id)}
     pub fn locate_note(&mut self,i:usize,orbit:&mut Orbit){
         if let Some(x)=self.districts.get(i){
             self.district_ui.reset();self.district_ui.selected=Some(i);self.district_ui.filter.clear();
@@ -641,6 +643,7 @@ impl Planning{
         }
     }
     pub fn district_input(&mut self,ctx:&egui::Context,o:&Orbit){
+        if ctx.input(|i|i.pointer.any_down()||i.pointer.any_released()){self.wiki_ui.loaded=false;}
         let filter=self.legal_layers;let t=&mut self.district_ui;
         let items=&mut self.districts;
         if t.selected.is_some_and(|i|items.get(i).is_none_or(|x|!filter.visible(x))){t.selected=None;t.reset();}
@@ -876,8 +879,10 @@ impl Planning{
                 if parts.len()>1{let mut index=parts.iter().position(|&j|j==i).unwrap_or(0)+1;ui.strong(format!("Исходная группа · {} фрагментов",parts.len()));ui.small("Подсвечена вся группа, редактируется только выбранный контур.");if ui.button("Показать всю исходную группу").clicked(){let points=parts.iter().flat_map(|&j|self.districts[j].points.iter().copied());if let (Some(lo),Some(hi))=(points.clone().reduce(Vec2::min),points.reduce(Vec2::max)){orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);}}if ui.add(egui::DragValue::new(&mut index).range(1..=parts.len()).prefix("Фрагмент ")).changed(){i=parts[index-1];t.selected=Some(i);t.reset();}}
             }
             let x=&mut self.districts[i];
+            if t.source_for!=Some(x.id){t.source=ObjectSource::default();t.source_for=Some(x.id);}
             ui.strong(x.kind.label());
-            ui.text_edit_singleline(&mut x.name);ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);}
+            if ui.text_edit_singleline(&mut x.name).changed(){self.wiki_ui.loaded=false;}ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);ui.small("Для дополнительных или расходящихся источников используйте Wiki, не заменяя исходную атрибуцию.");}else{ui.collapsing("Добавить исходный источник объекта",|ui|{ui.label("Название / автор источника");ui.text_edit_singleline(&mut t.source.provider);ui.label("Ссылка или архивный реквизит");ui.text_edit_singleline(&mut t.source.reference);if ui.button("Привязать исходный источник").clicked(){if t.source.identified(){x.source=Some(t.source.clone());t.source=ObjectSource::default();self.wiki_ui.loaded=false;}else{t.message="Укажите название и реквизиты источника".into();}}});}
+            if !matches!(x.kind,Facility|Linear){ui.collapsing("Семантическая карточка объекта",|ui|{for(field,title)in[(&mut x.purpose,"Вид и назначение"),(&mut x.details,"Основные характеристики"),(&mut x.location,"Местоположение / пространственный контекст"),(&mut x.limits,"Ограничения / условия")]{ui.label(title);ui.text_edit_singleline(field);}});}
             if x.kind==LegalZone{x.legal_warning(ui);}
             ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
             if ui.button(if x.note.is_empty(){"Связать с заметкой".into()}else{format!("Смыслы · {}",x.note)}).clicked(){vault.object(i,x);}
@@ -917,7 +922,7 @@ impl Planning{
                     let new=smooth(&x.points,x.kind.area());
                     t.message=set_points(x,new).err().unwrap_or_default();
                 }
-                if !x.kind.area()&&!x.kind.point()&&ui.button("Развернуть").clicked(){x.points.reverse();}
+                if !x.kind.area()&&!x.kind.point()&&ui.button("Развернуть").clicked(){x.points.reverse();self.wiki_ui.loaded=false;}
             });
             if ui.button("Показать на карте").clicked(){
                 let lo=x.points.iter().copied().reduce(Vec2::min).unwrap();
@@ -983,7 +988,7 @@ impl Planning{
                                 self.zones.push(Zone{id:new_id(),poly:x.points,spec});
                             }
                             self.dirty=true;
-                        }else{t.selected=Some(self.districts.len());self.districts.extend(items);t.reset();}
+                        }else{t.selected=Some(self.districts.len());self.districts.extend(items);t.reset();self.dirty=true;}
                         format!("Импортировано {count}")
                     }
                     Err(e)=>e,

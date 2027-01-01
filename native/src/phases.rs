@@ -16,7 +16,7 @@ impl Object{
         let(lo,hi)=points.iter().fold((Vec2::splat(f32::INFINITY),Vec2::splat(f32::NEG_INFINITY)),|(lo,hi),p|(lo.min(*p),hi.max(*p)));
         Some(Self{id,name,kind,points,shape,visible,lo,hi})
     }
-    fn center(&self)->Vec2{(self.lo+self.hi)*0.5}
+    pub(crate) fn center(&self)->Vec2{(self.lo+self.hi)*0.5}
 }
 const LABELS:[&str;5]=["Не назначено","Запланирован","Существует","Изменён","Снят/снесён"];
 const COLORS:[Color32;5]=[Color32::from_rgb(148,151,149),Color32::from_rgb(48,120,238),Color32::from_rgb(40,151,87),Color32::from_rgb(237,156,40),Color32::from_rgb(215,61,74)];
