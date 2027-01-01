@@ -8,7 +8,7 @@ use egui::Color32 as Ink;
 use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
 #[derive(Clone,Copy,PartialEq,Eq,Default,Serialize,Deserialize,Debug)]
-pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub,Settlement,Facility,Linear,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportArea,HeritageArea,LegalZone,TransportPoint,TransportLine,HeritagePoint}
+pub enum Kind{#[default]District,Park,Water,Greenway,Stream,Axis,Hub,Settlement,Facility,Linear,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportArea,HeritageArea,LegalZone,TransportPoint,TransportLine,HeritagePoint,StreetFurniture,PublicSpace}
 use Kind::*;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum DocumentGroup { Gp, Pzz, Other }
@@ -37,10 +37,10 @@ impl LegalLayers{
 
 const TYPES:[Kind;22]=[District,Settlement,Facility,Linear,Park,Water,Greenway,Stream,Axis,Hub,LegalZone,Forest,Farmland,LandCover,Protected,SettlementPoint,FacilityArea,TransportPoint,TransportLine,TransportArea,HeritagePoint,HeritageArea];
 impl Kind{
-    pub fn point(self)->bool{matches!(self,Hub|Facility|SettlementPoint|TransportPoint|HeritagePoint)}
+    pub fn point(self)->bool{matches!(self,Hub|Facility|SettlementPoint|TransportPoint|HeritagePoint|StreetFurniture)}
 
-    pub fn area(self)->bool{matches!(self,District|Park|Water|Settlement|Forest|Farmland|LandCover|Protected|FacilityArea|TransportArea|HeritageArea|LegalZone)}
-    pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Settlement=>"Граница населённого пункта",Facility=>"Объект местного значения",Linear=>"Линейный объект",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр",Forest=>"Лес",Farmland=>"Сельхозугодья",LandCover=>"Землепользование (факт)",Protected=>"Охраняемая территория",SettlementPoint=>"Населённый пункт (точка)",FacilityArea=>"Площадка объекта",TransportArea=>"Транспортная площадка",HeritageArea=>"Территория наследия",LegalZone=>"Зона документа (с источником)",TransportPoint=>"Транспортный объект (точка)",TransportLine=>"Транспортный объект (линия)",HeritagePoint=>"Объект наследия (точка)"}}
+    pub fn area(self)->bool{matches!(self,District|Park|Water|Settlement|Forest|Farmland|LandCover|Protected|FacilityArea|TransportArea|HeritageArea|LegalZone|PublicSpace)}
+    pub fn label(self)->&'static str{match self{District=>"Функциональная зона",Settlement=>"Граница населённого пункта",Facility=>"Объект местного значения",Linear=>"Линейный объект",Park=>"Зелёное ядро",Water=>"Водоём",Greenway=>"Зелёный коридор",Stream=>"Водоток",Axis=>"Стратегическая ось",Hub=>"Центр",Forest=>"Лес",Farmland=>"Сельхозугодья",LandCover=>"Землепользование (факт)",Protected=>"Охраняемая территория",SettlementPoint=>"Населённый пункт (точка)",FacilityArea=>"Площадка объекта",TransportArea=>"Транспортная площадка",HeritageArea=>"Территория наследия",LegalZone=>"Зона документа (с источником)",TransportPoint=>"Транспортный объект (точка)",TransportLine=>"Транспортный объект (линия)",HeritagePoint=>"Объект наследия (точка)",StreetFurniture=>"Объект благоустройства",PublicSpace=>"Городское пространство"}}
 }
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(default)]
@@ -108,6 +108,7 @@ fn hatch(p:&egui::Painter,points:&[egui::Pos2],unit:f32,ink:Ink){
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Feature{
+    #[serde(default,skip_serializing_if="Option::is_none")] pub(crate) amenity:Option<super::amenity::AssetSpec>,
     #[serde(default="new_id")] pub id:u64,
     #[serde(default,skip_serializing_if="Option::is_none")] pub source:Option<ObjectSource>,
     #[serde(default)] pub card:catalog::Card,
@@ -134,10 +135,17 @@ pub(crate) fn fill_ring(p:&egui::Painter,pts:&[egui::Pos2],ink:Ink){
 }
 impl Feature{
     pub(crate) fn new(kind:Kind,points:Vec<Vec2>,name:String)->Self{
-        Self{id:new_id(),source:None,kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
+        Self{id:new_id(),source:None,amenity:None,kind,points,name,card:default(),graphic:Graphic{arrow:kind==Axis,dashed:matches!(kind,Greenway|Settlement),rings:if kind==Hub{3}else{0},..default()},note:String::new(),purpose:String::new(),details:String::new(),location:String::new(),limits:String::new(),width:20.,spec:default()}
     }
     pub fn valid(&self)->bool{
         if self.id==0||self.id==u64::MAX||self.source.as_ref().is_some_and(|s|!s.valid())||(self.kind==LegalZone&&!self.source.as_ref().is_some_and(ObjectSource::identified)){return false}
+        if !match (&self.amenity,self.kind) {
+            (Some(s),StreetFurniture)=>s.kind!=super::amenity::AssetKind::Paving && s.valid(),
+            (Some(s),PublicSpace)=>s.kind==super::amenity::AssetKind::Paving && s.valid(),
+            (None,StreetFurniture|PublicSpace)=>false,
+            (None,_)=>true,
+            _=>false,
+        } {return false}
         if !self.card.class.is_empty()&&!self.card.get().is_some_and(|c|self.kind==if c.line{Linear}else{Facility}){return false}
         let p=&self.points;
         p.len()<=5000 && p.iter().all(|v|v.is_finite()&&v.abs().max_element()<5e7)&&
@@ -176,19 +184,21 @@ impl Feature{
         z.green=self.spec.green;z.coverage=self.spec.coverage;
     }
     pub fn legend_title(&self)->&'static str{
+        if let Some(s)=&self.amenity{return s.kind.label()}
         if let Some(c)=self.card.get(){c.title}else if self.kind==District{zone_title(self.spec.use_type)}else if self.kind==LegalZone&&self.rough_draft(){match self.document_group(){DocumentGroup::Gp=>"ГП · ЧЕРНОВИК",DocumentGroup::Pzz=>"ПЗЗ · ЧЕРНОВИК",DocumentGroup::Other=>"Документ · ЧЕРНОВИК"}}else if self.kind==LegalZone{match(self.document_group(),self.approximate()){
             (DocumentGroup::Gp,true)=>"ГП · приближённые контуры",(DocumentGroup::Pzz,true)=>"ПЗЗ · приближённые контуры",(DocumentGroup::Other,true)=>"Документ · приближённый контур",
             (DocumentGroup::Gp,false)=>"ГП · функциональная зона",(DocumentGroup::Pzz,false)=>"ПЗЗ · территориальная зона",_=>"Зона документа",
         }}else{self.kind.label()}
     }
     pub fn color(&self)->Ink{
+        if let Some(s)=&self.amenity{let [r,g,b]=s.finish.rgb().map(|x|(x*255.).round() as u8);return Ink::from_rgb(r,g,b)}
         if let Some([r,g,b])=self.graphic.tone{return Ink::from_rgb(r,g,b)}
         if let Some(c)=self.card.get(){return c.color()}
         let c=match self.kind{
             Park=>[185,227,75],Water=>[120,181,244],Greenway=>[105,152,43],Stream=>[38,198,215],
             Settlement=>[242,126,104],Facility=>[230,15,164],Linear=>[115,103,179],Axis=>[223,14,172],Hub=>[47,40,198],
             District=>return use_color(self.spec.use_type),
-            Forest=>[63,117,69],Farmland=>[210,180,102],LandCover=>[145,154,154],Protected=>[77,157,126],SettlementPoint=>[212,94,83],FacilityArea=>[230,15,164],TransportArea|TransportPoint|TransportLine=>[100,112,151],HeritageArea|HeritagePoint=>[171,100,54],LegalZone=>match self.document_group(){DocumentGroup::Gp=>[197,80,224],DocumentGroup::Pzz=>[30,155,167],DocumentGroup::Other=>[133,104,181]},
+            Forest=>[63,117,69],Farmland=>[210,180,102],LandCover=>[145,154,154],Protected=>[77,157,126],SettlementPoint=>[212,94,83],FacilityArea=>[230,15,164],TransportArea|TransportPoint|TransportLine=>[100,112,151],HeritageArea|HeritagePoint=>[171,100,54],StreetFurniture=>[119,89,50],PublicSpace=>[170,163,148],LegalZone=>match self.document_group(){DocumentGroup::Gp=>[197,80,224],DocumentGroup::Pzz=>[30,155,167],DocumentGroup::Other=>[133,104,181]},
         };Ink::from_rgb(c[0],c[1],c[2])
     }
 }
@@ -229,7 +239,9 @@ impl Feature{
                 for w in path.windows(2){line(w[0],w[1],width,ink);}
             }
         };
-        if wide&&!selected&&self.kind.point(){p.circle_filled(pts[0],4.0*unit,Ink::WHITE);p.circle_filled(pts[0],2.8*unit,color);}
+        if let Some(s)=self.amenity.as_ref().filter(|s|s.kind!=super::amenity::AssetKind::Paving && px*s.width.max(s.depth)>5.){
+            let ring=s.footprint(self.points[0]).into_iter().map(&project).collect::<Vec<_>>();fill_ring(p,&ring,color);let mut path=ring;path.push(path[0]);p.add(egui::Shape::line(path,egui::Stroke::new(if selected{2.}else{0.8},if selected{Ink::from_rgb(0,120,255)}else{Ink::from_gray(65)})));
+        }else if wide&&!selected&&self.kind.point(){p.circle_filled(pts[0],4.0*unit,Ink::WHITE);p.circle_filled(pts[0],2.8*unit,color);}
         else if self.kind==Facility&&self.card.get().is_some(){
             for (r,ink) in [(13.,Ink::WHITE),(11.5,color)]{
                 let polygon=(0..24).map(|i|pts[0]+egui::Vec2::angled(i as f32*std::f32::consts::TAU/24.)*r*unit).collect();
@@ -812,6 +824,10 @@ impl Planning{
         let mut snap=!t.loose;ui.checkbox(&mut snap,"Привязка к контурам");t.loose=!snap;
     }
     pub fn district_panel(&mut self,ui:&mut egui::Ui,origin:Option<[f64;2]>,orbit:&mut Orbit,vault:&mut crate::knowledge::Vault){
+        if let Some(item)=self.district_ui.selected.and_then(|i|self.districts.get(i)).filter(|x|x.amenity.is_some()){
+            ui.heading(&item.name);ui.label("Нативный объект благоустройства. Габариты, расположение и материалы редактируются в режиме «Проектирование».");
+            if ui.button("Снять выделение").clicked(){self.district_ui.selected=None;}return
+        }
         let t=&mut self.district_ui;
         if !t.message.is_empty(){ui.label(egui::RichText::new(&t.message).strong());}
         if t.draw{

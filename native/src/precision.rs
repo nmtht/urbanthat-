@@ -115,7 +115,7 @@ impl Planning {
 
     fn numeric(&mut self,ui:&mut egui::Ui,s:&mut StreetEditor,t:&mut Panel){
         let road=self.tool==PlanTool::None && matches!(s.tool,Tool::Line|Tool::Curve);
-        let closed=matches!(self.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary|PlanTool::Building);
+        let closed=matches!(self.tool,PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary|PlanTool::Building|PlanTool::Surface);
         if !road && !closed && !matches!(self.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){
             ui.small("Для ввода координат начните линию, кривую, сооружение или полигон.");
             return

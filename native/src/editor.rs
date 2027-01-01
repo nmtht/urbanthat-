@@ -491,7 +491,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if ui.selectable_label(*focus,if *focus {"Выйти из фокуса"} else {"Фокус"}).on_hover_text("Скрыть панели и управление светом").clicked(){*focus=!*focus;if *focus{state.terrain_editor.open=false;}}
             if ui.button("Точность").clicked(){plan.toggle_precision();}
             ui.separator();
-            ui.menu_button("Студия",|ui|{
+            ui.menu_button("Визуал / настройки",|ui|{
                 if ui.button("Окружение").clicked(){env.open=true;ui.close_menu();}
                 if ui.button("Материалы").on_hover_text(&pack.message).clicked(){env.materials_open=true;ui.close_menu();}
                 if ui.button("Интерфейс и панели…").clicked(){appearance.open=true;ui.close_menu();}
@@ -544,20 +544,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);
     }
-    if !matches!(atlas.desk,Desk::Analytics|Desk::Territory|Desk::Simulation){
-        if atlas.map() && atlas.desk!=Desk::Map{
-            atlas.previous=atlas.desk;
-            atlas.desk=Desk::Map;
-            plan.enter(&mut streets,Desk::Map);
-        }else if !atlas.map() && atlas.desk==Desk::Map{
-            atlas.desk=atlas.previous;
-            plan.enter(&mut streets,atlas.desk);
-            atlas.access.open=false;
-        }else if plan.tool==PlanTool::None && matches!(streets.tool,Tool::Line|Tool::Curve|Tool::Freehand|Tool::Ramp) && !atlas.map(){
-            if atlas.desk!=Desk::Streets{plan.stats_tab=0;plan.stats_open=false;}
-            atlas.desk=Desk::Streets;
-        }
-    }
+    // Scale changes only representation, not the current tool or selection.
+    // The explicit territorial/analytics/simulation workspaces retain their existing semantics.
     searching|=appearance.palette.open;
     let mut command=appearance.palette.show(ctx,atlas.desk);
     if let Some(i)=vault.jump.take(){
@@ -573,25 +561,47 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if !*focus{
     let nav=|ui:&mut egui::Ui|{
         if float_tools {ui.set_min_width(208.);}
-        section(ui,"РАБОЧАЯ ОБЛАСТЬ");
-        if narrow || ui.available_height() < 520. {
-            egui::ComboBox::from_id_salt("workspace_switcher")
-                .width(ui.available_width())
-                .selected_text(atlas.desk.title())
-                .show_ui(ui, |ui| {
-                    ui.set_min_width(160.);
-                    if let Some(next) = atlas.desk.navigation(ui) {
-                        command = Some(Action::Go(next));
-                        ui.close_menu();
-                    }
-                });
-        } else if let Some(next) = atlas.desk.navigation(ui) {
-            command = Some(Action::Go(next));
-        }
+        section(ui,"ПРОЕКТ");
+        let primary_design=matches!(atlas.desk,Desk::Site|Desk::Streets|Desk::Zones|Desk::Architecture);
+        ui.horizontal_wrapped(|ui|{
+            if ui.selectable_label(primary_design,"Проектирование").clicked()&&!primary_design{command=Some(Action::Go(Desk::Site));}
+            if ui.selectable_label(atlas.desk==Desk::Simulation,"Симуляция").clicked(){command=Some(Action::Go(Desk::Simulation));}
+        });
+        ui.menu_button("Данные и расширенные инструменты",|ui|{
+            for (d,label) in [(Desk::Territory,"Территория / ГИС"),(Desk::Map,"Мастер-план / карта"),(Desk::Analytics,"Показатели и отчёты")]{
+                if ui.selectable_label(atlas.desk==d,label).clicked(){command=Some(Action::Go(d));ui.close_menu();}
+            }
+            if ui.button("Смыслы · база проекта").clicked(){vault.open=true;ui.close_menu();}
+        });
         let desk=atlas.desk;
         ui.add_space(9.);ui.separator();
         egui::ScrollArea::vertical().id_salt(("tools",desk as u8)).show(ui,|ui|{
         if desk==Desk::Territory{ui.spacing_mut().text_edit_width=ui.available_width()-16.;ui.spacing_mut().slider_width=104.;}
+        if primary_design{
+            let active=|a:Action|match a{
+                Action::Plan(t)=>plan.tool==t&&!state.terrain_editor.open,
+                Action::Road(t)=>plan.tool==PlanTool::None&&streets.tool==t&&!streets.default_profile.fire_access,
+                Action::Grade=>state.terrain_editor.open,
+                _=>false,
+            };
+            let mut draw=|ui:&mut egui::Ui,actions:&[Action]|{
+                for &action in actions{
+                    if action==Action::Remove&&!plan.has_selection(){continue}
+                    if let Some(cmd)=design::COMMANDS.iter().find(|c|c.0==action){if design::button(ui,*cmd,active(action)).clicked(){command=Some(action);}}
+                }
+            };
+            draw(ui,&[Action::Plan(PlanTool::Select),Action::Plan(PlanTool::Vertex),Action::Remove]);
+            ui.separator();
+            egui::CollapsingHeader::new("АРХИТЕКТУРА").default_open(true).show(ui,|ui|{draw(ui,&[Action::Plan(PlanTool::Building)]);ui.small("Тип, форма, этажность, кровля и фасад · в свойствах");});
+            egui::CollapsingHeader::new("БЛАГОУСТРОЙСТВО").default_open(true).show(ui,|ui|{draw(ui,&[Action::Plan(PlanTool::Amenity),Action::Plan(PlanTool::Surface),Action::Plan(PlanTool::Parking)]);});
+            ui.collapsing("УЛИЦЫ",|ui|{draw(ui,&[Action::Road(Tool::Line),Action::Road(Tool::Curve),Action::Road(Tool::Freehand),Action::Plan(PlanTool::Junction),Action::Plan(PlanTool::Stop)]);ui.collapsing("Инженерные инструменты",|ui|draw(ui,&[Action::Road(Tool::Ramp),Action::Fire]));});
+            ui.collapsing("ТЕРРИТОРИЯ",|ui|{draw(ui,&[Action::Plan(PlanTool::Boundary),Action::Plan(PlanTool::Zone),Action::Import]);});
+            ui.collapsing("РЕЛЬЕФ",|ui|draw(ui,&[Action::Grade]));
+            ui.separator();
+            ui.collapsing("Слои и подложка",|ui|{ui.checkbox(&mut atlas.base.context,"Тематические объекты");atlas.base.controls(ui,&mut state,&mut orbit);});
+            ui.small(match plan.tool{PlanTool::Building|PlanTool::Surface=>"Рисуйте в сцене · Enter завершает",PlanTool::Amenity=>"Щелчок в сцене · разместить",PlanTool::Vertex=>"Перемещение/вершины · свойства",_=>"Щелчок в сцене · выбор, Esc · отмена"});
+            return
+        }
         if matches!(desk,Desk::Territory|Desk::Map){atlas.base.controls(ui,&mut state,&mut orbit);}
         else {ui.collapsing("Подложка и объекты ТП",|ui|{
             ui.checkbox(&mut atlas.base.context,"Объекты территориального планирования");
@@ -671,7 +681,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         }
         if atlas.access.open{return}
         ui.separator();ui.small(match plan.tool{PlanTool::Select=>match desk{
-            Desk::Architecture=>"Выберите здание для правки объёма, фасада и крыши.",Desk::Zones=>"Выберите зону, в том числе под зданием.",Desk::Streets=>"Выберите улицу, остановку, сооружение или парковку.",_=>"Выберите объект на сцене или в списке."},PlanTool::Vertex=>"Выберите объект и тяните вершину.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary|PlanTool::Building=>"Укажите вершины, затем нажмите Enter.",PlanTool::Stop=>"Укажите подходящий коридор.",PlanTool::Junction=>"Щёлкните по метке перекрёстка.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Укажите начало и конец.",PlanTool::None=>match streets.tool{Tool::Curve=>"Укажите начало, промежуточную точку и конец.",Tool::Ramp=>"Выберите исходную улицу, точку кривой и конечную улицу.",Tool::Freehand=>"Ведите курсор с зажатой кнопкой.",_=>"Укажите начало и конец."}});
+            Desk::Architecture=>"Выберите здание для правки объёма, фасада и крыши.",Desk::Zones=>"Выберите зону, в том числе под зданием.",Desk::Streets=>"Выберите улицу, остановку, сооружение или парковку.",_=>"Выберите объект на сцене или в списке."},PlanTool::Vertex=>"Выберите объект и тяните вершину.",PlanTool::Zone|PlanTool::Parking|PlanTool::Boundary|PlanTool::Building|PlanTool::Surface=>"Укажите вершины, затем нажмите Enter.",PlanTool::Amenity=>"Укажите точку в сцене.",PlanTool::Stop=>"Укажите подходящий коридор.",PlanTool::Junction=>"Щёлкните по метке перекрёстка.",PlanTool::Bridge|PlanTool::Viaduct|PlanTool::Tunnel=>"Укажите начало и конец.",PlanTool::None=>match streets.tool{Tool::Curve=>"Укажите начало, промежуточную точку и конец.",Tool::Ramp=>"Выберите исходную улицу, точку кривой и конечную улицу.",Tool::Freehand=>"Ведите курсор с зажатой кнопкой.",_=>"Укажите начало и конец."}});
 
         ui.add_space(10.);ui.collapsing("Управление камерой",|ui|{ui.small("T · План / перспектива");ui.small("Esc · Выбор");ui.small("ПКМ · Вращение / сдвиг плана");ui.small("Shift + ПКМ · Сдвиг");ui.small(if cfg!(target_os="macos") {"⌘ + ПКМ · Масштаб"} else {"Ctrl + ПКМ · Масштаб"});ui.small("WASD · Перемещение");});
     });};
@@ -707,9 +717,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 state.terrain_editor.open=false;
                 atlas.access.open=false;atlas.access.cancel_pending();
                 if matches!(next,Desk::Map|Desk::Territory|Desk::Analytics|Desk::Simulation){atlas.locked=Some(Scale::Plan);}
-                else if next==Desk::Architecture && atlas.locked==Some(Scale::District){atlas.locked=Some(Scale::Street);}
-                else if next!=Desk::Analytics && (atlas.map()||atlas.locked==Some(Scale::Plan)){
-                    atlas.locked=Some(if next==Desk::Architecture{Scale::Street}else{Scale::District});
+                else if matches!(atlas.desk,Desk::Territory|Desk::Map|Desk::Analytics|Desk::Simulation)&&matches!(action,Go(_)){
+                    atlas.locked=Some(Scale::Street);
                 }
                 if state.link.attached() && (next==Desk::Territory || atlas.desk==Desk::Territory) {
                     if let Some(scale)=atlas.locked { atlas.scale=scale; }
@@ -747,6 +756,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                         if matches!(t,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){
                             plan.deck_profile=Some(Profile{section:None,..streets.default_profile.clone()});
                         }
+                        if t==PlanTool::Building{plan.prepare_building();}
+                        if matches!(t,PlanTool::Amenity|PlanTool::Surface){plan.prepare_amenity(t==PlanTool::Surface);}
                         plan.set_tool(t);
                     },
                     Road(_)|Fire=>{
@@ -773,8 +784,8 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let props_rect=design::panel(ctx,if report{"Отчёты"}else{"Свойства"},mirror,float_props,if desk==Desk::Simulation{495.}else if report{430.}else{335.},appearance.position(index+1),|ui|{
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
-            ui.heading(desk.title());
-            ui.weak(if report { "Отчёты" } else { "Свойства" });
+            ui.heading(if matches!(desk,Desk::Site|Desk::Streets|Desk::Zones|Desk::Architecture){"Свойства"}else{desk.title()});
+            if report{ui.weak("Отчёты");}
         });
         ui.separator();
         if desk==Desk::Simulation{egui::ScrollArea::vertical().id_salt("simulation_workspace").show(ui,|ui|simulation.show(ui,&mut plan,&streets,project.workspace_id(),&mut orbit,parent));return}
@@ -792,7 +803,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.add(egui::Slider::new(&mut streets.snap_radius,0.5..=30.).suffix(" м").text("Допуск"));
             }
         }
-        if !report && !atlas.access.open && desk!=Desk::Site {
+        if !report && !atlas.access.open && matches!(desk,Desk::Map|Desk::Territory) {
             ui.horizontal(|ui|{
                 ui.selectable_value(&mut plan.stats_open,false,"Свойства");
                 ui.selectable_value(&mut plan.stats_open,true,"Статистика");
@@ -802,7 +813,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             if report && plan.stats_tab>=3{
                 if !atlas.map() && ui.button("Вернуться к плану 2D").clicked(){atlas.locked=Some(Scale::Plan);}
                 plan.analytics_panel(ui,&streets,&state,&mut orbit,mirror);return}
-            if report||plan.stats_open{statistics(ui,&mut plan,&streets);return}
+            if report||(plan.stats_open&&matches!(desk,Desk::Map|Desk::Territory)){statistics(ui,&mut plan,&streets);return}
 
             if atlas.access.open{atlas.access.panel(ui,&mut plan);return}
             if matches!(desk,Desk::Site|Desk::Streets|Desk::Zones){

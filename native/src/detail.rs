@@ -17,6 +17,10 @@ pub fn update_lod(camera:Query<&Transform,With<Camera3d>>,orbit:Res<Orbit>,stree
 }
 #[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
 pub struct BuildingSpec{
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub typology:Option<crate::planning::lowrise::Typology>,
+    #[serde(default,skip_serializing_if="crate::planning::lowrise::RoofSpec::is_default")]
+    pub roof:crate::planning::lowrise::RoofSpec,
     #[serde(default)]
     pub architecture:crate::planning::architecture::Architecture,
     #[serde(default)]
@@ -43,7 +47,7 @@ fn default_recess()->f32{0.24}
 fn default_parapet()->f32{0.55}
 fn default_plant()->bool{true}
 impl BuildingSpec{
-    pub fn new(count:usize,kind:u8)->Self{let mut floors=vec![kind;count.max(1)];if kind==3{floors.fill(0);floors[0]=1;}Self{architecture:Default::default(),proposal:None,operations:Vec::new(),composition:Default::default(),system:None,finishes:Default::default(),recess:default_recess(),parapet:default_parapet(),rooftop_plant:true,facade_floors:Default::default(),style:0,green_roof:false,floors,glazing:0.45,balconies:true,color:[0.78,0.72,0.62],custom_color:false}}
+    pub fn new(count:usize,kind:u8)->Self{let mut floors=vec![kind;count.max(1)];if kind==3{floors.fill(0);floors[0]=1;}Self{typology:None,roof:Default::default(),architecture:Default::default(),proposal:None,operations:Vec::new(),composition:Default::default(),system:None,finishes:Default::default(),recess:default_recess(),parapet:default_parapet(),rooftop_plant:true,facade_floors:Default::default(),style:0,green_roof:false,floors,glazing:0.45,balconies:true,color:[0.78,0.72,0.62],custom_color:false}}
     pub fn palette(&self)->[f32;3]{if self.custom_color{return self.color}match self.style{1=>[0.69,0.35,0.25],2=>[0.76,0.77,0.74],3=>[0.30,0.43,0.49],4=>[0.48,0.48,0.45],_=>[0.83,0.76,0.64]}}
 }
 pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
@@ -57,7 +61,7 @@ pub fn building_ui(ui:&mut egui::Ui,b:&mut BuildingSpec)->bool{
     });
     changed |= crate::planning::architecture::controls(ui,b);
     changed |= facade_controls(ui,b);
-    changed|=ui.checkbox(&mut b.green_roof,"Зелёная кровля").changed();changed|=ui.checkbox(&mut b.balconies,"Балконы").changed();changed|=ui.add(egui::Slider::new(&mut b.glazing,0.2..=0.85).text("Доля остекления")).changed();
+    if !b.roof.is_pitched(){changed|=ui.checkbox(&mut b.green_roof,"Зелёная кровля").changed();}changed|=ui.checkbox(&mut b.balconies,"Балконы").changed();changed|=ui.add(egui::Slider::new(&mut b.glazing,0.2..=0.85).text("Доля остекления")).changed();
     ui.collapsing("Проёмы и кровля · высокое качество", |ui| {
         changed |= ui.add(egui::Slider::new(&mut b.recess,0.0..=0.6).text("Глубина откоса, м")).changed();
         changed |= ui.add(egui::Slider::new(&mut b.parapet,0.0..=1.5).text("Парапет, м")).changed();

@@ -70,16 +70,7 @@ impl Planning {
         };
     }
     pub fn kind_matches(&self, d: Desk) -> bool {
-        matches!(
-            (d, self.selected),
-            (Site | Map | Analytics | Territory, _)
-                | (
-                    Streets,
-                    Some(Pick::Street(_) | Pick::Structure(_) | Pick::Stop(_) | Pick::Parking(_))
-                )
-                | (Zones, Some(Pick::Zone(_) | Pick::Boundary))
-                | (Architecture, Some(Pick::Building(_)))
-        )
+        !matches!(d, Simulation | Analytics)
     }
     pub fn summary(&mut self, ui: &mut egui::Ui, d: Desk) {
         let zones = &self.metrics.zones;
@@ -172,6 +163,7 @@ impl Planning {
                     };
                     if ui.button(label).clicked() {
                         self.selected = Some(p);
+                        self.district_ui.selected=None;
                         self.multi.clear();
                         self.drag = None;
                     }
@@ -316,7 +308,7 @@ mod tests {
         assert!(!p.hold_scale(&streets, None));
         assert!(p.drag.is_none() && p.draft.is_empty() && streets.draft.is_empty());
         assert!(streets.tool == Tool::Select && p.tool == PlanTool::Select);
-        assert!(!p.kind_matches(Architecture));
+        assert!(p.kind_matches(Architecture)); // class does not gate scene selection
         assert_eq!(p.stats_tab, 2);
         p.enter(&mut streets, Streets);
         assert_eq!(p.stats_tab, 0);

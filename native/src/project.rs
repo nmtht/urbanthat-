@@ -16,13 +16,13 @@ impl ProjectData{
     fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut data=Self::capture_unretained(streets,plan,env,import);data.planning.retain_phases(&data.streets);data}
     // The asynchronous history worker prunes its own immutable snapshot; callers
     // that need immediate canonical bytes still use capture() above.
-    fn capture_unretained(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let planning=plan.snapshot();Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if plan.wiki.as_ref().is_some_and(|b|b.sync.is_some()){5}else if plan.wiki.is_some(){4}else if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
+    fn capture_unretained(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let planning=plan.snapshot();Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if planning.visual_schema(){6}else if plan.wiki.as_ref().is_some_and(|b|b.sync.is_some()){5}else if plan.wiki.is_some(){4}else if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
     fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);streets.rings=self.rings;streets.junction_edits=self.junction_edits;plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.albums=self.albums;import.views=self.views;import.link=self.link;import.origin=self.origin;import.terrain=self.terrain;import.terrain_revision=import.terrain_revision.wrapping_add(1);streets.dirty=true;plan.dirty=true;}
     fn decode(bytes:&[u8])->Result<Self,String>{
         let mut d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
         if d.version==1 { d.version=VERSION; } // v1 optional fields use serde defaults.
-        if d.version!=VERSION&&d.version!=3&&d.version!=4&&d.version!=5{return Err(format!("Версия проекта {} не поддерживается",d.version))}
-        if d.planning.wiki.as_ref().is_some_and(|b|b.sync.is_some())&&d.version!=5{return Err("Синхронизация Wiki требует версию проекта 5".into())}if d.planning.wiki.is_some()&&!matches!(d.version,4|5){return Err("Wiki требует версию проекта 4 или 5".into())}
+        if d.version!=VERSION&&d.version!=3&&d.version!=4&&d.version!=5&&d.version!=6{return Err(format!("Версия проекта {} не поддерживается",d.version))}
+        if d.planning.wiki.as_ref().is_some_and(|b|b.sync.is_some())&&!matches!(d.version,5|6){return Err("Синхронизация Wiki требует версию проекта 5 или 6".into())}if d.planning.wiki.is_some()&&!matches!(d.version,4|5|6){return Err("Wiki требует версию проекта 4 или новее".into())}if d.planning.visual_schema()&&d.version<6{return Err("Объекты визуального редактора требуют версию проекта 6".into())}
         if !d.terrain.valid()||d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||!d.default_profile.valid()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||!s.profile.valid()||s.source.as_ref().is_some_and(|x|!x.valid())){return Err("Ошибка настроек или геометрии улиц".into())}
         let mut junction_ids = std::collections::BTreeSet::new();
         if d.junction_edits.iter().any(|edit| !edit.valid() || !junction_ids.insert(edit.id)) {
@@ -1077,3 +1077,33 @@ pub(crate) fn check_wiki_sync_project(path:Option<&Path>)->Result<serde_json::Va
         Ok(serde_json::json!({"source_unchanged":same,"native_existing_note_attach":true,"native_links_tags_sources_preserved":true,"new_note_added":true,"rename_edit_conflict":true,"keep_local_annotation":true,"missing_preserved":true,"no_duplicate_replay":true,"geometry_simulation_phases_unchanged":true,"undo_redo":true,"v5_save_reopen":true,"old_reader_guard":true,"external_metadata":true,"local_provider":"actual filesystem; isolated synthetic external texts, no factual claims","google_live_verified":false,"google_auth_required":true,"source_notes":original_book.notes.len(),"result_notes":plan.wiki.as_ref().unwrap().notes.len()}))
     })();let _=std::fs::remove_dir_all(folder);result
 }
+
+/// Public software QA fixture; real native editing + persistence, no real geography.
+pub(crate) fn visual_city_fixture(path:&Path)->Result<(),String>{
+    let(mut streets,mut plan,env,import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    planning::amenity::seed_city(&mut plan,&mut streets)?;streets.quality=2;
+    let bytes=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+    ProjectData::decode(&bytes)?;storage::save(path,&bytes,false)
+}
+pub(crate) fn check_visual_city()->Result<serde_json::Value,String>{
+    let(mut streets,mut plan,env,import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    planning::amenity::seed_city(&mut plan,&mut streets)?;streets.quality=2;
+    let mut app=App::new();app.add_plugins(bevy::core::TaskPoolPlugin::default()).insert_resource(streets).insert_resource(plan).insert_resource(env).insert_resource(import)
+        .init_resource::<Atlas>().init_resource::<VisualLibrary>().init_resource::<Assets<Mesh>>().init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update,(rebuild_streets,rebuild_planning,planning::amenity::sync).chain());
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::Street;app.update();
+    let capture=|app:&App|serde_json::to_vec(&ProjectData::capture(app.world().resource::<StreetEditor>(),app.world().resource::<Planning>(),app.world().resource::<Environment>(),app.world().resource::<ImportState>())).map_err(|e|e.to_string());
+    let before=capture(&app)?;let d=ProjectData::decode(&before)?;if d.version!=6{return Err("Неправильная версия проекта".into())}
+    let count=app.world_mut().query_filtered::<Entity,With<planning::amenity::AmenityVisual>>().iter(app.world()).count();
+    if count!=16{return Err(format!("Не все объекты среды визуализированы: {count}"))}
+    let proof=app.world_mut().resource_scope(|w,mut p:Mut<Planning>|w.resource_scope(|w,mut s:Mut<StreetEditor>|planning::amenity::exercise_editor(&mut p,&mut s,w.resource::<ImportState>())))?;
+    app.update();let after=capture(&app)?;let after_count=app.world_mut().query_filtered::<Entity,With<planning::amenity::AmenityVisual>>().iter(app.world()).count();if after_count+1!=count{return Err("Не удалён визуальный объект".into())}
+    ProjectData::decode(&after)?;let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());
+    let undo=session.undo.back().ok_or("Нет записи в истории")?;let undone=undo.apply(&after,false)?;let redone=undo.apply(&undone,true)?;if before!=undone||after!=redone{return Err("Ошибка UndoRedo".into())}
+    let folder=std::env::temp_dir().join(format!("urbanthat-visual-city-{}",new_id()));std::fs::create_dir(&folder).map_err(|e|e.to_string())?;let file=folder.join("fixture.urbanthat");
+    let r=(||{storage::save(&file,&redone,false)?;storage::load(&file)})();let _=std::fs::remove_dir_all(&folder);let (reopened,bytes)=r?;if bytes!=redone||reopened.version!=6{return Err("Ошибка сохранения и открытия".into())}
+    let mut lower:serde_json::Value=serde_json::from_slice(&before).map_err(|e|e.to_string())?;lower["version"]=serde_json::json!(5);if ProjectData::decode(&serde_json::to_vec(&lower).unwrap()).is_ok(){return Err("Старое чтение не заблокировано".into())}
+    let old=ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune-wiki.urbanthat"))?;if old.version!=4||old.planning.visual_schema(){return Err("Старый проект изменён".into())}
+    Ok(serde_json::json!({"version":6,"buildings":7,"asset_mesh_roots_before":count,"asset_mesh_roots_after":after_count,"native_edits":proof,"save_reopen":true,"undo_redo":true,"legacy_v4_unchanged":true,"old_reader_guard":true,"fixture":"fictional software QA city, no factual geography"}))
+}
+#[test]fn visual_city_native_history(){assert!(check_visual_city().is_ok());}

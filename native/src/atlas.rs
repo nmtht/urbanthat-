@@ -647,7 +647,13 @@ impl Atlas {
         if self.desk==Desk::Territory && plan.district_ui.open && plan.district_ui.wash>0{
             paint.rect_filled(clip,0.,egui::Color32::from_white_alpha((plan.district_ui.wash as f32*2.55) as u8));
         }
-        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){self.district_draw_current=true;let _district_timer=crate::performance::district_timer();plan.draw_districts_cached(&paint,project,px,min,max,&mut self.district_cache);}
+        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){self.district_draw_current=true;let _district_timer=crate::performance::district_timer();plan.draw_districts_cached(&paint,project,px,min,max,&mut self.district_cache);}else if plan.layer_mask&2!=0{
+            // Authored urban furniture and hardscape are model geometry, not an optional GIS underlay.
+            for (i,item) in plan.districts.iter().enumerate().filter(|(_,x)|x.amenity.is_some()&&plan.legal_layers.visible(x)&&plan.layers.visible(x.id)){
+                let inside=item.points.iter().any(|q|q.x>=min.x-30.&&q.x<=max.x+30.&&q.y>=min.y-30.&&q.y<=max.y+30.);
+                if inside||item.kind==super::districts::Kind::PublicSpace {item.draw(&paint,project,px,1.,plan.district_ui.selected==Some(i));}
+            }
+        }
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();

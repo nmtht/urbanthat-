@@ -902,7 +902,7 @@ impl Panel {
                         && !self.governance_tab
                         && !self.calibration_tab
                         && !self.data_tab,
-                    "Доступность · S0–S2",
+                    "Доступность",
                 )
                 .clicked()
             {
@@ -913,10 +913,7 @@ impl Panel {
                 self.calibration_tab = false;
                 self.data_tab = false;
             }
-            if ui
-                .selectable_label(self.residents_tab, "Жители · S3")
-                .clicked()
-            {
+            if ui.selectable_label(self.residents_tab, "Жители").clicked() {
                 self.residents_tab = true;
                 self.traffic_tab = false;
                 self.economy_tab = false;
@@ -924,10 +921,7 @@ impl Panel {
                 self.calibration_tab = false;
                 self.data_tab = false;
             }
-            if ui
-                .selectable_label(self.traffic_tab, "Транспорт · S4")
-                .clicked()
-            {
+            if ui.selectable_label(self.traffic_tab, "Транспорт").clicked() {
                 self.residents_tab = false;
                 self.traffic_tab = true;
                 self.economy_tab = false;
@@ -935,10 +929,7 @@ impl Panel {
                 self.calibration_tab = false;
                 self.data_tab = false;
             }
-            if ui
-                .selectable_label(self.economy_tab, "Экономика · S5")
-                .clicked()
-            {
+            if ui.selectable_label(self.economy_tab, "Экономика").clicked() {
                 self.economy_tab = true;
                 self.traffic_tab = false;
                 self.residents_tab = false;

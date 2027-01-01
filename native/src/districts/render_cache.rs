@@ -460,7 +460,9 @@ impl RenderCache {
             revision: plan.district_revision,
             len: plan.districts.len(),
             layers: plan.legal_layers,
-            selected: plan.district_ui.selected.filter(|_| plan.district_ui.open),
+            selected: plan.district_ui.selected.filter(|&i| {
+                plan.district_ui.open || plan.districts.get(i).is_some_and(|x| x.amenity.is_some())
+            }),
         };
         if let Some((old, layer, stats)) = &self.projected {
             if *old == key && layer.replay(p) {
@@ -534,7 +536,9 @@ impl RenderCache {
             self.group_paths = (0..self.groups.len()).map(|_| None).collect();
         }
         let eps = bucket.map(lod::epsilon).unwrap_or(0.);
-        let selected = plan.district_ui.selected.filter(|_| plan.district_ui.open);
+        let selected = plan.district_ui.selected.filter(|&i| {
+            plan.district_ui.open || plan.districts.get(i).is_some_and(|x| x.amenity.is_some())
+        });
         let selected_group = selected.and_then(|i| self.feature_group.get(i).copied().flatten());
         let pad = Vec2::splat(self.pad / px.max(1e-9));
         let mut ids = candidates(&self.index.tree, world_min - pad, world_max + pad);

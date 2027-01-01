@@ -127,6 +127,13 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|s|s=="--residents-pilot"){
         let result=std::env::args_os().nth(2).ok_or("Укажите файл .urbanthat".to_owned()).and_then(|p|project::check_residents_project(std::path::Path::new(&p)));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
     }
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--check-visual-city"){
+        match project::check_visual_city(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
+    }
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--visual-city-fixture"){
+        let r=std::env::args_os().nth(2).ok_or("Specify a new project file".to_owned()).and_then(|p|project::visual_city_fixture(std::path::Path::new(&p)));
+        if let Err(e)=r{eprintln!("{e}");std::process::exit(1);}return;
+    }
     if std::env::args_os().nth(1).is_some_and(|s|s=="--simulation-self-test"){match simulation::fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--simulation-pilot"){
         let result=std::env::args_os().nth(2).ok_or("Укажите файл .urbanthat".to_owned()).and_then(|p|project::check_simulation_project(std::path::Path::new(&p),std::env::args_os().skip(3).any(|s|s=="--candidate-largest")));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
@@ -150,6 +157,10 @@ fn main() {
     let preview=args.iter().any(|a|a=="--mobility-demo"||a=="--architecture-demo"||a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();
+    if let Some(i)=args.iter().position(|a|a=="--visual-city-ui-smoke"){
+        let Some(path)=args.get(i+1)else{eprintln!("Specify screenshot path");std::process::exit(1)};
+        app.insert_resource(VisualCityCapture{path:path.clone(),submitted:None}).add_systems(Update,visual_city_capture.after(update_tree_models));
+    }
     if let Some(i)=args.iter().position(|a|a=="--performance-ui-smoke"||a=="--performance-ui-project"){
         let private=args[i]=="--performance-ui-project";let source=if private{args.get(i+1).map(std::path::PathBuf::from)}else{None};let out=args.get(i+if private{2}else{1}).map(std::path::PathBuf::from);let run=out.ok_or("Specify new UI benchmark JSON output".into()).and_then(|out|performance::UiRun::new(out,source));match run{Ok(run)=>{app.insert_resource(run).add_systems(Update,performance::ui_benchmark.after(update_tree_models));},Err(e)=>{eprintln!("{e}");std::process::exit(1);}}
     }
@@ -174,7 +185,7 @@ fn main() {
     .add_systems(PreUpdate, initialize_workspace_style.after(EguiSet::InitContexts).before(EguiSet::BeginPass))
     .insert_resource(ClearColor(Color::srgb(0.65,0.75,0.83)))
     .insert_resource(Orbit{yaw:0.65,pitch:0.85,distance:370.,target:Vec3::ZERO,top:false})
-    .init_resource::<Atlas>().init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,(terrain_section_input,planning_input,street_input).chain(),territory::site_reference,sync_transport,rebuild_streets,rebuild_planning,project_tick,(update_terrain_surface,projection::project_city,solar,preview_street,preview_planning,preview_grade).chain(),(camera,boundary_preview::preview,rendering::finish_view,basemap::scene::sync,update_environment).chain(),hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(PostUpdate,views::map_frame.after(bevy_egui::update_egui_textures_system)).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
+    .init_resource::<Atlas>().init_resource::<ImportState>().init_resource::<StreetEditor>().init_resource::<Planning>().init_resource::<Environment>().init_resource::<ProjectSession>().init_resource::<VisualLibrary>().init_resource::<AssetPack>().insert_resource(VisualAcceptance{preview,output,submitted:None}).add_systems(Startup,(load_visual_assets,setup).chain()).add_systems(Update,(poll_import,workspace_ui,poll_asset_pack,load_visual_assets,(terrain_section_input,planning_input,street_input).chain(),territory::site_reference,sync_transport,rebuild_streets,rebuild_planning,planning::amenity::sync,project_tick,(update_terrain_surface,projection::project_city,solar,preview_street,preview_planning,preview_grade).chain(),(camera,boundary_preview::preview,rendering::finish_view,basemap::scene::sync,update_environment).chain(),hdri_lighting,update_ground_material,apply_layers,update_lod,update_tree_models).chain()).add_systems(PostUpdate,views::map_frame.after(bevy_egui::update_egui_textures_system)).add_systems(Update,visual_acceptance.after(update_tree_models));app.run();
 }
 
 #[derive(Resource)]
@@ -194,6 +205,18 @@ fn visual_acceptance(env:Res<Environment>,mut c:Commands,time:Res<Time>,mut stat
         let _=std::fs::remove_file(&path);
         c.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(path));state.submitted=Some(now);
     }else if now>60.{eprintln!("Visual acceptance failed: surfaces {counts:?}; trees {trees}");exit.send(AppExit::error());}
+}
+#[derive(Resource)] struct VisualCityCapture{path:String,submitted:Option<f32>}
+fn visual_city_capture(mut c:Commands,time:Res<Time>,mut state:ResMut<VisualCityCapture>,assets:Query<&Visibility,With<planning::amenity::AmenityVisual>>,building:Query<&ViewVisibility,With<BuildingVisual>>,mut exit:EventWriter<AppExit>){
+    let now=time.elapsed_secs();
+    if let Some(start)=state.submitted {
+        if std::fs::metadata(&state.path).is_ok_and(|m|m.len()>10_000){exit.send(AppExit::Success);}else if now-start>40.{eprintln!("Visual city capture timeout");exit.send(AppExit::error());}return
+    }
+    if now>3.&&rendering::drawing_ready()&&assets.iter().filter(|v|**v!=Visibility::Hidden).count()>=10&&building.iter().any(|v|v.get()){
+        if std::path::Path::new(&state.path).exists(){eprintln!("Screenshot path already exists");exit.send(AppExit::error());return}
+        println!("VISUAL_CITY_READY: {} authored asset roots",assets.iter().count());
+        c.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(state.path.clone()));state.submitted=Some(now);
+    }else if now>90.{eprintln!("Visual city render did not reach readiness");exit.send(AppExit::error());}
 }
 fn cube(c:&mut Commands,m:&mut Assets<Mesh>,a:Handle<StandardMaterial>,p:Vec3,s:Vec3) {
     c.spawn((CityGeometry,Mesh3d(m.add(Cuboid::new(s.x,s.y,s.z))),MeshMaterial3d(a),Transform::from_translation(p)));
@@ -279,6 +302,12 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         bevy::pbr::ShadowFilteringMethod::Gaussian,
         (rendering::DrawingSettings::default(),rendering::MapPass::default()),bevy::core_pipeline::tonemapping::Tonemapping::AgX,Camera{hdr:true,..default()},DistanceFog{color:Color::srgb(0.7,0.76,0.8),falloff:FogFalloff::Linear{start:10000.,end:20000.},..default()},Transform::from_xyz(200.,250.,200.).looking_at(Vec3::ZERO,Vec3::Y)));
     streets.replace(Vec::new());
+    if std::env::args().any(|a|a=="--visual-city-ui-smoke"||a=="--visual-city-demo"){
+        if let Err(e)=planning::amenity::seed_city(&mut plan,&mut streets){eprintln!("{e}");std::process::exit(1);}
+        atlas.desk=Desk::Site;atlas.scale=Scale::Street;atlas.locked=Some(Scale::Street);
+        orbit.target=Vec3::new(1.,3.,5.);orbit.distance=135.;orbit.pitch=0.82;orbit.yaw=0.70;orbit.top=false;
+        streets.quality=2;streets.hour=15.;streets.shown_hour=15.;project.autosave=false;return;
+    }
     if let Some(n)=std::env::args().find_map(|s|s.strip_prefix("--benchmark=")?.parse::<usize>().ok()).filter(|n|[1000,10000,50000].contains(n)){
         if std::env::args().any(|s|s=="--engine-smoke"){streets.quality=2;}
         orbit.distance=seed_benchmark(&mut plan,n)*1.4;

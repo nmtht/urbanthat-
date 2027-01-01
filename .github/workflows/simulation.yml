@@ -1,7 +1,7 @@
 name: Experimental U1-P · optimized native app, Wiki and simulation
 on:
   push:
-    branches: [simulation-s0-s2]
+    branches: [simulation-s0-s2, visual-city-editor]
 permissions:
   contents: read
 concurrency:
@@ -40,7 +40,7 @@ jobs:
       - run: cargo check --locked
       - name: Format changed simulation modules
         shell: bash
-        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs src/boundary_preview.rs src/wiki_sync.rs src/wiki_sync/local.rs src/wiki_sync/google.rs src/wiki_sync/ui.rs
+        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs src/boundary_preview.rs src/wiki_sync.rs src/wiki_sync/local.rs src/wiki_sync/google.rs src/wiki_sync/ui.rs src/lowrise.rs src/amenity.rs
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
       - name: Baseline CPU profile binary (Linux only, not user distribution)
@@ -58,6 +58,14 @@ jobs:
             native/benchmark-debug.json
       - name: Optimized experimental binary
         run: cargo build --locked --profile interactive
+      - name: Native visual editor smoke (authored public fixture)
+        shell: bash
+        run: |
+          binary=target/interactive/urbanthat-native
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          "$binary" --check-visual-city > visual-city-smoke.json
+          python -c 'import json; d=json.load(open("visual-city-smoke.json")); assert d["version"]==6 and d["buildings"]==7 and d["asset_mesh_roots_before"]==16 and d["asset_mesh_roots_after"]==15 and d["save_reopen"] and d["undo_redo"] and all(d["native_edits"].values()),d; print(d)'
+          "$binary" --visual-city-fixture QA-city.urbanthat
       - name: Native simulation smoke (public fixture)
         shell: bash
         run: |
@@ -136,12 +144,17 @@ jobs:
             native/wiki-mcp-smoke.json
             native/s7-mcp-smoke.json
             native/build-info.json
+            native/visual-city-smoke.json
+            native/QA-city.urbanthat
             native/benchmark-optimized.json
       - name: Actual simulation desk screenshot
         if: runner.os == 'Linux'
         env:
           WGPU_BACKEND: vulkan
         run: |
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --visual-city-ui-smoke "$RUNNER_TEMP/visual-city.png" | tee "$RUNNER_TEMP/visual-city.log"
+          grep VISUAL_CITY_READY "$RUNNER_TEMP/visual-city.log"
+          test -s "$RUNNER_TEMP/visual-city.png"
           timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --simulation-ui-smoke "$RUNNER_TEMP/simulation.png"
           test -s "$RUNNER_TEMP/simulation.png"
           timeout 240s xvfb-run -a ./target/interactive/urbanthat-native --residents-ui-smoke "$RUNNER_TEMP/residents.png"
@@ -178,6 +191,7 @@ jobs:
         with:
           name: Simulation-UI-qa
           path: |
+            ${{ runner.temp }}/visual-city.png
             ${{ runner.temp }}/simulation.png
             ${{ runner.temp }}/residents.png
             ${{ runner.temp }}/traffic.png
@@ -206,7 +220,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-U1P-Optimized-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-VisualCity-Optimized-${{ runner.os }}-${{ runner.arch }}
           path: |
             native/target/interactive/urbanthat-native
             native/target/interactive/urbanthat-native.exe
