@@ -381,9 +381,6 @@ impl Browser {
                 }
             }else{self.error="Укажите путь к одной папке .utproject.".into();}
         }
-        if ui.button("Николаевка · demo").clicked() {
-            self.open(NIKOLAEVKA.into(), state, o);
-        }
         if !self.error.is_empty() {
             ui.colored_label(Ink::from_rgb(205, 81, 75), &self.error);
         }
@@ -399,9 +396,6 @@ impl Browser {
                     }
                 }
             });
-        }
-        if self.loaded == NIKOLAEVKA {
-            ui.small("Только обзор · Natural Earth / ЦПУР / SRTM30+");
         }
         ui.separator();
         if self.range_revision != Some(state.terrain_revision) {
@@ -872,7 +866,7 @@ fn territory_site_return() {
     assert!(o.top);
 }
 
-const NIKOLAEVKA: &str = concat!(
+#[cfg(test)] const NIKOLAEVKA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../examples/Nikolaevka.utproject"
 );

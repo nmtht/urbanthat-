@@ -13,7 +13,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             book: g::Book::default(),
-            date: 20270701,
+            date: 20000101,
             traffic: false,
         }
     }
@@ -30,6 +30,10 @@ struct TrafficSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Snapshot {
     schema: String,
+    #[serde(default)]
+    currency: String,
+    #[serde(default)]
+    price_year: u32,
     settings: Settings,
     source_fingerprint: String,
     context: g::Context,
@@ -42,45 +46,30 @@ struct Snapshot {
     notes: Vec<String>,
 }
 fn known_settlements(input: &Input) -> BTreeSet<u64> {
-    let known: BTreeSet<_> = census().iter().map(|r| r.osm).collect();
     input
-        .places
-        .iter()
-        .filter(|d| {
-            d.kind == planning::districts::Kind::SettlementPoint
-                && source_tag(d.source.as_ref(), "osm_id")
-                    .and_then(|x| x.parse::<u64>().ok())
-                    .is_some_and(|id| known.contains(&id))
-        })
-        .map(|d| d.id)
+        .model
+        .as_ref()
+        .into_iter()
+        .flat_map(|m| m.origins.iter().map(|x| x.object_id))
         .collect()
 }
 fn native_context(plan: &Planning, streets: &StreetEditor) -> g::Context {
-    let known: BTreeSet<_> = census().iter().map(|r| r.osm).collect();
-    let settlements = plan
-        .districts
-        .iter()
-        .filter(|d| {
-            d.kind == planning::districts::Kind::SettlementPoint
-                && source_tag(d.source.as_ref(), "osm_id")
-                    .and_then(|x| x.parse::<u64>().ok())
-                    .is_some_and(|id| known.contains(&id))
-        })
-        .map(|d| d.id)
-        .collect();
     g::Context {
-        settlements,
+        settlements: plan
+            .simulation_inputs
+            .as_ref()
+            .into_iter()
+            .flat_map(|m| m.origins.iter().map(|x| x.object_id))
+            .collect(),
         roads: streets.streets.iter().map(|s| s.id).collect(),
         phases: plan.phases.clone(),
     }
 }
 fn base_access(input: &Input) -> Result<(sim::Baseline, u64), String> {
-    let c = Config {
-        horizon_days: 365,
-        budget: 0,
-        target: u64::MAX,
-        ..Default::default()
-    };
+    let mut c = input.access_config()?;
+    c.horizon_days = 365;
+    c.budget = 0;
+    c.target = 0;
     pilot(input, &c).map(|(b, target, _, _, _)| (b, target))
 }
 fn actual_context(input: &Input, b: &sim::Baseline, phases: &sim::phases::Book) -> g::Context {
@@ -98,101 +87,28 @@ fn actual_context(input: &Input, b: &sim::Baseline, phases: &sim::phases::Book) 
         phases: phases.clone(),
     }
 }
-fn policy(id: u64, name: &str, branch: g::Branch, scope: g::Scope, effect: g::Effect) -> g::Policy {
-    g::Policy{id,name:name.into(),enabled:true,branch,scope,effect,priority:50,start:20270101,end:Some(20300101),phase:None,depends_on:vec![],setup_capex_rub:0,annual_capex_rub:0,annual_opex_rub:0,authority_assumption:"Условное финансирование и необходимые согласования компетентных органов; не получены".into(),provenance:provenance("S6 · редактируемый гипотетический сценарий","постоянные рубли 2025","Условные параметры, не правовой акт, фактические полномочия или подтверждённая стоимость",true)}
+fn policy(
+    base_year: u32,
+    id: u64,
+    name: &str,
+    branch: g::Branch,
+    scope: g::Scope,
+    effect: g::Effect,
+) -> g::Policy {
+    g::Policy{id,name:name.into(),enabled:true,branch,scope,effect,priority:50,start:(base_year+1)*10000+101,end:None,phase:None,depends_on:vec![],setup_capex_rub:0,annual_capex_rub:0,annual_opex_rub:0,authority_assumption:"Условное финансирование и необходимые согласования компетентных органов; не получены".into(),provenance:provenance("S6 · редактируемый гипотетический сценарий","денежные единицы года цен проекта","Условные параметры, не правовой акт, фактические полномочия или подтверждённая стоимость",true)}
 }
 fn demo(input: &Input, phases: &sim::phases::Book, traffic: bool) -> Result<Settings, String> {
-    let (base, target) = base_access(input)?;
-    let c = actual_context(input, &base, phases);
-    let mut lengths = BTreeMap::<u64, u64>::new();
-    for edge in &base.graph.edges {
-        if c.roads.contains(&edge.corridor) {
-            *lengths.entry(edge.corridor).or_default() += edge.length_mm;
-        }
-    }
-    let road = lengths
-        .into_iter()
-        .max_by_key(|&(id, n)| (n, std::cmp::Reverse(id)))
-        .ok_or("Нет нативного коридора для условного стресс-теста")?
-        .0;
-    let mut housing = policy(
-        1,
-        "A · дополнительные условные единицы жилья",
-        g::Branch::A,
-        g::Scope::District,
-        g::Effect::Housing { units_per_year: 2 },
-    );
-    housing.priority = 90;
-    housing.annual_capex_rub = 5_000_000;
-    housing.annual_opex_rub = 1_000_000;
-    let mut service = policy(
-        2,
-        "A · условная местная услуга",
-        g::Branch::A,
-        g::Scope::Settlements(vec![target]),
-        g::Effect::Service {
-            annual_slots_each: 6000,
-        },
-    );
-    service.priority = 80;
-    service.setup_capex_rub = 13_500_000;
-    service.annual_opex_rub = 2_250_000;
-    let mut jobs = policy(
-        3,
-        "B · условные рабочие места в секторе услуг",
-        g::Branch::B,
-        g::Scope::District,
-        g::Effect::Jobs {
-            sector: 2,
-            jobs_per_year: 10,
-        },
-    );
-    jobs.priority = 80;
-    jobs.annual_capex_rub = 4_000_000;
-    jobs.annual_opex_rub = 2_000_000;
-    let mut closure = policy(
-        4,
-        "B · стресс-тест перекрытия одного коридора",
-        g::Branch::B,
-        g::Scope::Roads(vec![road]),
-        g::Effect::CloseRoads,
-    );
-    closure.priority = 70;
-    closure.start = 20270701;
-    closure.end = Some(20280101);
-    closure.authority_assumption="Гипотетический стресс-тест сети; владелец/категория дороги, полномочия и объезд требуют отдельной проверки".into();
-    closure.provenance.basis="Выбран детерминированно самый длинный нативный коридор по направленным рёбрам S1. Не рекомендация закрытия, не реальная дорожная мера.".into();
-    let mut conflicting = policy(
-        5,
-        "A · дублирующая заявка на жильё (пример конфликта)",
-        g::Branch::A,
-        g::Scope::District,
-        g::Effect::Housing { units_per_year: 10 },
-    );
-    conflicting.priority = 10;
-    conflicting.annual_capex_rub = 20_000_000;
-    let mut unfunded = policy(
-        6,
-        "B · неподкреплённая бюджетом заявка (пример)",
-        g::Branch::B,
-        g::Scope::District,
-        g::Effect::Jobs {
-            sector: 1,
-            jobs_per_year: 50,
-        },
-    );
-    unfunded.priority = 5;
-    unfunded.annual_capex_rub = 90_000_000;
-    let b = g::Book {
-        annual_limit_rub: 30_000_000,
-        total_limit_rub: 100_000_000,
-        policies: vec![housing, service, jobs, closure, conflicting, unfunded],
-        ..Default::default()
-    };
-    b.validate(&c)?;
+    let m = input.project()?;
+    let b = m
+        .governance_book
+        .clone()
+        .ok_or("Задайте книгу решений S6 в данных проекта")?;
+    let date = m.governance_date.ok_or("Задайте дату сценария S6")?;
+    let (base, _) = base_access(input)?;
+    b.validate(&actual_context(input, &base, phases))?;
     Ok(Settings {
         book: b,
-        date: 20270701,
+        date,
         traffic,
     })
 }
@@ -279,14 +195,19 @@ fn access_eq(a: &sim::Report, b: &sim::Report) -> bool {
         && a.service_slots == b.service_slots
 }
 fn traffic_compare(input: &Input, active: &[g::Active; 2]) -> Result<TrafficSummary, String> {
-    let (base, places, r) = residents::traffic_demand(input, &residents::Settings::default())?;
+    let (base, places, r) =
+        residents::traffic_demand(input, &residents::Settings::from_model(input.project()?)?)?;
     let legs = r
         .trips
         .iter()
         .filter(|x| x.mode.is_some())
         .cloned()
         .collect::<Vec<_>>();
-    let mut cfg = t::Config::default();
+    let mut cfg = input
+        .project()?
+        .traffic_config
+        .clone()
+        .ok_or("Нет транспортных допущений")?;
     cfg.replay_units = 0;
     cfg.max_samples = 0;
     let mut cache = BTreeMap::<BTreeSet<u64>, (t::Metrics, [t::Metrics; 4])>::new();
@@ -324,8 +245,15 @@ fn compute(
     phases: sim::phases::Book,
     settings: Settings,
 ) -> Result<Snapshot, String> {
-    if settings.book.base_year != 2025 {
-        return Err("S6 baseline evidence is 2025".into());
+    if settings.book.base_year
+        != input
+            .project()?
+            .economy_basis
+            .as_ref()
+            .ok_or("Нет демографической базы")?
+            .year
+    {
+        return Err("Год книги решений не совпадает с базой проекта".into());
     }
     let (basis, _, _) = economy::input_basis(&input)?;
     let (baseline, _) = base_access(&input)?;
@@ -338,7 +266,11 @@ fn compute(
     ];
     let cfg = e::Config {
         years: settings.book.years,
-        ..Default::default()
+        ..input
+            .project()?
+            .economy_config
+            .clone()
+            .ok_or("Нет экономических допущений")?
     };
     let economy = [
         e::solve(&basis, &cfg)?,
@@ -381,10 +313,8 @@ fn compute(
     } else {
         None
     };
-    let evidence: serde_json::Value =
-        serde_json::from_str(include_str!("../../sim/data/nikolaevsky-s6-evidence.json"))
-            .map_err(|x| x.to_string())?;
-    Ok(Snapshot{schema:g::SCHEMA.into(),settings,source_fingerprint,context,ledger,active,economy,access,traffic,evidence,notes:vec![DISCLAIMER.into(),"Календарный бюджет: одноразовый CAPEX при первом допуске; годовые CAPEX/OPEX пропорциональны дням календарного года, округление вверх. Нефинансируемое решение не действует; приоритет до бюджета, без скрытого переключения на проигравшую заявку. S5 жильё/места только целые календарные годы, запасы остаются после прекращения.".into(),"S2 — статический годовой эквивалент доступности при выбранном календарном срезе, не фактический годовой результат; S6 бюджет учтён единожды в ledger (S2 cost=0). S4 — один условный день исходного S3 спроса, без перепланирования дел и без связи с будущей численностью S5. Только выбранные закрытия передаются обоим S2/S4; сервис влияет только S2, жильё/места только S5. Нет скрытых причинных эффектов.".into(),"Штат, эксплуатационная возможность, земельные разрешения и реальные полномочия не подтверждены. Даты и средства сценарные; исторические/проектные документы отдельно.".into()]})
+    let evidence = input.project()?.evidence_s6.clone();
+    Ok(Snapshot{schema:g::SCHEMA.into(),currency:input.project()?.currency.clone(),price_year:input.project()?.price_year,settings,source_fingerprint,context,ledger,active,economy,access,traffic,evidence,notes:vec![DISCLAIMER.into(),"Календарный бюджет: одноразовый CAPEX при первом допуске; годовые CAPEX/OPEX пропорциональны дням календарного года, округление вверх. Нефинансируемое решение не действует; приоритет до бюджета, без скрытого переключения на проигравшую заявку. S5 жильё/места только целые календарные годы, запасы остаются после прекращения.".into(),"S2 — статический годовой эквивалент доступности при выбранном календарном срезе, не фактический годовой результат; S6 бюджет учтён единожды в ledger (S2 cost=0). S4 — один условный день исходного S3 спроса, без перепланирования дел и без связи с будущей численностью S5. Только выбранные закрытия передаются обоим S2/S4; сервис влияет только S2, жильё/места только S5. Нет скрытых причинных эффектов.".into(),"Штат, эксплуатационная возможность, земельные разрешения и реальные полномочия не подтверждены. Даты и средства сценарные; исторические/проектные документы отдельно.".into()]})
 }
 fn save(path: &Path, s: &Snapshot) -> Result<(), String> {
     use std::io::Write;
@@ -428,6 +358,7 @@ fn read(path: &Path) -> Result<Snapshot, String> {
 type Key = (u64, u64, u64, String);
 #[derive(Default)]
 pub(super) struct Panel {
+    model_key: Option<(u64, u64)>,
     settings: Settings,
     snapshot: Option<Snapshot>,
     key: Option<Key>,
@@ -444,7 +375,7 @@ pub(super) struct Panel {
     smoke_frames: u8,
 }
 fn rub(v: u64) -> String {
-    format!("{:.2} млн ₽", v as f64 / 1_000_000.)
+    format!("{:.2} млн ден. ед.", v as f64 / 1_000_000.)
 }
 fn effect_label(e: &g::Effect) -> &'static str {
     match e {
@@ -708,7 +639,7 @@ impl Panel {
         ui.collapsing(
             "Общие лимиты сценария (не фактический бюджет)",
             |ui| {
-                field(ui, "Горизонт от 2025, лет", &mut draft.0, 1..=30);
+                field(ui, "Горизонт от года базы, лет", &mut draft.0, 1..=30);
                 money(ui, "Лимит каждого года / каждой ветки", &mut draft.1);
                 money(ui, "Лимит всего горизонта / каждой ветки", &mut draft.2);
                 if ui.button("Применить лимиты").clicked() {
@@ -774,6 +705,7 @@ impl Panel {
                 .unwrap_or(0)
                 .saturating_add(1);
             self.draft = Some(policy(
+                self.settings.book.base_year,
                 id,
                 "Новое условное решение",
                 g::Branch::A,
@@ -975,7 +907,7 @@ impl Panel {
         let mut end = p.end.is_some();
         ui.checkbox(&mut end, "Дата завершения (исключительно)");
         if end {
-            let v = p.end.get_or_insert(20300101);
+            let v = p.end.get_or_insert(p.start.saturating_add(10000));
             date_field(ui, "Завершение YYYYMMDD", v);
         } else {
             p.end = None;
@@ -1045,9 +977,9 @@ impl Panel {
         if let Some(id) = remove {
             p.depends_on.retain(|x| *x != id);
         }
-        money(ui, "Одноразовый CAPEX ₽", &mut p.setup_capex_rub);
-        money(ui, "Годовой CAPEX ₽", &mut p.annual_capex_rub);
-        money(ui, "Годовой OPEX ₽", &mut p.annual_opex_rub);
+        money(ui, "Одноразовый CAPEX ден. ед.", &mut p.setup_capex_rub);
+        money(ui, "Годовой CAPEX ден. ед.", &mut p.annual_capex_rub);
+        money(ui, "Годовой OPEX ден. ед.", &mut p.annual_opex_rub);
         ui.label("Уполномоченный участник / допущение");
         ui.text_edit_multiline(&mut p.authority_assumption);
         ui.label("Источник/допущение (не утверждение акта)");
@@ -1083,20 +1015,39 @@ impl Panel {
         self.poll(ui.ctx(), &key);
         ui.heading("Решения и политика · S6");
         ui.small(DISCLAIMER);
-        if !plan.simulation_district() {
+        let Some(model) = plan.simulation_inputs.as_ref() else {
+            ui.colored_label(Color32::LIGHT_RED, "Заполните «Данные проекта»");
+            return;
+        };
+        let (Some(book), Some(date)) = (model.governance_book.clone(), model.governance_date)
+        else {
             ui.colored_label(
-                ui.visuals().error_fg_color,
-                "Откройте редактируемый район прежнего ОКТМО 73625000.",
+                Color32::LIGHT_RED,
+                "Задайте книгу решений и дату S6 в данных проекта",
             );
             return;
+        };
+        let mk = (project, plan.simulation_stamp());
+        if self.model_key != Some(mk) {
+            self.model_key = Some(mk);
+            self.settings = Settings {
+                book,
+                date,
+                traffic: model.governance_traffic.unwrap_or(false),
+            };
+            self.draft = None;
+            self.budget_draft = None;
         }
-        ui.collapsing("Датированные документы, бюджет и полномочия",|ui|{
-            ui.label("2025 прежний район: исполнение доходов 1106,135 млн ₽ / расходов 1066,855 млн ₽. 01.12.2026 старый консолидированный контур: фактические доходы 1002,082 млн / расходы 927,886 млн, не полный год и не свободные средства.");
-            ui.label("Проект бюджета нового округа 2027–29: 1083,3 млн ₽ на 2027, не подтверждённый принятый бюджет. Проектные строки перевозок 3,516 млн, жилищной поддержки молодых семей 0,592 млн и специалистов образования 0,493 млн — не созданные места/единицы жилья.");
-            ui.hyperlink_to("Открытый бюджет · проект 2027–29","https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/467/3222/Otkrytyy_byudzhet_na_2027_2029_god_okrug_1_.pdf");
-            ui.hyperlink_to("Исполнение прежнего района 2025","https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/467/3222/Otkrytyy_byudzhet_po_ispolneniyu_za_2025_god_rayon.pdf");
-            ui.small("Утверждение/публикация актов и полномочия по категории дороги, услугам/планированию проверяются отдельно. Сценарий не выдаёт разрешений. Полный реестр источников в JSON S6.");
-        });
+        ui.label(format!(
+            "{} · {} · год цен {}",
+            model.name, model.currency, model.price_year
+        ));
+        ui.collapsing(
+            "Документы, бюджет, полномочия из проекта",
+            |ui| {
+                ui.small(model.evidence_s6.to_string());
+            },
+        );
         let smoke = std::env::args().any(|a| a == "--governance-ui-smoke");
         if smoke {
             ui.colored_label(
@@ -1108,7 +1059,7 @@ impl Panel {
         let context = native_context(plan, streets);
         let busy = self.job.is_some();
         ui.add_enabled_ui(!busy, |ui| {
-            if ui.button("Загрузить условный пример A/B").clicked() {
+            if ui.button("Загрузить книгу решений проекта").clicked() {
                 match demo(
                     &plan.residents_input(streets),
                     &plan.phases,
@@ -1274,24 +1225,10 @@ pub(super) fn check(
     let bytes = reopen?;
     let idx = (settings.date / 10000 - settings.book.base_year) as usize;
     let y = [&s.ledger.branches[0][idx], &s.ledger.branches[1][idx]];
-    if !y[0]
-        .decisions
-        .iter()
-        .any(|d| matches!(d.status, g::Status::Conflict { .. }))
-        || !y[1].decisions.iter().any(|d| d.status == g::Status::Budget)
-    {
-        return Err("S6 example missing conflict or budget refusal".into());
-    }
-    if s.economy[1].years[idx + 1].dwelling_stock <= s.economy[0].years[idx + 1].dwelling_stock
-        || s.economy[2].years[idx + 1].jobs[2] <= s.economy[0].years[idx + 1].jobs[2]
-    {
-        return Err("S6 S5 effect missing".into());
-    }
-    if s.access[1].service_slots <= s.access[0].service_slots {
-        return Err("S6 added service capacity not applied".into());
-    }
     if let Some(t) = &s.traffic {
-        if t.metrics[0] != t.metrics[1] || t.metrics.iter().any(|m| m.attempted_people != t.legs) {
+        if (s.active[0].roads.is_empty() && t.metrics[0] != t.metrics[1])
+            || t.metrics.iter().any(|m| m.attempted_people != t.legs)
+        {
             return Err("S6 S4 demand or no-road no-op mismatch".into());
         }
     }
@@ -1313,7 +1250,7 @@ pub(super) fn frame(plan: &Planning, streets: &StreetEditor) -> Result<image::Rg
     Ok(crate::phases::offscreen(|ctx| {
         egui::TopBottomPanel::top("s6_offscreen").show(ctx, |ui| {
             ui.strong(
-                "OFFSCREEN · S6 реальная модель района / условные решения, в источник не записаны",
+                "OFFSCREEN · S6 реальная модель проекта / условные решения, в источник не записаны",
             );
         });
         egui::SidePanel::left("s6_offscreen_editor")
@@ -1341,6 +1278,7 @@ mod tests {
         let original = panel.settings.book.clone();
         let mut book = original.clone();
         book.policies.push(policy(
+            book.base_year,
             1,
             "QA",
             g::Branch::A,
@@ -1376,7 +1314,7 @@ mod tests {
         phases.stages.push(sim::phases::Stage {
             id: 77,
             name: "QA".into(),
-            date: 20270101,
+            date: 20330101,
         });
         let mut settings = demo(&input, &phases, false).unwrap();
         settings.book.policies[0].phase = Some(77);
@@ -1385,18 +1323,43 @@ mod tests {
             s,
             compute(input.clone(), phases.clone(), settings.clone()).unwrap()
         );
-        phases.stages[0].date = 20280101;
+        phases.stages[0].date = 20340101;
         assert!(compute(input, phases, settings).is_err());
     }
 }
 
-
-pub(super) fn mcp_template(input:&Input,phases:&sim::phases::Book)->Result<serde_json::Value,String>{
-    serde_json::to_value(demo(input,phases,false)?).map_err(|e|e.to_string())
+pub(super) fn mcp_template(
+    input: &Input,
+    phases: &sim::phases::Book,
+) -> Result<serde_json::Value, String> {
+    serde_json::to_value(demo(input, phases, false)?).map_err(|e| e.to_string())
 }
-pub(super) fn mcp_run(input:Input,phases:sim::phases::Book,book:Option<g::Book>,date:u32,traffic:bool)->Result<serde_json::Value,String>{
-    let mut settings=match book{Some(book)=>Settings{book,date,traffic},None=>demo(&input,&phases,traffic)?};settings.date=date;
-    let snapshot=compute(input,phases,settings)?;
-    let mut value=serde_json::to_value(&snapshot).map_err(|e|e.to_string())?;
-    value["report_fingerprint"]=serde_json::json!(sim::fingerprint(&snapshot)?);Ok(value)
+pub(super) fn mcp_run(
+    input: Input,
+    phases: sim::phases::Book,
+    book: Option<g::Book>,
+    date: u32,
+    traffic: bool,
+) -> Result<serde_json::Value, String> {
+    let mut settings = match book {
+        Some(book) => Settings {
+            book,
+            date,
+            traffic,
+        },
+        None => demo(&input, &phases, traffic)?,
+    };
+    settings.date = date;
+    let snapshot = compute(input, phases, settings)?;
+    let mut value = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
+    value["report_fingerprint"] = serde_json::json!(sim::fingerprint(&snapshot)?);
+    Ok(value)
+}
+
+impl Panel {
+    pub(super) fn save_to_model(&self, m: &mut ProjectInputs) {
+        m.governance_book = Some(self.settings.book.clone());
+        m.governance_date = Some(self.settings.date);
+        m.governance_traffic = Some(self.settings.traffic);
+    }
 }

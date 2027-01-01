@@ -2,7 +2,7 @@
 use bevy::prelude::Vec2;
 use bevy_egui::egui;
 use std::{collections::HashMap,io::Read,time::{Duration,Instant},sync::{Mutex,mpsc},path::PathBuf};
-pub const SITE:[f64;2]=[53.1291666666667,47.2080555555556];
+#[cfg(test)] pub const SITE:[f64;2]=[45.0,12.0];
 const CREDIT:&str="© OpenStreetMap contributors";
 const AGENT:&str="UrbanThatNative/0.3 (https://github.com/nmtht/urbanthat-)";
 #[derive(Clone,Copy,Debug,Hash,PartialEq,Eq)]
@@ -68,7 +68,7 @@ impl Default for Base{
     fn default()->Self{
         let (tx,rx)=mpsc::channel();
         let keys=[String::new(),String::new(),std::env::var("URBANTHAT_YANDEX_KEY").unwrap_or_default(),std::env::var("URBANTHAT_MAPTILER_KEY").unwrap_or_default()];
-        Self{source:0,edit:keys.clone(),keys,address:format!("{:.7}, {:.7}",SITE[0],SITE[1]),message:String::new(),
+        Self{source:0,edit:keys.clone(),keys,address:String::new(),message:String::new(),
             generation:0,last:Instant::now(),jobs:0,tx,rx:Mutex::new(rx),loading:vec![],failed:HashMap::new(),
             context:true,pixels:HashMap::new(),active:Vec::new(),cache:HashMap::new(),logo:None,visible:false,ready:0,total:0}
     }
@@ -104,7 +104,7 @@ impl Base{
         }
         ui.collapsing("Перейти к координатам",|ui|{
             ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("Широта, долгота"));
-            if ui.button("Николаевка").clicked(){self.address=format!("{:.7}, {:.7}",SITE[0],SITE[1]);}
+
             if ui.button("Показать").clicked(){
                 if let Some((lat,lon))=crate::editor::coords(&self.address){
                     let origin=*state.origin.get_or_insert([lat,lon]);
@@ -166,11 +166,6 @@ impl Base{
         }
         self.visible=self.ready>0;
         if self.ready==self.total&&self.ready>0{self.message.clear();}
-        if !scene&&self.ready==0&&origin==SITE{
-            let center=project(Vec2::ZERO);
-            p.circle_filled(center,4.,egui::Color32::from_rgb(73,78,211));
-            p.text(center+egui::vec2(0.,10.),egui::Align2::CENTER_TOP,"Николаевка · Ульяновская область",egui::FontId::proportional(14.),egui::Color32::DARK_GRAY);
-        }
         if let Some(tile)=request.filter(|_|self.jobs<3&&self.last.elapsed().as_millis()>70){
             self.last=now;self.jobs+=1;self.loading.push(tile);
             let tx=self.tx.clone();let gen=self.generation;let key=key.clone();

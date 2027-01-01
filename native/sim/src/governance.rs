@@ -59,7 +59,7 @@ pub struct Book {
 }
 impl Default for Book {
     fn default() -> Self {
-        Self{schema:1,base_year:2025,years:10,annual_limit_rub:30_000_000,total_limit_rub:100_000_000,policies:vec![],budget_basis:Provenance{source:"S6 · условный общий сценарный лимит".into(),vintage:"постоянные рубли 2025".into(),basis:"Не утверждённый бюджет, не свободные средства, не подтверждённые полномочия. Base и A/B независимы.".into(),conditional:true}}
+        Self{schema:1,base_year:2025,years:10,annual_limit_rub:30_000_000,total_limit_rub:100_000_000,policies:vec![],budget_basis:Provenance{source:"S6 · условный общий сценарный лимит".into(),vintage:"денежные единицы года цен проекта".into(),basis:"Не утверждённый бюджет, не свободные средства, не подтверждённые полномочия. Base и A/B независимы.".into(),conditional:true}}
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

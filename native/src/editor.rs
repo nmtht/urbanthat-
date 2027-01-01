@@ -743,7 +743,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
             ui.weak(if report { "Отчёты" } else { "Свойства" });
         });
         ui.separator();
-        if desk==Desk::Simulation{egui::ScrollArea::vertical().id_salt("simulation_workspace").show(ui,|ui|simulation.show(ui,&plan,&streets,project.workspace_id(),&mut orbit,parent));return}
+        if desk==Desk::Simulation{egui::ScrollArea::vertical().id_salt("simulation_workspace").show(ui,|ui|simulation.show(ui,&mut plan,&streets,project.workspace_id(),&mut orbit,parent));return}
         if desk==Desk::Map && plan.brief_open && !atlas.access.open {egui::ScrollArea::vertical().show(ui,|ui|plan.master_brief(ui));return}
         if desk==Desk::Territory && plan.district_ui.open{egui::ScrollArea::vertical().show(ui,|ui|plan.district_panel(ui,state.origin,&mut orbit,&mut vault));return}
         if desk==Desk::Territory && !atlas.browser.editing(){egui::ScrollArea::vertical().show(ui,|ui|atlas.browser.inspector(ui,&mut state.link,&mut orbit,&mut clipboard,&keys));return}

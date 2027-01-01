@@ -6,7 +6,7 @@ const BASIS: &str = "Все жители, семьи, цели, места ра�
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct Settings {
+pub(crate) struct Settings {
     pub(super) population: r::Config,
     source: Config,
     work_capacity: u32,
@@ -21,14 +21,7 @@ pub(super) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            population: {
-                let mut c = r::Config::default();
-                c.student_per_1000 = 95;
-                c.service_per_1000 = 4;
-                c.provenance.push(provenance("https://opuo.ru/wp-content/uploads/2025/04/K-zaslushivaniyu-Andreeva-V.I.-otchyot-Ministerstva-prosveshheniya-i-vospitaniya-Ulyanovskoj-oblasti-za-2025-god.pdf#page=167","2025-11-18","1 981 учащихся учреждений района / 20 875 жителей ≈ 95 на 1000, лишь ориентир значения по умолчанию (параметр редактируется; не число учащихся — жителей района, миграция и места учёбы неизвестны). 482 дошкольника отдельной категорией, здесь не моделируются.",true));
-                c.provenance.push(assumed_capacity("По умолчанию 4 медицинские цели на 1000 жителей в условный рабочий день: 1/год из S0–S2 / 250 рабочих дней. Параметр редактируется, это не наблюдаемая обращаемость."));
-                c
-            },
+            population: r::Config::default(),
             source: Config::default(),
             work_capacity: 40,
             school_capacity: 200,
@@ -42,6 +35,38 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    pub(super) fn from_model(m: &ProjectInputs) -> Result<Self, String> {
+        if let Some(s) = &m.residents_settings {
+            let mut s = s.clone();
+            s.source = m.access.clone().ok_or("Нет параметров доступа")?;
+            s.population = m
+                .residents_config
+                .clone()
+                .ok_or("Нет параметров активности")?;
+            return Ok(s);
+        }
+        Ok(Self {
+            population: m
+                .residents_config
+                .clone()
+                .ok_or("Задайте параметры дневной активности в данных проекта")?,
+            source: m.access.clone().ok_or("Нет параметров доступа")?,
+            work_capacity: m.resident_work_capacity.ok_or("Задайте ёмкость работы")?,
+            school_capacity: m
+                .resident_school_capacity
+                .ok_or("Задайте ёмкость обучения")?,
+            other_capacity: m
+                .resident_other_capacity
+                .ok_or("Задайте ёмкость иных целей")?,
+            service_extra_a: m.resident_service_extra_a.ok_or("Задайте сценарий A")?,
+            service_extra_b: m.resident_service_extra_b.ok_or("Задайте сценарий B")?,
+            target_b: m.resident_target_b.ok_or("Задайте цель B")?,
+            close_a: 0,
+            close_b: 0,
+        })
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Snapshot {
     schema: String,
@@ -62,7 +87,7 @@ struct Snapshot {
 fn assumed_capacity(basis: &str) -> sim::Provenance {
     provenance(
         "S3 · сценарное допущение (не замер)",
-        "представительный день, 2025",
+        "представительный день проекта",
         basis,
         true,
     )
@@ -141,91 +166,85 @@ fn candidate_destinations(
         items.push(destination(service.place.clone(), r::Purpose::Service, daily,
             "S0–S2 условная годовая ёмкость / 250 условных рабочих дней; фактические часы и слоты неизвестны"));
     }
-    for d in &input.places {
-        use planning::districts::Kind;
-        if !matches!(
-            d.kind,
-            Kind::Facility
-                | Kind::FacilityArea
-                | Kind::District
-                | Kind::LandCover
-                | Kind::HeritagePoint
-                | Kind::HeritageArea
-                | Kind::Park
-        ) {
-            continue;
-        }
-        let tag = |key| source_tag(d.source.as_ref(), key);
-        let amenity = tag("amenity").unwrap_or("");
-        let landuse = tag("landuse").unwrap_or("");
-        let edu = matches!(amenity, "school" | "college" | "university");
-        let work = edu
-            || tag("office").is_some()
-            || tag("shop").is_some()
-            || tag("industrial").is_some()
-            || matches!(landuse, "industrial" | "farmyard" | "quarry")
-            || matches!(
-                amenity,
-                "hospital"
-                    | "doctors"
-                    | "pharmacy"
-                    | "townhall"
-                    | "post_office"
-                    | "bank"
-                    | "cafe"
-                    | "marketplace"
-                    | "library"
-                    | "police"
-            );
-        let other = tag("shop").is_some()
-            || tag("leisure").is_some()
-            || tag("tourism").is_some()
-            || matches!(
-                amenity,
-                "cafe"
-                    | "library"
-                    | "community_centre"
-                    | "marketplace"
-                    | "place_of_worship"
-                    | "bank"
-                    | "post_office"
-            );
-        let basis="Геометрия/тег объекта OSM; центр-прокси, не подтверждение наличия работы, обучения, услуг или действующего расписания";
-        if edu {
-            items.push(destination(place(d,basis),r::Purpose::Education,s.school_capacity,"Условное число учащихся в день на тег образовательного объекта; возраст/ступень и фактический набор неизвестны"));
-        }
-        if work {
-            items.push(destination(
+    let model = input.project()?;
+    if model.infer_osm_destinations {
+        for d in &input.places {
+            use planning::districts::Kind;
+            if !matches!(
+                d.kind,
+                Kind::Facility
+                    | Kind::FacilityArea
+                    | Kind::District
+                    | Kind::LandCover
+                    | Kind::HeritagePoint
+                    | Kind::HeritageArea
+                    | Kind::Park
+            ) {
+                continue;
+            }
+            let tag = |key| source_tag(d.source.as_ref(), key);
+            let amenity = tag("amenity").unwrap_or("");
+            let landuse = tag("landuse").unwrap_or("");
+            let edu = matches!(amenity, "school" | "college" | "university");
+            let work = edu
+                || tag("office").is_some()
+                || tag("shop").is_some()
+                || tag("industrial").is_some()
+                || matches!(landuse, "industrial" | "farmyard" | "quarry")
+                || matches!(
+                    amenity,
+                    "hospital"
+                        | "doctors"
+                        | "pharmacy"
+                        | "townhall"
+                        | "post_office"
+                        | "bank"
+                        | "cafe"
+                        | "marketplace"
+                        | "library"
+                        | "police"
+                );
+            let other = tag("shop").is_some()
+                || tag("leisure").is_some()
+                || tag("tourism").is_some()
+                || matches!(
+                    amenity,
+                    "cafe"
+                        | "library"
+                        | "community_centre"
+                        | "marketplace"
+                        | "place_of_worship"
+                        | "bank"
+                        | "post_office"
+                );
+            let basis="Геометрия/тег объекта OSM; центр-прокси, не подтверждение наличия работы, обучения, услуг или действующего расписания";
+            if edu {
+                items.push(destination(place(d,basis),r::Purpose::Education,s.school_capacity,"Условное число учащихся в день на тег образовательного объекта; возраст/ступень и фактический набор неизвестны"));
+            }
+            if work {
+                items.push(destination(
                 place(d, basis),
                 r::Purpose::Work,
                 s.work_capacity,
                 "Условные рабочие места на отмеченный объект; не число рабочих мест по статистике",
             ));
-        }
-        if other {
-            items.push(destination(place(d,basis),r::Purpose::Other,s.other_capacity,"Условная дневная вместимость торговли/культуры/досуга, не наблюдаемая посещаемость"));
-        }
-    }
-    // Synthetic PUBLIC grid fixture only. Its provider is authored by fixture_input().
-    if input.places.iter().all(|d| {
-        d.source
-            .as_ref()
-            .is_some_and(|s| s.provider == "QA synthetic geometry / public row ID")
-    }) {
-        for o in &b.origins {
-            for (kind, slots) in [
-                (r::Purpose::Work, s.work_capacity),
-                (r::Purpose::Education, s.school_capacity),
-                (r::Purpose::Other, s.other_capacity),
-            ] {
-                items.push(destination(
-                    o.place.clone(),
-                    kind,
-                    slots,
-                    "QA синтетическая сетка — не реальный объект",
-                ));
+            }
+            if other {
+                items.push(destination(place(d,basis),r::Purpose::Other,s.other_capacity,"Условная дневная вместимость торговли/культуры/досуга, не наблюдаемая посещаемость"));
             }
         }
+    }
+    for x in &model.destinations {
+        let d = input
+            .places
+            .iter()
+            .find(|d| d.id == x.object_id)
+            .ok_or_else(|| format!("Нативный объект цели {} отсутствует", x.object_id))?;
+        let mut p = place(d, "Явная цель проекта");
+        p.provenance = x.provenance.clone();
+        let mut item = destination(p, x.purpose, x.daily_capacity, "Явная ёмкость проекта");
+        item.capacity_basis = x.provenance.clone();
+        items.push(item);
     }
     items.sort_by_key(|d| d.place.id);
     if items.windows(2).any(|x| x[0].place.id == x[1].place.id) {
@@ -364,9 +383,6 @@ fn run_timed(input: Input, s: Settings, timings: &mut [u128; 4]) -> Result<Snaps
     a.validate()?;
     b.validate()?;
     notes.push(BASIS.into());
-    notes.push("ВПН 2021: 22 121 житель, 10 369 муж., 11 752 жен. — исторические агрегаты, не совместное распределение. Пол не моделируется. https://rosstat.gov.ru/vpn/2020/Tom1_Chislennost_i_razmeshchenie_naseleniya ; CC BY 4.0 обработка https://doi.org/10.48612/tochno/settlements".into());
-    notes.push("Возраст, работа, домохозяйства, доля с авто, фактическое использование времени и ёмкость школ/работы не подтверждены на уровне района: https://73.rosstat.gov.ru/folder/65279. Синтетические роли/домохозяйства не реконструируют родство или реальные адреса; авто означает пассажиро-поездку, не число автомобилей/водителей (в т.ч. дети). Дневная частота услуг условная, не измеренные визиты. Доступные цели по выходным гипотетические, не реальные часы работы.".into());
-    notes.push("Для учёбы используются теги school/college/university (не kindergarten). 1981 школьник и 482 дошкольника — учреждения по состоянию 18.11.2025, не вместимость и не жительство. Места работы по OSM (включая площади и точки с возможным дублированием) — лишь кандидаты. Неизвестная/неотмеченная цель не дорисовывается.".into());
     notes.push("Сценарии A/B: новые дневные слоты услуг в выбранных целевых точках и полное условное закрытие выбранного коридора на этот день. Это не запуск событий, CAPEX/OPEX, расписания и бюджетов S0–S2; отдельные дневные эксперименты.".into());
     Ok(Snapshot {
         schema: "urbanthat-residents-s3/1".into(),
@@ -422,6 +438,7 @@ fn load(path: &Path) -> Result<Snapshot, String> {
 type Key = (u64, u64, u64);
 #[derive(Default)]
 pub(super) struct Panel {
+    model_key: Option<(u64, u64)>,
     settings: Settings,
     snapshot: Option<Snapshot>,
     key: Option<Key>,
@@ -496,14 +513,29 @@ impl Panel {
         self.poll(ui.ctx(), key);
         ui.heading("Жители и активность · S3");
         ui.small(BASIS);
-        if !plan.simulation_district() {
-            ui.colored_label(
-                Color32::LIGHT_RED,
-                "Откройте редактируемую модель Николаевского района.",
-            );
+        if !plan.simulation_configured() {
+            ui.colored_label(Color32::LIGHT_RED, "Заполните «Данные проекта».");
             return;
         }
-        ui.label("20 875 синтетических жителей • 59 официальных поселений • 2025 (сельские веса по ВПН-2021)");
+        let model = plan.simulation_inputs.as_ref().unwrap();
+        if let Err(e) = Settings::from_model(model) {
+            ui.colored_label(Color32::LIGHT_RED, e);
+            return;
+        }
+        ui.label(format!(
+            "{} · {} жителей (исходный контроль, активность условная)",
+            model.name,
+            model
+                .origins
+                .iter()
+                .map(|v| u64::from(v.residents))
+                .sum::<u64>()
+        ));
+        if self.model_key != Some((key.0, plan.simulation_stamp())) {
+            self.model_key = Some((key.0, plan.simulation_stamp()));
+            self.settings = Settings::from_model(model).unwrap();
+        }
+
         let smoke = std::env::args().any(|a| a == "--residents-ui-smoke");
         if smoke {
             ui.colored_label(
@@ -547,7 +579,7 @@ impl Panel {
                 field(ui,"Учащиеся / 1000",&mut self.settings.population.student_per_1000,0..=1000);
                 field(ui,"Группа с авто, %",&mut self.settings.source.car_percent,0..=100);
                 field(ui,"Ограниченная мобильность, %",&mut self.settings.source.limited_percent,0..=100);
-                ui.checkbox(&mut self.settings.source.swap_klin,"Альтернативная привязка двух Клинов");
+                ui.checkbox(&mut self.settings.source.alternative_population,"Альтернативное распределение населения");
             });
             ui.collapsing("Спрос, время и условная вместимость",|ui|{
                 field(ui,"Услуги / 1000 жителей за день",&mut self.settings.population.service_per_1000,0..=1000);
@@ -558,9 +590,9 @@ impl Panel {
                 field(ui,"Рабочих мест / объект",&mut self.settings.work_capacity,0..=10000);
                 field(ui,"Учащихся / объект",&mut self.settings.school_capacity,0..=10000);
                 field(ui,"Прочие посещения / объект",&mut self.settings.other_capacity,0..=10000);
-                field(ui,"ФАП, условных слотов/год",&mut self.settings.source.annual_fap_slots,0..=1000000);
-                field(ui,"Филиал ЦРБ, слотов/год",&mut self.settings.source.annual_branch_slots,0..=1000000);
-                field(ui,"ЦРБ, слотов/год",&mut self.settings.source.annual_hub_slots,0..=1000000);
+                field(ui,"Местная услуга, условных слотов/год",&mut self.settings.source.annual_local_slots,0..=1000000);
+                field(ui,"Филиал Главный узел, слотов/год",&mut self.settings.source.annual_branch_slots,0..=1000000);
+                field(ui,"Главный узел, слотов/год",&mut self.settings.source.annual_hub_slots,0..=1000000);
                 ui.small("Дневные медицинские слоты = годовые / 250 условных дней. Ни график работы, ни уровень спроса не измерены.");
             });
             ui.collapsing("Варианты A / B (этот день, одинаковый seed)",|ui|{
@@ -576,7 +608,7 @@ impl Panel {
                 if ui.button("Смоделировать день · Baseline / A / B").clicked(){
                     self.start(plan.residents_input(streets),key,self.settings.clone(),None);
                 }
-                if ui.button("Сбросить допущения").clicked(){self.settings=Settings::default();}
+                if ui.button("Сбросить допущения").clicked(){self.settings=Settings::from_model(model).unwrap();}
                 if ui.button("Открыть JSON и повторить").clicked(){
                     if let Some(path)=dialog(parent).add_filter("UrbanThat residents S3",&["json"]).pick_file(){
                         match load(&path).and_then(|s|Ok((sim::fingerprint(&s)?,s.settings))){
@@ -679,22 +711,32 @@ fn target_choice(
                 } else if second {
                     "Как A"
                 } else {
-                    "Канадей"
+                    "Цель проекта"
                 }),
         )
         .show_ui(ui, |ui| {
-            ui.selectable_value(value, 0, if second { "Как A" } else { "Канадей" });
+            ui.selectable_value(
+                value,
+                0,
+                if second {
+                    "Как A"
+                } else {
+                    "Цель проекта"
+                },
+            );
             ui.selectable_value(
                 value,
                 u64::MAX,
                 "Макс. вес без точки в перечне (не дефицит)",
             );
-            let ids: BTreeSet<_> = census().iter().map(|r| r.osm).collect();
+            let ids: BTreeSet<_> = plan
+                .simulation_inputs
+                .as_ref()
+                .into_iter()
+                .flat_map(|m| m.origins.iter().map(|r| r.object_id))
+                .collect();
             for d in plan.districts.iter().filter(|d| {
-                d.kind == planning::districts::Kind::SettlementPoint
-                    && source_tag(d.source.as_ref(), "osm_id")
-                        .and_then(|v| v.parse::<u64>().ok())
-                        .is_some_and(|x| ids.contains(&x))
+                d.kind == planning::districts::Kind::SettlementPoint && ids.contains(&d.id)
             }) {
                 ui.selectable_value(value, d.id, &d.name);
             }
@@ -1138,7 +1180,7 @@ fn draw_map(
 // Headless diagnostics use exactly the same adapter and solver as the native workspace.
 pub(super) fn check(input: Input) -> Result<serde_json::Value, String> {
     let t = std::time::Instant::now();
-    let settings = Settings::default();
+    let settings = Settings::from_model(input.project()?)?;
     let mut timings = [0; 4];
     let s = run_timed(input.clone(), settings.clone(), &mut timings)?;
     let solve_ms = t.elapsed().as_millis();
@@ -1213,6 +1255,8 @@ mod tests {
         let mut plan = Planning::default();
         let mut streets = StreetEditor::default();
         seed_smoke(&mut plan, &mut streets);
+        let base_s2 = plan.simulation_input(&streets).places.len();
+        let base_s3 = plan.residents_input(&streets).places.len();
         let s2 = plan.simulation_stamp();
         let before = plan.residents_stamp();
         let mut school = Feature::new(Kind::Facility, vec![Vec2::new(10., 20.)], "School".into());
@@ -1226,8 +1270,8 @@ mod tests {
         plan.districts.push(school);
         assert_eq!(s2, plan.simulation_stamp());
         assert_ne!(before, plan.residents_stamp());
-        assert_eq!(plan.simulation_input(&streets).places.len(), 59);
-        assert_eq!(plan.residents_input(&streets).places.len(), 60);
+        assert_eq!(plan.simulation_input(&streets).places.len(), base_s2);
+        assert_eq!(plan.residents_input(&streets).places.len(), base_s3 + 1);
         let updated = plan.residents_stamp();
         plan.districts.last_mut().unwrap().points[0].x += 100.;
         assert_ne!(updated, plan.residents_stamp());
@@ -1241,11 +1285,15 @@ mod tests {
             .attributes
             .insert("amenity".into(), "kindergarten".into());
         assert_ne!(changed, plan.residents_stamp());
-        assert_eq!(plan.residents_input(&streets).places.len(), 59);
+        assert_eq!(plan.residents_input(&streets).places.len(), base_s3);
     }
     #[test]
     fn snapshot_roundtrip_and_no_overwrite() {
-        let s = run(fixture_input(), Settings::default()).unwrap();
+        let s = run(
+            fixture_input(),
+            Settings::from_model(fixture_input().project().unwrap()).unwrap(),
+        )
+        .unwrap();
         let path = std::env::temp_dir().join(format!(
             "urbanthat_s3_{}_{}.json",
             std::process::id(),
@@ -1261,5 +1309,21 @@ mod tests {
         assert_eq!(s.baseline.people, s.a.people);
         assert_eq!(s.baseline.people, s.b.people);
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+impl Panel {
+    pub(super) fn save_to_model(&self, m: &mut ProjectInputs) {
+        m.residents_config = Some(self.settings.population.clone());
+        m.access = Some(self.settings.source.clone());
+        m.residents_settings = Some(self.settings.clone());
+    }
+}
+
+impl Settings {
+    pub(super) fn apply_common(&self, m: &mut ProjectInputs) {
+        m.residents_config = Some(self.population.clone());
+        m.access = Some(self.source.clone());
+        m.residents_settings = Some(self.clone());
     }
 }

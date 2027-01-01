@@ -15,6 +15,7 @@ struct ShuttleSettings {
     max_wait: u32,
     catchment: u32,
     shift: u32,
+    provenance: Option<sim::Provenance>,
 }
 impl Default for ShuttleSettings {
     fn default() -> Self {
@@ -28,6 +29,7 @@ impl Default for ShuttleSettings {
             max_wait: 90,
             catchment: 750,
             shift: 250,
+            provenance: None,
         }
     }
 }
@@ -59,7 +61,7 @@ impl Default for Variant {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-struct Settings {
+pub(crate) struct Settings {
     resident: residents::Settings,
     common: t::Config,
     a: Variant,
@@ -77,6 +79,39 @@ impl Default for Settings {
             a,
             b,
         }
+    }
+}
+impl Settings {
+    fn from_model(m: &ProjectInputs) -> Result<Self, String> {
+        if let Some(s) = &m.traffic_settings {
+            let mut s = s.clone();
+            s.resident = residents::Settings::from_model(m)?;
+            s.common = m.traffic_config.clone().ok_or("Нет транспортных условий")?;
+            for v in [&mut s.a, &mut s.b] {
+                v.shuttle.provenance = m.shuttle_provenance.clone();
+                if v.shuttle.stops == [0; 3] {
+                    v.shuttle.stops = m.shuttle_stops;
+                }
+            }
+            return Ok(s);
+        }
+        let mut s = Self::default();
+        s.resident = residents::Settings::from_model(m)?;
+        s.common = m
+            .traffic_config
+            .clone()
+            .ok_or("Задайте транспортные допущения проекта")?;
+        s.a.capacity_percent = m
+            .traffic_capacity_percent_a
+            .ok_or("Задайте транспортный сценарий A")?;
+        s.b.peak_percent = m
+            .traffic_peak_percent_b
+            .ok_or("Задайте транспортный сценарий B")?;
+        for v in [&mut s.a, &mut s.b] {
+            v.shuttle.stops = m.shuttle_stops;
+            v.shuttle.provenance = m.shuttle_provenance.clone();
+        }
+        Ok(s)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -190,36 +225,32 @@ fn branch(
     let mut transit = None;
     let mut shuttle_distinct_travelers = 0;
     if v.shuttle.enabled {
-        let names = ["Николаевка", "Крутец", "Канадей"];
-        let mut stops = vec![];
+        let mut stops = Vec::new();
         for (i, &id) in v.shuttle.stops.iter().enumerate() {
-            let origin = if id == 0 {
-                origins
-                    .iter()
-                    .find(|o| o.place.label.to_lowercase() == names[i].to_lowercase())
-            } else {
-                origins.iter().find(|o| o.place.id == id)
-            };
-            // Public synthetic fixture has generic labels for Kрутец; select its documented OSM source only.
-            let origin = origin.or_else(|| {
-                if id == 0 && i == 1 {
-                    origins
-                        .iter()
-                        .find(|o| o.place.provenance.source.ends_with("/node/1305073549"))
-                } else {
-                    None
-                }
-            });
-            stops.push(
-                origin
-                    .ok_or_else(|| {
-                        format!("Не задана остановка {}. Выберите центр поселения.", i + 1)
-                    })?
-                    .place
-                    .clone(),
-            );
+            let origin = origins
+                .iter()
+                .find(|o| o.place.id == id)
+                .ok_or_else(|| format!("Выберите нативную остановку {}", i + 1))?;
+            stops.push(origin.place.clone());
         }
-        let tc=t::transit::Config{seed,stops,first_departure_min:v.shuttle.first,last_departure_min:v.shuttle.last,headway_min:v.shuttle.headway,seats:v.shuttle.seats,max_wait_min:v.shuttle.max_wait,catchment_m:v.shuttle.catchment,shift_per_1000:v.shuttle.shift,connector_m:cfg.connector_m,horizon_min:cfg.horizon_minutes,provenance:provenance("https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000096 ; https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000132","извещения 2026; условный день S4","Маршрут 278 через Крутец послужил примером, не подтверждение расписания, остановок или работы. Независимый свободный S1 маршрут; условные отправления с обоих концов, без оборота парка",true)};
+        let tc = t::transit::Config {
+            seed,
+            stops,
+            first_departure_min: v.shuttle.first,
+            last_departure_min: v.shuttle.last,
+            headway_min: v.shuttle.headway,
+            seats: v.shuttle.seats,
+            max_wait_min: v.shuttle.max_wait,
+            catchment_m: v.shuttle.catchment,
+            shift_per_1000: v.shuttle.shift,
+            connector_m: cfg.connector_m,
+            horizon_min: cfg.horizon_minutes,
+            provenance: v
+                .shuttle
+                .provenance
+                .clone()
+                .ok_or("Задайте источник и условие шаттла в данных проекта")?,
+        };
         let tr = t::transit::run(graph, places, &demand, &tc, &closed)?;
         let selected: BTreeSet<_> = tr.selected_leg_indices.iter().copied().collect();
         shuttle_distinct_travelers = selected
@@ -316,8 +347,8 @@ fn run(input: Input, s: Settings) -> Result<Snapshot, String> {
         seed,
     )?;
     Ok(Snapshot{schema:"urbanthat-traffic-s4/2".into(),source_fingerprint:sim::fingerprint(&(&base,&places))?,demand_fingerprint:sim::fingerprint(&r)?,population:r.totals.residents,distinct_travelers:legs.iter().map(|t|t.person).collect::<BTreeSet<_>>().len()as u64,graph:base.graph,places,branches:[base_branch,a,b],settings:s,notes:vec![BASIS.into(),"Шаттл — независимое условное расписание по S1 без влияния очередей. Выбранные пассажирские плечи исключены из дорожного спроса, включая неудовлетворённые. Не добавляем автобусы в поток, не моделируем оборот парка.".into(),
-        "Вместимость — единая условная ставка на направленное ребро (не инвентаризация полос, не замер); допускается явное изменение на выбранном ребре. Скорость только снижается относительно S1, не превышая исходную условную скорость. Не учитываются внешние потоки М5, реальные часы пик, доля грузовых и фактический автотрафик.".into(),
-        "Официальные извещения 278 от 17.08 и 04.12.2026 подтверждают название направления, но не движение: https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000096 и https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000132. Данные о фактических поездках, посадках, расписании, вместимости и выполненных км неизвестны. Доля дорог, не соответствовавших требованиям по длине в 2022, 19% (https://ulgov.ru/pub/atts/page/_2022.pdf#page=14), не пропускная способность конкретных улиц.".into(),"Пик: масштаб смещения отправления от 08:00 и 17:00 в окнах 06–10 и 15–19. 75% — сжатие; 125% — расширение. Перенос взрослых с авто на велосипед — детерминированная доля по синтетическому ID, не оценка поведения.".into(),"S3 ранее неудовлетворённые и совпадающие якоря не являются физическими поездками S4.".into()]})
+        "Вместимость — единая условная ставка на направленное ребро (не инвентаризация полос, не замер); допускается явное изменение на выбранном ребре. Скорость только снижается относительно S1, не превышая исходную условную скорость. Не учитываются неизвестные внешние потоки, реальные часы пик, доля грузовых и фактический автотрафик.".into(),
+        "Пик: масштаб смещения отправления от 08:00 и 17:00 в окнах 06–10 и 15–19. 75% — сжатие; 125% — расширение. Перенос взрослых с авто на велосипед — детерминированная доля по синтетическому ID, не оценка поведения.".into(),"S3 ранее неудовлетворённые и совпадающие якоря не являются физическими поездками S4.".into()]})
 }
 const LIMIT: u64 = 512 * 1024 * 1024;
 fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -406,6 +437,7 @@ fn csv(s: &Snapshot) -> Vec<u8> {
 type Key = (u64, u64, u64);
 #[derive(Default)]
 pub(super) struct Panel {
+    model_key: Option<(u64, u64)>,
     settings: Settings,
     snapshot: Option<Snapshot>,
     key: Option<Key>,
@@ -494,12 +526,22 @@ impl Panel {
         self.poll(ui.ctx(), key);
         ui.heading("Транспорт · S4");
         ui.small(BASIS);
-        if !plan.simulation_district() {
-            ui.colored_label(
-                Color32::LIGHT_RED,
-                "Откройте редактируемую модель Николаевского района.",
-            );
+        if !plan.simulation_configured() {
+            ui.colored_label(Color32::LIGHT_RED, "Заполните «Данные проекта».");
             return;
+        }
+        let model = plan.simulation_inputs.as_ref().unwrap();
+        let defaults = match Settings::from_model(model) {
+            Ok(v) => v,
+            Err(e) => {
+                ui.colored_label(Color32::LIGHT_RED, e);
+                return;
+            }
+        };
+        let mk = (key.0, plan.residents_stamp());
+        if self.model_key != Some(mk) {
+            self.model_key = Some(mk);
+            self.settings = defaults.clone();
         }
         let smoke = super::traffic_smoke();
         let private = super::traffic_private();
@@ -521,16 +563,6 @@ impl Panel {
             {
                 let mut cfg = self.settings.clone();
                 cfg.b.shuttle.enabled = true;
-                if !private {
-                    for (i, name) in ["Николаевка", "QA settlement", "Канадей"]
-                        .iter()
-                        .enumerate()
-                    {
-                        if let Some(d) = plan.districts.iter().find(|d| d.name == *name) {
-                            cfg.b.shuttle.stops[i] = d.id;
-                        }
-                    }
-                }
 
                 self.start(plan.residents_input(streets), key, cfg, None);
             }
@@ -644,7 +676,7 @@ impl Panel {
                     );
                 }
                 if ui.button("Сбросить допущения").clicked() {
-                    self.settings = Settings::default();
+                    self.settings = defaults.clone();
                 }
                 if ui.button("Открыть снимок и повторить").clicked() {
                     if let Some(p) = dialog(parent).add_filter("S4 JSON", &["json"]).pick_file() {
@@ -1643,14 +1675,10 @@ fn variant_controls(
                             .iter()
                             .find(|d| d.id == v.shuttle.stops[i])
                             .map(|d| d.name.as_str())
-                            .unwrap_or(["Николаевка", "Крутец", "Канадей"][i]),
+                            .unwrap_or("Выберите остановку"),
                     )
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut v.shuttle.stops[i],
-                            0,
-                            ["Николаевка", "Крутец", "Канадей"][i],
-                        );
+                        ui.selectable_value(&mut v.shuttle.stops[i], 0, "Не выбрана");
                         for d in plan
                             .districts
                             .iter()
@@ -1707,28 +1735,9 @@ fn replay_diagnostic(s: &Snapshot, b: &Branch) -> serde_json::Value {
 }
 pub(super) fn check(input: Input) -> Result<serde_json::Value, String> {
     let start = std::time::Instant::now();
-    let mut settings = Settings::default();
-    // Exercise transit explicitly in QA with three real source anchors (or public grid proxies).
-    settings.b.shuttle.enabled = true;
-    let settlement = input
-        .places
-        .iter()
-        .filter(|d| d.kind == planning::districts::Kind::SettlementPoint)
-        .collect::<Vec<_>>();
-    for (i, name) in ["Николаевка", "Крутец", "Канадей"].iter().enumerate() {
-        settings.b.shuttle.stops[i] = settlement
-            .iter()
-            .find(|d| d.name.to_lowercase() == name.to_lowercase())
-            .or_else(|| {
-                if *name == "Крутец" {
-                    settlement.iter().find(|d| d.name == "QA settlement")
-                } else {
-                    None
-                }
-            })
-            .ok_or("QA: missing stop")?
-            .id;
-    }
+    let mut settings = Settings::from_model(input.project()?)?;
+    settings.b.shuttle.enabled = input.project()?.shuttle_provenance.is_some()
+        && settings.b.shuttle.stops.iter().all(|&x| x != 0);
     let s = run(input.clone(), settings.clone())?;
     let solve_ms = start.elapsed().as_millis();
     let fingerprint = sim::fingerprint(&s)?;
@@ -1915,8 +1924,13 @@ pub(super) fn capture_frames(
     use std::collections::HashMap;
     let start = std::time::Instant::now();
     std::fs::create_dir(out).map_err(|e| format!("Choose a new frame directory: {e}"))?;
-    let mut settings = Settings::default();
-    settings.b.shuttle.enabled = true;
+    let mut settings = Settings::from_model(
+        plan.simulation_inputs
+            .as_ref()
+            .ok_or("Нет данных проекта")?,
+    )?;
+    settings.b.shuttle.enabled =
+        settings.b.shuttle.provenance.is_some() && settings.b.shuttle.stops.iter().all(|&x| x != 0);
     settings.common.replay_units = 4000; // visual-only private capture sample cap
     let graph_input = plan.residents_input(streets);
     let s = run(graph_input, settings)?;
@@ -2206,4 +2220,12 @@ pub(super) fn capture_frames(
     Ok(
         serde_json::json!({"mode":"offscreen_native_egui_same_replay_draw","frames":frame_count,"fps":fps,"sim_seconds_per_frame":seconds_per_frame,"peak_tick":peak,"focus_active_units":n,"capture_replay_limit":s.settings.common.replay_units,"capture_replay_recorded":s.branches[2].road.replay.selected_units,"shuttle_view":shuttle_saved,"source_fingerprint":s.source_fingerprint,"demand_fingerprint":s.demand_fingerprint,"snapshot_fingerprint":sim::fingerprint(s)?,"elapsed_ms":start.elapsed().as_millis()}),
     )
+}
+
+impl Panel {
+    pub(super) fn save_to_model(&self, m: &mut ProjectInputs) {
+        m.traffic_config = Some(self.settings.common.clone());
+        self.settings.resident.apply_common(m);
+        m.traffic_settings = Some(self.settings.clone());
+    }
 }

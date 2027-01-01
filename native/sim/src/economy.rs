@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub const SCHEMA: &str = "urbanthat-economy-s5/1";
 pub const AGE_MAX: usize = 100;
 pub const SECTORS: [&str; 4] = ["Сельское хозяйство", "Производство", "Услуги", "Бюджетные и прочие"];
-pub const PRICE_YEAR: u32 = 2025;
+// Price year is project metadata, not a kernel constant.
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Basis {
@@ -53,7 +53,7 @@ impl Default for Config {
             monthly_nonlabor_rub_per_person: 8_000, monthly_housing_cost_rub: 8_000,
             consumption_share_per_1000: 800, local_consumption_share_per_1000: 600,
             housing_unit_capex_rub: 2_000_000,
-            provenance: Provenance {source:"S5 · редактируемое сценарное допущение".into(),vintage:"2025, условные постоянные цены".into(),basis:"Возрастные интенсивности, жильё, занятость, отраслевые места, доходы, расходы и инвестиции — модельные параметры, не фактические измерения.".into(),conditional:true},
+            provenance: Provenance {source:"S5 · редактируемое сценарное допущение".into(),vintage:"условные постоянные цены проекта".into(),basis:"Возрастные интенсивности, жильё, занятость, отраслевые места, доходы, расходы и инвестиции — модельные параметры, не фактические измерения.".into(),conditional:true},
         }
     }
 }

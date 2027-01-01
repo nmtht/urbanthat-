@@ -2,13 +2,7 @@
 # Run from any directory. Reuse an existing GIS environment if possible.
 set -euo pipefail
 native_dir="$(cd "$(dirname "$0")/.." && pwd)"
-job=editor
-if [[ "${1:-}" == --nikolaevka ]]; then
-    job=nikolaevka
-    shift
-else
-    cd "$native_dir"
-fi
+cd "$native_dir"
 prefix="$HOME/.urbanthat/urban-gis"
 check_python() {
     "$1" -c 'import numpy; from osgeo import ogr, gdal, osr' >/dev/null 2>&1
@@ -17,10 +11,7 @@ launch() {
     export URBANTHAT_PYTHON="$1"
     echo "GIS Python: $URBANTHAT_PYTHON"
     shift
-    if [[ "$job" == nikolaevka ]]; then
-        exec "$URBANTHAT_PYTHON" "$native_dir/tools/nikolaevka.py" "$@"
-    fi
-    exec cargo run --locked
+    exec cargo run --locked -- "$@"
 }
 for candidate in "${URBANTHAT_PYTHON:-}" "$prefix/bin/python" python3 "$HOME"/{miniforge3,miniconda3,anaconda3,.conda}/envs/urban-gis/bin/python /opt/{anaconda3,homebrew/Caskroom/miniforge/base}/envs/urban-gis/bin/python /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
     if [[ -n "$candidate" ]] && check_python "$candidate"; then

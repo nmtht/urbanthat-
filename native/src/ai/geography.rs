@@ -99,7 +99,7 @@ fn intent(question: &str) -> Option<Mode> {
         && (s.contains("osm")
             || s.contains("осм")
             || s.contains("openstreetmap")
-            || s.contains("николаевк"))
+)
     {
         return Some(Mode::Boundary);
     }
@@ -362,8 +362,12 @@ impl Actions {
             mode,
             ..Default::default()
         };
-        if q.to_lowercase().contains("николаевк") {
-            self.name = "Николаевка".into();
+        if mode==Mode::Boundary{
+            // Extract the user-specified name, never substitute a fixed locality.
+            let words=q.split_whitespace().collect::<Vec<_>>();
+            if let Some(i)=words.iter().position(|w|w.to_lowercase().starts_with("границ")){
+                self.name=words[i+1..].iter().copied().take_while(|w|!matches!(w.to_lowercase().trim_matches(|c:char|!c.is_alphanumeric()),"из"|"osm"|"осм"|"openstreetmap"|"данных")).collect::<Vec<_>>().join(" ").trim_matches(|c:char|c=='"'||c=='«'||c=='»'||c==',').to_owned();
+            }
         }
         true
     }
@@ -399,7 +403,7 @@ impl Actions {
         }
         if self.mode == Mode::Help {
             ui.label("«/анализ» — площади и пересечения, плотность по СП 42, парковки и радиусы. Проверка работает локально.");
-            ui.label("«Добавь границы Николаевки из OSM» — поиск, проверка и добавление контура в проект.");
+            ui.label("«Добавь границу <название места> из OSM» — поиск, проверка и добавление контура в проект.");
             ui.label("«Собери контекст территории» — улицы, остановки, парки и услуги рядом с центром карты.");
             ui.label("@ → Объекты или База знаний — выберите данные и попросите ИИ сравнить показатели, найти пробелы или подготовить пояснительную записку.");
             ui.small("Карта работает без ключа. Модель получает прикреплённые данные при отправке вопроса. «Загрузи слои OSM по границе» — здания, дороги, озеленение и вода.");
@@ -565,13 +569,13 @@ mod tests {
     #[test]
     fn area_command(){
         assert!(intent("Загрузи слои OSM по границе")==Some(Mode::Area));
-        assert!(intent("Добавь границы Николаевки из OSM данных")==Some(Mode::Boundary));
+        assert!(intent("Добавь границы Альдер из OSM данных")==Some(Mode::Boundary));
     }
     #[test]
     fn russian_commands() {
         let mut a = Actions::default();
-        assert!(a.route("Добавь границы Николаевки из OSM данных"));
-        assert_eq!(a.name, "Николаевка");
+        assert!(a.route("Добавь границы Альдер из OSM данных"));
+        assert_eq!(a.name, "Альдер");
         assert!(!a.route("Как добавить границы из OSM?"));
         assert!(a.route("Собери контекст территории") && a.mode == Mode::Context);
     }

@@ -13,12 +13,12 @@ const VERSION:u32=2;
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 struct ProjectData{#[serde(default)] rings:Vec<RingRecord>,#[serde(default)] albums:crate::publishing::Library,#[serde(default)] views:crate::views::Book,#[serde(default)] link:crate::territory::Link,#[serde(default)] terrain:TerrainProject,#[serde(default)] junction_edits:Vec<JunctionEdit>,version:u32,streets:Vec<Street>,planning:PlanningData,environment:Environment,origin:Option<[f64;2]>,hour:f32,night_gain:f32,quality:u8,default_profile:Profile}
 impl ProjectData{
-    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut planning=plan.snapshot();planning.retain_phases(&streets.streets);Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:VERSION,streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
+    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut planning=plan.snapshot();planning.retain_phases(&streets.streets);Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
     fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);streets.rings=self.rings;streets.junction_edits=self.junction_edits;plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.albums=self.albums;import.views=self.views;import.link=self.link;import.origin=self.origin;import.terrain=self.terrain;import.terrain_revision=import.terrain_revision.wrapping_add(1);streets.dirty=true;plan.dirty=true;}
     fn decode(bytes:&[u8])->Result<Self,String>{
         let mut d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
         if d.version==1 { d.version=VERSION; } // v1 optional fields use serde defaults.
-        if d.version!=VERSION{return Err(format!("Версия проекта {} не поддерживается",d.version))}
+        if d.version!=VERSION&&d.version!=3{return Err(format!("Версия проекта {} не поддерживается",d.version))}
         if !d.terrain.valid()||d.quality>2||d.environment.season>3||d.environment.weather>3||!d.hour.is_finite()||!d.default_profile.valid()||d.streets.iter().any(|s|s.points.len()<2||s.points.iter().any(|p|!p.is_finite())||!s.profile.valid()||s.source.as_ref().is_some_and(|x|!x.valid())){return Err("Ошибка настроек или геометрии улиц".into())}
         let mut junction_ids = std::collections::BTreeSet::new();
         if d.junction_edits.iter().any(|edit| !edit.valid() || !junction_ids.insert(edit.id)) {
@@ -798,3 +798,37 @@ pub(crate) fn capture_calibration_frame(path:&Path,out:&Path)->Result<serde_json
     if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}
     Ok(serde_json::json!({"source_unchanged":true,"mode":"offscreen_native_egui","traffic_evaluated":false}))
 }
+
+
+pub(crate) fn seed_simulation_fixture(plan:&mut Planning,streets:&mut StreetEditor)->Result<(),String>{
+    let data=ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune.urbanthat"))?;
+    let(mut env,mut import)=(Environment::default(),ImportState::default());data.apply(streets,plan,&mut env,&mut import);Ok(())
+}
+
+/// Exercises real native project capture, history, recalculation, storage and loader.
+/// User source is read-only; edits are applied only to an independent in-memory copy.
+pub(crate) fn check_simulation_input_persistence(path:Option<&Path>)->Result<serde_json::Value,String>{
+    let source_sha=path.map(|p|std::fs::read(p).map(|b|md5::compute(b))).transpose().map_err(|e|e.to_string())?;
+    let d=if let Some(p)=path{storage::load(p)?.0}else{ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune.urbanthat"))?};
+    let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());d.apply(&mut streets,&mut plan,&mut env,&mut import);
+    let orig=plan.simulation_inputs.clone().ok_or("Нет входных данных проекта")?;
+    let before=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+    let initial=crate::simulation::check(plan.simulation_input(&streets),false)?;
+    let m=plan.simulation_inputs.as_mut().ok_or("Нет входных данных")?;let o=m.origins.first_mut().ok_or("Нет населения")?;o.residents=o.residents.checked_add(1).ok_or("overflow")?;if let Some(x)=&mut o.alternative_residents{*x=x.checked_add(1).ok_or("overflow")?;}if let Some(b)=&mut m.economy_basis{b.population=b.population.checked_add(1).ok_or("overflow")?;}
+    let edited=m.clone();m.validate_storage()?;
+    let changed=crate::simulation::check(plan.simulation_input(&streets),false)?;
+    if changed["population"].as_u64()!=initial["population"].as_u64().map(|n|n+1)||changed["baseline_fingerprint"]==initial["baseline_fingerprint"]{return Err("Изменение населения не повлияло на расчёт".into())}
+    let after=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+    let(mut a,mut b):(serde_json::Value,serde_json::Value)=(serde_json::from_slice(&before).map_err(|e|e.to_string())?,serde_json::from_slice(&after).map_err(|e|e.to_string())?);
+    a["planning"].as_object_mut().unwrap().remove("simulation");b["planning"].as_object_mut().unwrap().remove("simulation");if a!=b{return Err("Обновление входов затронуло геометрию или этапы".into())}
+    let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());let change=session.undo.back().ok_or("История не записала входы")?;let undone=change.apply(&after,false)?;let redone=change.apply(&undone,true)?;
+    if undone!=before||redone!=after{return Err("Undo/Redo входных данных".into())}
+    ProjectData::decode(&undone)?.apply(&mut streets,&mut plan,&mut env,&mut import);if plan.simulation_inputs!=Some(orig){return Err("Undo не восстановил данные".into())}
+    let folder=std::env::temp_dir().join(format!("urbanthat-inputs-{}",new_id()));std::fs::create_dir(&folder).map_err(|e|e.to_string())?;let p=folder.join("edited.urbanthat");let reopen=(||{storage::save(&p,&redone,false)?;storage::load(&p)})();let _=std::fs::remove_dir_all(folder);let(d,_)=reopen?;
+    if d.version!=3{return Err("Сохранённый проект с данными не v3".into())}d.apply(&mut streets,&mut plan,&mut env,&mut import);if plan.simulation_inputs!=Some(edited){return Err("Открытие не восстановило данные".into())}
+    let legacy=ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune-legacy.urbanthat"))?;legacy.apply(&mut streets,&mut plan,&mut env,&mut import);if plan.simulation_inputs.is_some()||crate::simulation::check(plan.simulation_input(&streets),false).is_ok(){return Err("Legacy проект получил неявные входные данные".into())}
+    let dangling=ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune-dangling.urbanthat"))?;dangling.apply(&mut streets,&mut plan,&mut env,&mut import);let dangling_error=crate::simulation::check(plan.simulation_input(&streets),false).err().ok_or("Висящая ссылка не остановила расчёт")?;
+    if let Some(p)=path{if Some(md5::compute(std::fs::read(p).map_err(|e|e.to_string())?))!=source_sha{return Err("Исходный проект изменён".into())}}
+    Ok(serde_json::json!({"simulation_input_persistence":true,"undo_redo":true,"save_reopen":true,"version":3,"legacy_v2_missing_guard":true,"dangling_reference_guard":dangling_error,"geometry_and_phases_unchanged":true,"population_before":initial["population"],"population_after":changed["population"],"baseline_before":initial["baseline_fingerprint"],"baseline_after":changed["baseline_fingerprint"],"source_unchanged":true}))
+}
+#[test]fn simulation_project_inputs_native_recompute_and_history(){assert!(check_simulation_input_persistence(None).is_ok());}

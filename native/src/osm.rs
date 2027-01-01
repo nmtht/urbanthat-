@@ -185,7 +185,7 @@ fn sizes([w, s, e, n]: [f64; 4]) -> [f64; 2] {
     ]
 }
 // Approximate 4 × 4 km extent centred on GeoNames 521966.
-const PILOT: &str = "47.1815, 53.1129, 47.2415, 53.1489";
+#[cfg(test)] const PILOT: &str = "11.98, 44.98, 12.02, 45.02";
 
 fn new_package(stem: &str) -> String {
     let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
@@ -342,19 +342,6 @@ impl Wizard {
                 self.area = None;
                 self.manual.clear()
             }
-        }
-        if ui.button("Пример · Николаевка, Ульяновская область · 4 км").clicked() {
-            self.manual = PILOT.into();
-            self.site_map = true;
-            self.offline = false;
-            self.area = None;
-            self.query.clear();
-            self.results.clear();
-            self.selected = Some([
-                true, true, false, false, true, false, false, false, false, false,
-            ]);
-            self.path = new_package("Николаевка");
-            self.status.clear();
         }
         ui.small("Или запад, юг, восток, север · WGS 84");
         let mut paste = false;

@@ -54,7 +54,7 @@ pub struct Provenance {
     pub conditional: bool,
 }
 impl Provenance {
-    fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         !self.source.trim().is_empty()
             && !self.vintage.trim().is_empty()
             && !self.basis.trim().is_empty()
