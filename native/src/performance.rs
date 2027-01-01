@@ -13,6 +13,62 @@ static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_US: AtomicU64 = AtomicU64::new(0);
 static WORKER_US: AtomicU64 = AtomicU64::new(0);
 static WORKER_COUNT: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_PRUNE_US: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_DATA_US: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_DISPATCH_US: AtomicU64 = AtomicU64::new(0);
+static WORKSPACE_US: AtomicU64 = AtomicU64::new(0);
+static MAP_US: AtomicU64 = AtomicU64::new(0);
+static DISTRICT_US: AtomicU64 = AtomicU64::new(0);
+static LAST_FRAME_CPU: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+pub(crate) fn snapshot_breakdown(
+    prune: std::time::Duration,
+    data: std::time::Duration,
+    dispatch: std::time::Duration,
+) {
+    CAPTURE_PRUNE_US.store(prune.as_micros() as u64, Relaxed);
+    CAPTURE_DATA_US.store(data.as_micros() as u64, Relaxed);
+    CAPTURE_DISPATCH_US.store(dispatch.as_micros() as u64, Relaxed);
+}
+/// Scope wall-clock timings on the interactive thread. They do not claim
+/// independent CPU time or measure egui's later tessellation/GPU rendering.
+pub(crate) struct UiTimer {
+    start: Instant,
+    counter: &'static AtomicU64,
+}
+impl Drop for UiTimer {
+    fn drop(&mut self) {
+        self.counter
+            .fetch_add(self.start.elapsed().as_micros() as u64, Relaxed);
+    }
+}
+fn timer(counter: &'static AtomicU64) -> UiTimer {
+    UiTimer {
+        start: Instant::now(),
+        counter,
+    }
+}
+pub(crate) fn workspace_timer() -> UiTimer {
+    timer(&WORKSPACE_US)
+}
+pub(crate) fn map_timer() -> UiTimer {
+    timer(&MAP_US)
+}
+pub(crate) fn district_timer() -> UiTimer {
+    timer(&DISTRICT_US)
+}
+pub(crate) fn take_frame_cpu() -> [f64; 3] {
+    let values = [&WORKSPACE_US, &MAP_US, &DISTRICT_US].map(|c| c.swap(0, Relaxed));
+    for (slot, value) in LAST_FRAME_CPU.iter().zip(values) {
+        slot.store(value, Relaxed);
+    }
+    values.map(|v| v as f64 / 1000.)
+}
+
+fn last_frame_cpu() -> [f64; 3] {
+    LAST_FRAME_CPU
+        .each_ref()
+        .map(|v| v.load(Relaxed) as f64 / 1000.)
+}
 pub fn snapshot_capture(start: Instant) {
     SNAPSHOTS.fetch_add(1, Relaxed);
     CAPTURE_US.store(start.elapsed().as_micros() as u64, Relaxed);
@@ -34,7 +90,7 @@ pub(crate) fn counts() -> [u64; 4] {
     ]
 }
 pub(crate) fn counters() -> serde_json::Value {
-    serde_json::json!({"model_rebuilds":MODEL_REBUILDS.load(Relaxed),"visual_rebuilds":VISUAL_REBUILDS.load(Relaxed),"history_captures":SNAPSHOTS.load(Relaxed),"history_workers_completed":WORKER_COUNT.load(Relaxed),"last_plan_ms":REBUILD.load(Relaxed) as f64/1000.,"last_visual_ms":VISUAL_US.load(Relaxed) as f64/1000.,"last_history_clone_ms":CAPTURE_US.load(Relaxed) as f64/1000.,"last_history_worker_ms":WORKER_US.load(Relaxed) as f64/1000.,"buildings":COUNT.load(Relaxed),"tile_queue":QUEUE.load(Relaxed),"process_cpu_single_core_percent":CPU.load(Relaxed) as f64/10.,"rss_mib":RSS.load(Relaxed) as f64/1024.})
+    serde_json::json!({"model_rebuilds":MODEL_REBUILDS.load(Relaxed),"visual_rebuilds":VISUAL_REBUILDS.load(Relaxed),"history_captures":SNAPSHOTS.load(Relaxed),"history_workers_completed":WORKER_COUNT.load(Relaxed),"last_plan_ms":REBUILD.load(Relaxed) as f64/1000.,"last_visual_ms":VISUAL_US.load(Relaxed) as f64/1000.,"last_history_clone_ms":CAPTURE_US.load(Relaxed) as f64/1000.,"last_history_live_prune_ms":CAPTURE_PRUNE_US.load(Relaxed) as f64/1000.,"last_history_capture_data_ms":CAPTURE_DATA_US.load(Relaxed) as f64/1000.,"last_history_dispatch_ms":CAPTURE_DISPATCH_US.load(Relaxed) as f64/1000.,"last_history_worker_ms":WORKER_US.load(Relaxed) as f64/1000.,"buildings":COUNT.load(Relaxed),"tile_queue":QUEUE.load(Relaxed),"process_cpu_single_core_percent":CPU.load(Relaxed) as f64/10.,"rss_mib":RSS.load(Relaxed) as f64/1024.})
 }
 pub(crate) fn percentiles(samples: &[f64]) -> serde_json::Value {
     if samples.is_empty() {
@@ -96,17 +152,19 @@ pub fn panel(ui: &mut bevy_egui::egui::Ui, frames: &std::collections::VecDeque<f
     static START: std::sync::Once = std::sync::Once::new();
     OPEN.store(2, Relaxed);
     START.call_once(|| {
-        std::thread::spawn(|| loop {
-            if OPEN
-                .fetch_update(Relaxed, Relaxed, |x| x.checked_sub(1))
-                .is_ok()
-            {
-                if let Some((cpu, rss)) = sample() {
-                    CPU.store((cpu * 10.) as u64, Relaxed);
-                    RSS.store(rss, Relaxed);
+        std::thread::spawn(|| {
+            loop {
+                if OPEN
+                    .fetch_update(Relaxed, Relaxed, |x| x.checked_sub(1))
+                    .is_ok()
+                {
+                    if let Some((cpu, rss)) = sample() {
+                        CPU.store((cpu * 10.) as u64, Relaxed);
+                        RSS.store(rss, Relaxed);
+                    }
                 }
+                std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            std::thread::sleep(std::time::Duration::from_secs(2));
         });
     });
 }
@@ -198,6 +256,7 @@ pub(crate) struct UiRun {
     frame: usize,
     last: Option<Instant>,
     samples: Vec<f64>,
+    scopes: [Vec<f64>; 4],
     baseline: [u64; 4],
     results: Vec<serde_json::Value>,
     home: Option<(Vec3, f32)>,
@@ -226,6 +285,7 @@ impl UiRun {
             frame: 0,
             last: None,
             samples: vec![],
+            scopes: std::array::from_fn(|_| Vec::with_capacity(120)),
             baseline: counts(),
             results: vec![],
             home: None,
@@ -275,6 +335,9 @@ pub(crate) fn ui_benchmark(
         orbit.top = scale == Scale::Plan;
         plan.wiki_ui.open = false;
         run.samples.clear();
+        for v in &mut run.scopes {
+            v.clear();
+        }
         run.last = None;
         if stage == 5 {
             if let Some(b) = plan.wiki.clone() {
@@ -294,8 +357,16 @@ pub(crate) fn ui_benchmark(
     }
     if run.frame > WARM {
         if let Some(last) = run.last.replace(now) {
-            run.samples
-                .push(now.duration_since(last).as_secs_f64() * 1000.);
+            let wall = now.duration_since(last).as_secs_f64() * 1000.;
+            let [workspace, map, district] = last_frame_cpu();
+            run.samples.push(wall);
+            for (samples, value) in
+                run.scopes
+                    .iter_mut()
+                    .zip([workspace, map, district, (wall - workspace).max(0.)])
+            {
+                samples.push(value);
+            }
         }
     }
     if stage == 5 && run.frame == WARM + 1 {
@@ -358,7 +429,7 @@ pub(crate) fn ui_benchmark(
         "district_3d_pan",
         "wiki_note_edit_undo",
     ];
-    let result = serde_json::json!({"mode":names[stage],"frame_wall":percentiles(&run.samples[..N]),"model_rebuild_delta":current[0].saturating_sub(run.baseline[0]),"visual_rebuild_delta":current[1].saturating_sub(run.baseline[1]),"snapshot_delta":current[2].saturating_sub(run.baseline[2]),"worker_completed_delta":current[3].saturating_sub(run.baseline[3]),"district_draw":atlas.district_cache.stats,"tile_queue":QUEUE.load(Relaxed)});
+    let result = serde_json::json!({"mode":names[stage],"frame_wall":percentiles(&run.samples[..N]),"scope_wall_ms":{"workspace":percentiles(&run.scopes[0][..N]),"map_painter":percentiles(&run.scopes[1][..N]),"district_painter":percentiles(&run.scopes[2][..N]),"outside_workspace":percentiles(&run.scopes[3][..N])},"model_rebuild_delta":current[0].saturating_sub(run.baseline[0]),"visual_rebuild_delta":current[1].saturating_sub(run.baseline[1]),"snapshot_delta":current[2].saturating_sub(run.baseline[2]),"worker_completed_delta":current[3].saturating_sub(run.baseline[3]),"district_draw":atlas.district_cache.stats,"tile_queue":QUEUE.load(Relaxed)});
     run.results.push(result);
     run.stage += 1;
     run.frame = 0;
@@ -367,7 +438,7 @@ pub(crate) fn ui_benchmark(
             .source
             .as_ref()
             .is_none_or(|(p, sha)| std::fs::read(p).ok().map(md5::compute).as_ref() == Some(sha));
-        let report = serde_json::json!({"schema":"urbanthat-ui-performance/1","profile":if cfg!(debug_assertions){"dev-unoptimized"}else{"optimized"},"source_unchanged":unchanged,"resolution":[1440,900],"quality":streets.quality,"roads":streets.streets.len(),"district_features":plan.districts.len(),"cases":run.results,"wiki_history_ready_ms":run.edit_ready_ms,"wiki_undo_model_ready_ms":run.undo_ready_ms,"counters":counters(),"gpu_timing":null,"note":"Native actual application frame wall intervals, GPU-only time unavailable; CI may use software Vulkan. Edit/undo latencies stop when model/history is ready, not physical display."});
+        let report = serde_json::json!({"schema":"urbanthat-ui-performance/2","source_revision":option_env!("UT_SOURCE_REVISION").unwrap_or("local"),"profile":if cfg!(debug_assertions){"dev-unoptimized"}else{"optimized"},"source_unchanged":unchanged,"resolution":[1440,900],"quality":streets.quality,"roads":streets.streets.len(),"district_features":plan.districts.len(),"cases":run.results,"wiki_history_ready_ms":run.edit_ready_ms,"wiki_undo_model_ready_ms":run.undo_ready_ms,"counters":counters(),"gpu_timing":null,"note":"Native actual application frame wall intervals, GPU-only time unavailable; CI may use software Vulkan. Edit/undo latencies stop when model/history is ready, not physical display."});
         let result = (|| {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new()

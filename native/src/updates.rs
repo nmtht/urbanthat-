@@ -17,10 +17,11 @@ fn experimental()->bool{option_env!("UT_EXPERIMENTAL")==Some("1")}
 fn version()->u64{option_env!("UT_BUILD").unwrap_or("0").parse().unwrap_or(0)}
 pub fn label()->String{
     let n=version();
-    format!("v{} · {} · {}",env!("CARGO_PKG_VERSION"),if experimental(){"experimental"}else{BRANCH},if n==0{"локальная".into()}else{format!("сборка №{n}")})
+    let build=if n==0{if experimental(){option_env!("UT_SOURCE_REVISION").and_then(|s|s.get(..8)).unwrap_or("локальная").to_owned()}else{"локальная".into()}}else{format!("сборка №{n}")};
+    format!("v{} · {} · {}",env!("CARGO_PKG_VERSION"),if experimental(){"experimental"}else{BRANCH},build)
 }
 pub(crate) fn build_info()->Value{
-    serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"build":version(),"channel":if experimental(){"experimental"}else{BRANCH},"release":!cfg!(debug_assertions)&&!experimental(),"auto_update":can_update(),"optimized":!cfg!(debug_assertions)})
+    serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"build":version(),"channel":if experimental(){"experimental"}else{BRANCH},"release":!cfg!(debug_assertions)&&!experimental(),"auto_update":can_update(),"optimized":!cfg!(debug_assertions),"source_revision":option_env!("UT_SOURCE_REVISION").unwrap_or("local")})
 }
 fn supported()->bool{cfg!(any(all(target_os="macos",target_arch="aarch64"),all(target_os="windows",target_arch="x86_64")))}
 fn can_update()->bool{supported()&&version()>LEGACY_FLOOR&&!cfg!(debug_assertions)&&!experimental()}

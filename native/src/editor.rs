@@ -312,41 +312,55 @@ pub(crate) fn configure_workspace_fonts(ctx: &egui::Context) {
 }
 
 #[derive(Default)]
+struct FrameMeasurement{
+    frames:Vec<f64>,
+    // workspace includes map, which includes district; following samples
+    // are explicit nested-scope wall times, not additive CPU/GPU timings.
+    workspace:Vec<f64>,map:Vec<f64>,district:Vec<f64>,unattributed:Vec<f64>,
+    base:[u64;4],
+}
+impl FrameMeasurement{
+    fn new()->Self{Self{frames:Vec::with_capacity(120),workspace:vec![],map:vec![],district:vec![],unattributed:vec![],base:crate::performance::counts()}}
+    fn push(&mut self,wall:f64,cpu:[f64;3]){if self.frames.len()<120{
+        self.frames.push(wall);self.workspace.push(cpu[0]);self.map.push(cpu[1]);self.district.push(cpu[2]);self.unattributed.push((wall-cpu[0]).max(0.));
+    }}
+}
+#[derive(Default)]
 pub struct Performance {
     open: bool,
     previous: Option<std::time::Instant>,
     pending: Option<std::time::Instant>,
     switch_ms: f32,
     frames: std::collections::VecDeque<f32>,
-    measurement:Option<(Vec<f64>,[u64;4])>,
+    measurement:Option<FrameMeasurement>,
     last_measurement:Option<serde_json::Value>,
     interval_mode:String,
 }
 impl Performance {
     fn tick(&mut self) {
-        let now = std::time::Instant::now();
+        let now = std::time::Instant::now();let cpu=crate::performance::take_frame_cpu();
         if let Some(start) = self.pending.take() {
             self.switch_ms = now.duration_since(start).as_secs_f32() * 1000.;
         }
         if let Some(last) = self.previous.replace(now) {
             if self.frames.len() == 120 { self.frames.pop_front(); }
-            let ms=now.duration_since(last).as_secs_f64()*1000.;self.frames.push_back(ms as f32);if let Some((v,_))=&mut self.measurement{if v.len()<120{v.push(ms);}}
+            let ms=now.duration_since(last).as_secs_f64()*1000.;self.frames.push_back(ms as f32);if let Some(v)=&mut self.measurement{v.push(ms,cpu);}
         }
     }
 
-    fn show(&mut self, ctx: &egui::Context,atlas:&Atlas,streets:&StreetEditor,plan:&Planning) {
+    fn show(&mut self, ctx: &egui::Context,atlas:&Atlas,streets:&StreetEditor,plan:&Planning,orbit:&Orbit) {
         if !self.open || self.frames.is_empty() {return}
         let mean = self.frames.iter().sum::<f32>() / self.frames.len() as f32;
         let worst = self.frames.iter().copied().fold(0.,f32::max);
-        if self.measurement.as_ref().is_some_and(|(v,_)|v.len()>=120){let(v,base)=self.measurement.take().unwrap();let now=crate::performance::counts();self.last_measurement=Some(serde_json::json!({"profile":if cfg!(debug_assertions){"debug"}else{"optimized"},"mode":self.interval_mode,"mode_end":format!("{:?} / {}",atlas.scale,atlas.desk.title()),"frame_wall":crate::performance::percentiles(&v),"event_to_next_frame_ms":self.switch_ms,"viewport":[ctx.screen_rect().width(),ctx.screen_rect().height()],"quality":streets.quality,"native_roads":streets.streets.len(),"native_territorial_objects":plan.districts.len(),"rebuild_model_delta":now[0].saturating_sub(base[0]),"rebuild_visual_delta":now[1].saturating_sub(base[1]),"snapshot_delta":now[2].saturating_sub(base[2]),"worker_delta":now[3].saturating_sub(base[3]),"counters":crate::performance::counters(),"district_draw":atlas.district_cache.stats,"note":"Actual application frame wall time, not GPU-only; process CPU uses single-core equivalent. Event-to-next frame is not measured input-to-display."}));}
+        if self.measurement.as_ref().is_some_and(|v|v.frames.len()>=120){let v=self.measurement.take().unwrap();let base=v.base;let now=crate::performance::counts();self.last_measurement=Some(serde_json::json!({"schema":"urbanthat-ui-performance/2","source_revision":option_env!("UT_SOURCE_REVISION").unwrap_or("local"),"profile":if cfg!(debug_assertions){"debug"}else{"optimized"},"mode":self.interval_mode,"mode_end":format!("{:?} / {}",atlas.scale,atlas.desk.title()),"frame_wall":crate::performance::percentiles(&v.frames),"scope_wall_ms":{"workspace":crate::performance::percentiles(&v.workspace),"map_painter":crate::performance::percentiles(&v.map),"district_painter":crate::performance::percentiles(&v.district),"outside_workspace":crate::performance::percentiles(&v.unattributed)},"view":{"distance_m":orbit.distance,"top":orbit.top,"pixels_per_point":ctx.pixels_per_point()} ,"event_to_next_frame_ms":self.switch_ms,"viewport":[ctx.screen_rect().width(),ctx.screen_rect().height()],"quality":streets.quality,"native_roads":streets.streets.len(),"native_territorial_objects":plan.districts.len(),"rebuild_model_delta":now[0].saturating_sub(base[0]),"rebuild_visual_delta":now[1].saturating_sub(base[1]),"snapshot_delta":now[2].saturating_sub(base[2]),"worker_delta":now[3].saturating_sub(base[3]),"counters":crate::performance::counters(),"district_draw":atlas.district_cache.stats,"note":"Actual application frame wall time, not GPU-only; process CPU uses single-core equivalent. Event-to-next frame is not measured input-to-display. Scope times are nested wall times; outside workspace includes egui tessellation, engine/render scheduling and OS, not GPU-only time."}));}
         egui::Window::new("Производительность").open(&mut self.open).resizable(false).show(ctx,|ui|{
             ui.monospace(format!("{:.1} кадр/с · {:.1} мс/кадр",1000./mean,mean));
             ui.small(format!("Пик за {} кадров · {:.1} мс",self.frames.len(),worst));
             crate::performance::panel(ui,&self.frames);
             if self.switch_ms > 0. {ui.label(format!("Переключение области → следующий кадр · {:.1} мс",self.switch_ms));}
             ui.small("Замер 120 фактических кадров. Для отдельного теста оставьте сцену в покое, перемещайтесь или редактируйте.");
-            if ui.button("Начать замер 120 кадров").clicked(){self.measurement=Some((Vec::with_capacity(120),crate::performance::counts()));self.interval_mode=format!("{:?} / {}",atlas.scale,atlas.desk.title());self.last_measurement=None;}
-            if let Some((v,_))=&self.measurement{ui.label(format!("Замер: {}/120",v.len()));}
+            if ui.button("Начать замер 120 кадров").clicked(){self.measurement=Some(FrameMeasurement::new());self.interval_mode=format!("{:?} / {}",atlas.scale,atlas.desk.title());self.last_measurement=None;}
+            if let Some(v)=&self.measurement{ui.label(format!("Замер: {}/120",v.frames.len()));}
             if let Some(report)=&self.last_measurement{if ui.button("Копировать JSON замера").clicked(){ui.ctx().copy_text(serde_json::to_string_pretty(report).unwrap_or_default());}}
 
         });
@@ -356,7 +370,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     // NonSend WinitWindows keeps native dialogs on the main thread (NSOpenPanel).
     let parent=primary.get_single().ok().and_then(|entity|windows.get_window(entity)).map(|window|&**window);
     let ctx=contexts.ctx_mut();
-    perf.tick();
+    perf.tick();let _workspace_timer=crate::performance::workspace_timer();
     if project.replay_busy(){
         streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
         egui::Window::new("История проекта").collapsible(false).resizable(false).show(ctx,|ui|{ui.spinner();ui.label("Подготовка отмены или повтора…");});
@@ -883,7 +897,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     updater.tick(ctx);
     ai.show(ctx, &mut ai_paste);
-    perf.show(ctx,&atlas,&streets,&plan);
+    perf.show(ctx,&atlas,&streets,&plan,&orbit);
     appearance.show(ctx);
     if ui_event&&(ctx.wants_keyboard_input()||ctx.is_pointer_over_area()){project.model_event();}
     streets.ui_blocked=plan.wiki_ui.consume_pick||atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();

@@ -111,10 +111,10 @@ impl ProjectSession {
     }
     pub(super) fn record_prepared(&mut self, change: Change) {
         self.redo.clear();
-        self.undo.push_back(change);
+        self.undo.push_back(std::sync::Arc::new(change));
         while self.undo.len() > 200
             || (self.undo.len() > 1
-                && self.undo.iter().map(Change::size).sum::<usize>() > MAX_BYTES)
+                && self.undo.iter().map(|c| c.size()).sum::<usize>() > MAX_BYTES)
         {
             self.undo.pop_front();
         }
@@ -133,6 +133,7 @@ impl ProjectSession {
             return Ok(false);
         };
         let old = self.current.as_ref().ok_or("Проект отсутствует")?.clone();
+        let saved = self.saved.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let result = (|| {
@@ -146,10 +147,12 @@ impl ProjectSession {
                 } else {
                     ReplayData::Full(Box::new(data))
                 };
+                let dirty = saved.as_deref() != Some(&bytes);
                 Ok(ReplayResult {
                     data,
                     bytes,
                     forward,
+                    dirty,
                 })
             })();
             let _ = tx.send(result);
@@ -182,8 +185,8 @@ impl ProjectSession {
             self.redo
                 .push(self.undo.pop_back().ok_or("История изменилась")?);
         }
-        self.current = Some(std::mem::take(&mut result.bytes));
-        self.dirty = self.saved != self.current;
+        self.current = Some(HistoryBytes::new(std::mem::take(&mut result.bytes)));
+        self.dirty = result.dirty;
         Ok(Some(result))
     }
 
@@ -206,7 +209,7 @@ impl ProjectSession {
         } else {
             self.redo.push(self.undo.pop_back().unwrap());
         }
-        self.current = Some(bytes);
+        self.current = Some(HistoryBytes::new(bytes));
         self.dirty = self.saved != self.current;
         Ok(Some(data))
     }
@@ -230,7 +233,7 @@ impl ProjectSession {
                         self.request = Some(ProjectAction::Redo);
                     }
                 });
-                let bytes: usize = self.undo.iter().chain(&self.redo).map(Change::size).sum();
+                let bytes: usize = self.undo.iter().chain(&self.redo).map(|c| c.size()).sum();
                 ui.small(format!(
                     "Правок {} · повторов {} · {:.2} МиБ",
                     self.undo.len(),
@@ -283,7 +286,7 @@ fn fifty_steps_then_branch() {
     for _ in 0..50 {
         session.replay(false).unwrap().unwrap();
     }
-    assert_eq!(session.current.as_ref(), Some(&start));
+    assert_eq!(session.current.as_deref(), Some(&start));
     assert!(!session.dirty);
     session.replay(true).unwrap().unwrap();
     session.observe(start);

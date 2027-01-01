@@ -13,7 +13,10 @@ const VERSION:u32=2;
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 struct ProjectData{#[serde(default)] rings:Vec<RingRecord>,#[serde(default)] albums:crate::publishing::Library,#[serde(default)] views:crate::views::Book,#[serde(default)] link:crate::territory::Link,#[serde(default)] terrain:TerrainProject,#[serde(default)] junction_edits:Vec<JunctionEdit>,version:u32,streets:Vec<Street>,planning:PlanningData,environment:Environment,origin:Option<[f64;2]>,hour:f32,night_gain:f32,quality:u8,default_profile:Profile}
 impl ProjectData{
-    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut planning=plan.snapshot();planning.retain_phases(&streets.streets);Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if plan.wiki.is_some(){4}else if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
+    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut data=Self::capture_unretained(streets,plan,env,import);data.planning.retain_phases(&data.streets);data}
+    // The asynchronous history worker prunes its own immutable snapshot; callers
+    // that need immediate canonical bytes still use capture() above.
+    fn capture_unretained(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let planning=plan.snapshot();Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:if plan.wiki.is_some(){4}else if plan.simulation_inputs.is_some(){3}else{VERSION},streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
     fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);streets.rings=self.rings;streets.junction_edits=self.junction_edits;plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.albums=self.albums;import.views=self.views;import.link=self.link;import.origin=self.origin;import.terrain=self.terrain;import.terrain_revision=import.terrain_revision.wrapping_add(1);streets.dirty=true;plan.dirty=true;}
     fn decode(bytes:&[u8])->Result<Self,String>{
         let mut d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
@@ -31,16 +34,17 @@ impl ProjectData{
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo,Close}
-struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
+type HistoryBytes=std::sync::Arc<Vec<u8>>;
+struct RecoveryWorker{bytes:HistoryBytes,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
 // History snapshots are admitted only by explicit UI/model revisions, not an idle timer.
 // Serialization and delta construction are bounded to one worker; a pending file/undo action
 // waits asynchronously for the latest completed snapshot, so no edit can be lost.
 #[derive(Clone,PartialEq)]
 struct HistoryStamp{streets:u64,model:u64,district:u64,terrain:u64,origin:Option<[f64;2]>,quality:u8,hour:u32,gain:u32,season:u8,weather:u8,link:u64}
 impl HistoryStamp{fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{Self{streets:streets.revision,model:plan.model_revision,district:plan.district_revision,terrain:import.terrain_revision,origin:import.origin,quality:streets.quality,hour:streets.hour.to_bits(),gain:streets.night_gain.to_bits(),season:env.season,weather:env.weather,link:import.link.history_hint()}}}
-struct SnapshotResult{bytes:Vec<u8>,change:Option<history::Change>}
+struct SnapshotResult{bytes:Vec<u8>,change:Option<history::Change>,dirty:bool}
 enum ReplayData{Full(Box<ProjectData>),Metadata(planning::PlanningMetadata)}
-struct ReplayResult{data:ReplayData,bytes:Vec<u8>,forward:bool}
+struct ReplayResult{data:ReplayData,bytes:Vec<u8>,forward:bool,dirty:bool}
 struct ReplayWorker{rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<ReplayResult,String>>>}
 struct SnapshotWorker{rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<SnapshotResult,String>>>}
 #[derive(Default)]struct HistoryGate{stamp:Option<HistoryStamp>,pending:bool,flush:Option<ProjectAction>,capture_active:bool}
@@ -52,7 +56,7 @@ impl HistoryGate{
     fn begin(&mut self){self.pending=false;}
 }
 #[derive(Resource)]
-pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,path_error:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>,snapshot_worker:Option<SnapshotWorker>,replay_worker:Option<ReplayWorker>,history_gate:HistoryGate}
+pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,path_error:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<std::sync::Arc<history::Change>>,redo:Vec<std::sync::Arc<history::Change>>,current:Option<HistoryBytes>,saved:Option<HistoryBytes>,last_recovery:Option<HistoryBytes>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>,snapshot_worker:Option<SnapshotWorker>,replay_worker:Option<ReplayWorker>,history_gate:HistoryGate}
 impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open_fit:None,open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),path_error:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None,snapshot_worker:None,replay_worker:None,history_gate:HistoryGate::default()}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Без названия.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
@@ -125,20 +129,20 @@ impl ProjectSession{
     pub(crate) fn capture_activity(&mut self,active:bool){if self.history_gate.capture_active&&!active{self.history_gate.hint();}self.history_gate.capture_active=active;}
     pub(crate) fn replay_busy(&self)->bool{self.replay_worker.is_some()}
     pub fn can_undo(&self)->bool{!self.undo.is_empty()||self.snapshot_worker.is_some()}
-    fn prepare_snapshot(&mut self,data:ProjectData){
-        let old=self.current.clone();let (tx,rx)=std::sync::mpsc::sync_channel(1);self.history_gate.begin();
-        std::thread::spawn(move||{let started=std::time::Instant::now();let result=serde_json::to_vec(&data).map(|bytes|{let change=old.as_ref().filter(|old|**old!=bytes).map(|old|history::Change::new(old,&bytes));SnapshotResult{bytes,change}}).map_err(|e|e.to_string());crate::performance::snapshot_worker(started);let _=tx.send(result);});self.snapshot_worker=Some(SnapshotWorker{rx:std::sync::Mutex::new(rx)});
+    fn prepare_snapshot(&mut self,mut data:ProjectData){
+        let old=self.current.clone();let saved=self.saved.clone();let (tx,rx)=std::sync::mpsc::sync_channel(1);self.history_gate.begin();
+        std::thread::spawn(move||{let started=std::time::Instant::now();data.planning.retain_phases(&data.streets);let result=serde_json::to_vec(&data).map(|bytes|{let change=old.as_ref().filter(|old|old.as_ref()!=&bytes).map(|old|history::Change::new(old,&bytes));let dirty=saved.as_deref()!=Some(&bytes);SnapshotResult{bytes,change,dirty}}).map_err(|e|e.to_string());crate::performance::snapshot_worker(started);let _=tx.send(result);});self.snapshot_worker=Some(SnapshotWorker{rx:std::sync::Mutex::new(rx)});
     }
-    fn accept_snapshot(&mut self,result:SnapshotResult){if self.current.is_none(){let pending=self.history_gate.pending;self.reset_history(result.bytes,true);self.history_gate.pending=pending;return}if let Some(change)=result.change{self.record_prepared(change);self.current=Some(result.bytes);self.dirty=self.current!=self.saved;}}
+    fn accept_snapshot(&mut self,result:SnapshotResult){if self.current.is_none(){let pending=self.history_gate.pending;self.reset_history(result.bytes,true);self.history_gate.pending=pending;return}if let Some(change)=result.change{self.record_prepared(change);self.current=Some(HistoryBytes::new(result.bytes));self.dirty=result.dirty;}}
     fn poll_snapshot(&mut self)->Result<(),String>{let received=self.snapshot_worker.as_ref().and_then(|job|match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Снимок истории прерван".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None});if let Some(v)=received{self.snapshot_worker=None;self.accept_snapshot(v?);}Ok(())}
     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
     fn observe(&mut self,bytes:Vec<u8>){
-        if self.current.as_ref()==Some(&bytes){return}
+        if self.current.as_deref()==Some(&bytes){return}
         if let Some(old)=self.current.take(){self.record(&old,&bytes);}
-        self.current=Some(bytes);
+        self.current=Some(HistoryBytes::new(bytes));
         self.dirty=self.saved.as_ref()!=self.current.as_ref();
     }
-    fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;self.history_gate.pending=false;}
+    fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();let bytes=HistoryBytes::new(bytes);self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;self.history_gate.pending=false;}
 }
 // Opening urban districts at the generic 370m site camera is misleading.
 // Keep existing camera behavior for small projects and never persist this fit.
@@ -422,8 +426,8 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
     if let Err(e)=session.poll_snapshot(){session.message=format!("Ошибка снимка — {e}");session.request=None;session.history_gate.flush(None);session.history_gate.hint();session.dirty=true;return}
     let dragging=streets.ui_dragging||mouse.pressed(MouseButton::Left);
     if session.history_gate.ready(session.current.is_none(),session.snapshot_worker.is_some(),dragging,now,session.check_at){
-        let started=std::time::Instant::now();plan.wiki_prune(&streets);let data=ProjectData::capture(&streets,&plan,&env,&import);
-        session.check_at=now+0.20;session.prepare_snapshot(data);crate::performance::snapshot_capture(started);
+        let started=std::time::Instant::now();plan.wiki_prune(&streets);let prune=started.elapsed();let capture=std::time::Instant::now();let data=ProjectData::capture_unretained(&streets,&plan,&env,&import);
+        let data_time=capture.elapsed();let dispatch=std::time::Instant::now();session.check_at=now+0.20;session.prepare_snapshot(data);crate::performance::snapshot_breakdown(prune,data_time,dispatch.elapsed());crate::performance::snapshot_capture(started);
     }
     if session.snapshot_worker.is_some()||session.request.is_some()&&session.history_gate.pending{return}
     if let Some(action)=session.request.take(){
@@ -524,7 +528,7 @@ fn native_project_picker_only_stages_the_path_and_cancel_keeps_document() {
     assert_eq!(session.path,"current.urbanthat");
     assert_eq!(session.workspace_id(),id);
     assert!(!session.dirty&&!session.can_undo()&&!session.can_redo());
-    assert_eq!(session.current.as_ref(),Some(&bytes));
+    assert_eq!(session.current.as_deref(),Some(&bytes));
     assert!(session.request.is_none()&&session.pending_path.is_none());
     assert!(session.accept_dialog_path()); // only the explicit app button queues Open
     assert!(session.request==Some(ProjectAction::Open));
@@ -539,7 +543,7 @@ fn native_project_picker_only_stages_the_path_and_cancel_keeps_document() {
     session.cancel();
     assert!(!session.open&&session.request.is_none()&&session.pending_path.is_none());
     assert_eq!(session.path,"current.urbanthat");
-    assert_eq!(session.current.as_ref(),Some(&bytes));
+    assert_eq!(session.current.as_deref(),Some(&bytes));
 }
 #[test]
 fn save_picker_defers_write_and_preserves_project_history() {
@@ -565,7 +569,7 @@ fn save_picker_defers_write_and_preserves_project_history() {
     assert!(!file.exists()); // the normal project_tick performs save/overwrite, not chooser
     session.request=None;session.cancel();
     assert!(!file.exists()&&session.dirty&&session.can_undo());
-    assert_eq!(session.current.as_deref(),Some(&[2][..]));
+    assert_eq!(session.current.as_deref().map(Vec::as_slice),Some(&[2][..]));
 }
 #[test]fn stable_id(){assert_ne!(new_id(),new_id());}
 #[test]fn mcp_batch_is_one_history_change(){
@@ -932,7 +936,7 @@ pub(crate) fn check_wiki_project(path:Option<&Path>)->Result<serde_json::Value,S
 #[test]fn wiki_native_history_and_selection(){assert!(check_wiki_project(None).is_ok());}
 
 #[test]fn idle_snapshot_gate_admits_only_real_hint_or_flush(){let mut g=HistoryGate::default();let s=HistoryStamp::capture(&StreetEditor::default(),&Planning::default(),&Environment::default(),&ImportState::default());g.revision(s.clone());assert!(g.ready(true,false,false,0.,0.));g.begin();for i in 0..1000{g.revision(s.clone());assert!(!g.ready(false,false,false,i as f32,0.));}g.hint();assert!(!g.ready(false,false,true,10.,0.));assert!(g.ready(false,false,false,10.,0.));g.begin();g.flush(Some(ProjectAction::Save));assert!(g.ready(false,false,true,10.,20.));g.begin();g.flush(Some(ProjectAction::Save));assert!(!g.ready(false,false,false,100.,0.));g.flush(None);}
-#[test]fn asynchronous_snapshot_retains_undo_redo_and_source(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let mut data=ProjectData::capture(&s,&p,&e,&i);let mut session=ProjectSession::default();let initial=serde_json::to_vec(&data).unwrap();session.reset_history(initial.clone(),true);data.hour=4.;let changed=serde_json::to_vec(&data).unwrap();session.prepare_snapshot(data);while session.snapshot_worker.is_some(){session.poll_snapshot().unwrap();std::thread::sleep(std::time::Duration::from_millis(1));}assert_eq!(session.current.as_ref(),Some(&changed));assert!(session.can_undo());session.replay(false).unwrap().unwrap();assert_eq!(session.current.as_ref(),Some(&initial));session.replay(true).unwrap().unwrap();assert_eq!(session.current.as_ref(),Some(&changed));}
+#[test]fn asynchronous_snapshot_retains_undo_redo_and_source(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let mut data=ProjectData::capture(&s,&p,&e,&i);let mut session=ProjectSession::default();let initial=serde_json::to_vec(&data).unwrap();session.reset_history(initial.clone(),true);data.hour=4.;let changed=serde_json::to_vec(&data).unwrap();session.prepare_snapshot(data);while session.snapshot_worker.is_some(){session.poll_snapshot().unwrap();std::thread::sleep(std::time::Duration::from_millis(1));}assert_eq!(session.current.as_deref(),Some(&changed));assert!(session.can_undo());session.replay(false).unwrap().unwrap();assert_eq!(session.current.as_deref(),Some(&initial));session.replay(true).unwrap().unwrap();assert_eq!(session.current.as_deref(),Some(&changed));}
 
 /// CPU benchmark uses the actual native project loader, planner, exact legacy and cached
 /// district painters plus egui tessellation. No GPU timings, network or source writes.
@@ -970,8 +974,39 @@ pub(crate) fn benchmark_project(path:Option<&Path>,frames:usize,focus:Option<Vec
         let original=bytes(&app)?;let mut old=SnapshotCache::default();let mut old_ms=vec![];for _ in 0..5{let t=std::time::Instant::now();let _=old.changed(capture(&app)).map_err(|e|e.to_string())?;old_ms.push(t.elapsed().as_secs_f64()*1000.);}
         let stamp=HistoryStamp::capture(app.world().resource::<StreetEditor>(),app.world().resource::<Planning>(),app.world().resource::<Environment>(),app.world().resource::<ImportState>());let mut gate=HistoryGate::default();gate.revision(stamp.clone());gate.begin();let mut gate_ms=vec![];let mut captures=0;for i in 0..120{let t=std::time::Instant::now();gate.revision(stamp.clone());if gate.ready(false,false,false,i as f32,0.){captures+=1;}gate_ms.push(t.elapsed().as_secs_f64()*1000.);}if captures!=0{return Err("Idle captured full snapshot".into())}history=serde_json::json!({"legacy_unchanged_full_snapshot":percentiles(&old_ms),"revision_gate_idle":percentiles(&gate_ms),"idle_full_captures":captures});
         let first=counts();let rev=app.world().resource::<Planning>().model_revision;let mut seq=vec![];for mode in [Scale::District,Scale::Plan,Scale::District,Scale::Plan]{let t=std::time::Instant::now();app.world_mut().resource_mut::<Atlas>().scale=mode;app.update();seq.push(serde_json::json!({"scale":format!("{mode:?}"),"cpu_update_ms":t.elapsed().as_secs_f64()*1000.,"model_revision_unchanged":app.world().resource::<Planning>().model_revision==rev}));}let last=counts();if last[0]!=first[0]||bytes(&app)?!=original{return Err("Camera scale changed native plan or rebuilt model".into())}scale=serde_json::json!({"sequence":seq,"model_rebuild_delta":last[0]-first[0],"visual_rebuild_delta":last[1]-first[1],"geometry_and_metrics_preserved":true,"gpu_measured":false});
-        let t=std::time::Instant::now();let key=app.world().resource::<Planning>().native_test_pick(app.world().resource::<ImportState>());let select_ms=t.elapsed().as_secs_f64()*1000.;if let Some(key)=key{let t=std::time::Instant::now();let(id,height,src)=app.world_mut().resource_mut::<Planning>().native_test_edit(key)?;let edit_ms=t.elapsed().as_secs_f64()*1000.;let t=std::time::Instant::now();app.update();let calc_ms=t.elapsed().as_secs_f64()*1000.;let changed=bytes(&app)?;let mut session=ProjectSession::default();session.reset_history(original.clone(),true);let t=std::time::Instant::now();session.prepare_snapshot(capture(&app));let clone_ms=t.elapsed().as_secs_f64()*1000.;while session.snapshot_worker.is_some(){session.poll_snapshot()?;std::thread::sleep(std::time::Duration::from_millis(1));}let ready_ms=t.elapsed().as_secs_f64()*1000.;if session.current.as_ref()!=Some(&changed){return Err("Async history lost edit".into())}let t=std::time::Instant::now();if !session.start_replay(false)?{return Err("No Undo".into())}let undo_dispatch_ms=t.elapsed().as_secs_f64()*1000.;let undo=loop{if let Some(result)=session.poll_replay()?{break match result.data{ReplayData::Full(data)=>*data,ReplayData::Metadata(_)=>return Err("Expected geometry history".into())}}std::thread::sleep(std::time::Duration::from_millis(1));};let undo_ms=t.elapsed().as_secs_f64()*1000.;if session.current.as_ref()!=Some(&original){return Err("Undo mismatch".into())}if !session.start_replay(true)?{return Err("No Redo".into())}let redo=loop{if let Some(result)=session.poll_replay()?{break match result.data{ReplayData::Full(data)=>*data,ReplayData::Metadata(_)=>return Err("Expected geometry history".into())}}std::thread::sleep(std::time::Duration::from_millis(1));};if session.current.as_ref()!=Some(&changed){return Err("Redo mismatch".into())}let(mut s,mut p,mut e,mut i)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());undo.apply(&mut s,&mut p,&mut e,&mut i);redo.apply(&mut s,&mut p,&mut e,&mut i);if !p.native_test_state(id,height,&src){return Err("Native edit/source not restored".into())}editing=serde_json::json!({"native_ray_pick_ms":select_ms,"edit_operation_ms":edit_ms,"native_recalculate_ms":calc_ms,"history_clone_ui_ms":clone_ms,"history_worker_ready_ms":ready_ms,"undo_decode_ms":undo_ms,"undo_request_ui_ms":undo_dispatch_ms,"undo_redo_source_preserved":true});}
+        let t=std::time::Instant::now();let key=app.world().resource::<Planning>().native_test_pick(app.world().resource::<ImportState>());let select_ms=t.elapsed().as_secs_f64()*1000.;if let Some(key)=key{let t=std::time::Instant::now();let(id,height,src)=app.world_mut().resource_mut::<Planning>().native_test_edit(key)?;let edit_ms=t.elapsed().as_secs_f64()*1000.;let t=std::time::Instant::now();app.update();let calc_ms=t.elapsed().as_secs_f64()*1000.;let changed=bytes(&app)?;let mut session=ProjectSession::default();session.reset_history(original.clone(),true);let t=std::time::Instant::now();app.world_mut().resource_scope(|w,mut p:Mut<Planning>|p.wiki_prune(w.resource::<StreetEditor>()));let prune_ui_ms=t.elapsed().as_secs_f64()*1000.;let started_capture=std::time::Instant::now();let data=ProjectData::capture_unretained(app.world().resource::<StreetEditor>(),app.world().resource::<Planning>(),app.world().resource::<Environment>(),app.world().resource::<ImportState>());let capture_ui_ms=started_capture.elapsed().as_secs_f64()*1000.;let dispatch=std::time::Instant::now();session.prepare_snapshot(data);let snapshot_dispatch_ui_ms=dispatch.elapsed().as_secs_f64()*1000.;let clone_ms=t.elapsed().as_secs_f64()*1000.;while session.snapshot_worker.is_some(){session.poll_snapshot()?;std::thread::sleep(std::time::Duration::from_millis(1));}let ready_ms=t.elapsed().as_secs_f64()*1000.;if session.current.as_deref()!=Some(&changed){return Err("Async history lost edit".into())}let t=std::time::Instant::now();if !session.start_replay(false)?{return Err("No Undo".into())}let undo_dispatch_ms=t.elapsed().as_secs_f64()*1000.;let undo=loop{if let Some(result)=session.poll_replay()?{break match result.data{ReplayData::Full(data)=>*data,ReplayData::Metadata(_)=>return Err("Expected geometry history".into())}}std::thread::sleep(std::time::Duration::from_millis(1));};let undo_ms=t.elapsed().as_secs_f64()*1000.;if session.current.as_deref()!=Some(&original){return Err("Undo mismatch".into())}if !session.start_replay(true)?{return Err("No Redo".into())}let redo=loop{if let Some(result)=session.poll_replay()?{break match result.data{ReplayData::Full(data)=>*data,ReplayData::Metadata(_)=>return Err("Expected geometry history".into())}}std::thread::sleep(std::time::Duration::from_millis(1));};if session.current.as_deref()!=Some(&changed){return Err("Redo mismatch".into())}let(mut s,mut p,mut e,mut i)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());undo.apply(&mut s,&mut p,&mut e,&mut i);redo.apply(&mut s,&mut p,&mut e,&mut i);if !p.native_test_state(id,height,&src){return Err("Native edit/source not restored".into())}editing=serde_json::json!({"native_ray_pick_ms":select_ms,"edit_operation_ms":edit_ms,"native_recalculate_ms":calc_ms,"history_clone_ui_ms":clone_ms,"history_live_prune_ui_ms":prune_ui_ms,"history_capture_data_ui_ms":capture_ui_ms,"history_dispatch_ui_ms":snapshot_dispatch_ui_ms,"history_worker_ready_ms":ready_ms,"undo_decode_ms":undo_ms,"undo_request_ui_ms":undo_dispatch_ms,"undo_redo_source_preserved":true});}
     }
     if let Some(p)=path{if Some(md5::compute(std::fs::read(p).map_err(|e|e.to_string())?))!=source{return Err("Benchmark changed source".into())}}
-    Ok(serde_json::json!({"schema":"urbanthat-u1p-cpu/1","source_md5_not_auth":source.map(|x|format!("{x:x}")),"source_unchanged":true,"profile":if cfg!(debug_assertions){"dev-unoptimized"}else{"optimized"},"resolution":[1440,900],"viewport":[269,33,1105,868],"frames_per_case":frames,"quality":app.world().resource::<StreetEditor>().quality,"metrics":count_summary,"roads":roads,"load_ms":load_ms,"initial_native_rebuild_ms":rebuild_ms,"scope":"Actual native loader, legacy/cached territorial renderer and egui CPU tessellation; full cached native map; headless 3D model/update only, no GPU or physical hardware FPS.","district_cases":cases,"group_union":union,"full_native_map_idle":percentiles(&full_map),"full_native_map_pan":percentiles(&full_map_pan),"wiki_panel_cpu":wiki_cpu,"history":history,"scale_only":scale,"native_edit":editing,"counters":crate::performance::counters()}))
+    Ok(serde_json::json!({"schema":"urbanthat-u1p-cpu/1","source_md5_not_auth":source.map(|x|format!("{x:x}")),"source_unchanged":true,"profile":if cfg!(debug_assertions){"dev-unoptimized"}else{"optimized"},"resolution":[1440,900],"viewport":[269,33,1105,868],"frames_per_case":frames,"quality":app.world().resource::<StreetEditor>().quality,"metrics":count_summary,"roads":roads,"load_ms":load_ms,"initial_native_rebuild_ms":rebuild_ms,"scope":"Actual native loader, legacy/cached territorial renderer and egui CPU tessellation; full cached native map; headless 3D model/update only, no GPU or physical hardware FPS.","district_cases":cases,"group_union":union,"full_native_map_idle":percentiles(&full_map),"full_native_map_first_frame_ms":full_map.first(),"full_native_map_prepare_frame_ms":full_map.get(1),"full_native_map_warm_idle":percentiles(&full_map[2..]),"full_native_map_pan":percentiles(&full_map_pan),"wiki_panel_cpu":wiki_cpu,"history":history,"scale_only":scale,"native_edit":editing,"counters":crate::performance::counters()}))
+}
+
+#[test]
+fn shared_history_worker_retain_after_delete_is_canonical(){
+    let input=ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune-wiki.urbanthat")).unwrap();
+    let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    input.apply(&mut streets,&mut plan,&mut env,&mut import);
+    let initial=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
+    let mut session=ProjectSession::default();session.reset_history(initial.clone(),true);
+    assert!(std::sync::Arc::ptr_eq(session.current.as_ref().unwrap(),session.saved.as_ref().unwrap()));
+    // The fixture has Wiki-linked settlement 102 and phase-assigned forest 301.
+    // Remove geometry without pre-pruning to exercise the worker's retention.
+    assert!(plan.remove_district_id(102));assert!(plan.remove_district_id(301));
+    let raw=ProjectData::capture_unretained(&streets,&plan,&env,&import);
+    let canonical=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).unwrap();
+    assert_ne!(serde_json::to_vec(&raw).unwrap(),canonical);
+    let saved=session.saved.as_ref().unwrap().clone();
+    session.prepare_snapshot(raw);
+    assert!(std::sync::Arc::ptr_eq(&saved,session.current.as_ref().unwrap()));
+    while session.snapshot_worker.is_some(){session.poll_snapshot().unwrap();std::thread::sleep(std::time::Duration::from_millis(1));}
+    assert_eq!(session.current.as_deref(),Some(&canonical));assert!(session.dirty);
+    assert_eq!(session.saved.as_deref(),Some(&initial));
+    for (forward,expected) in [(false,&initial),(true,&canonical)]{
+        assert!(session.start_replay(forward).unwrap());
+        let replay=loop{if let Some(r)=session.poll_replay().unwrap(){break r}std::thread::sleep(std::time::Duration::from_millis(1));};
+        assert!(matches!(replay.data,ReplayData::Full(_)));assert_eq!(session.current.as_deref(),Some(expected));
+    }
+    let path=std::env::temp_dir().join(format!("history-retention-{}.urbanthat",new_id()));
+    storage::save(&path,session.current.as_ref().unwrap(),false).unwrap();
+    let(_,saved_bytes)=storage::load(&path).unwrap();std::fs::remove_file(path).unwrap();
+    assert_eq!(saved_bytes,canonical);
 }

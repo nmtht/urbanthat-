@@ -64,7 +64,7 @@ jobs:
           binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --build-info > build-info.json
-          python -c 'import json; d=json.load(open("build-info.json")); assert not d["release"] and not d["auto_update"] and d["optimized"] and d["channel"]=="experimental",d; print(d)'
+          python -c 'import json,os; d=json.load(open("build-info.json")); assert d["source_revision"]==os.environ["GITHUB_SHA"] and not d["release"] and not d["auto_update"] and d["optimized"] and d["channel"]=="experimental",d; print(d)'
           "$binary" --simulation-self-test > simulation-smoke.json
           python -c 'import json; d=json.load(open("simulation-smoke.json")); assert d["replay_exact"] and d["population"]==501 and d["services"]==2 and d["origins"]==4, d; print(d)'
       - name: Native synthetic residents diagnostic
@@ -163,7 +163,7 @@ jobs:
           grep WIKI_UI_EDIT_APPLIED "$RUNNER_TEMP/wiki-edit.log"
           test -s "$RUNNER_TEMP/wiki-edit.png"
           timeout 540s xvfb-run -a ./target/interactive/urbanthat-native --performance-ui-smoke "$RUNNER_TEMP/performance-ui.json"
-          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["source_unchanged"] and len(d["cases"])==6 and all(c["frame_wall"]["samples"]==120 for c in d["cases"]) and d["wiki_undo_model_ready_ms"] is not None,d' "$RUNNER_TEMP/performance-ui.json"
+          python -c 'import json,sys,os; d=json.load(open(sys.argv[1])); assert d["source_revision"]==os.environ["GITHUB_SHA"] and d["source_unchanged"] and len(d["cases"])==6 and all(c["frame_wall"]["samples"]==120 and all(v["samples"]==120 for v in c["scope_wall_ms"].values()) for c in d["cases"]) and d["wiki_undo_model_ready_ms"] is not None,d' "$RUNNER_TEMP/performance-ui.json"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
