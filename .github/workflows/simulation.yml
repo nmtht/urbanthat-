@@ -1,4 +1,4 @@
-name: Simulation S0-S6 and Phases
+name: Simulation S0-S7 and Phases
 on:
   push:
     branches: [simulation-s0-s2]
