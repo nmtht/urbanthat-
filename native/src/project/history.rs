@@ -86,7 +86,11 @@ impl Change {
             };
             let pos = if forward { cursor } else { result.len() };
             let gap = edit.start.checked_sub(pos).ok_or("Конфликт правок")?;
-            result.extend_from_slice(source.get(cursor..cursor + gap).ok_or("Неверное смещение")?);
+            result.extend_from_slice(
+                source
+                    .get(cursor..cursor + gap)
+                    .ok_or("Неверное смещение")?,
+            );
             cursor += gap;
             if source.get(cursor..cursor + expected.len()) != Some(expected.as_slice()) {
                 return Err("История не соответствует модели".into());
@@ -101,19 +105,32 @@ impl Change {
 
 impl ProjectSession {
     pub(super) fn record(&mut self, old: &[u8], new: &[u8]) {
+        self.record_prepared(Change::new(old, new));
+    }
+    pub(super) fn record_prepared(&mut self, change: Change) {
         self.redo.clear();
-        self.undo.push_back(Change::new(old, new));
+        self.undo.push_back(change);
         while self.undo.len() > 200
-            || (self.undo.len() > 1 && self.undo.iter().map(Change::size).sum::<usize>() > MAX_BYTES)
+            || (self.undo.len() > 1
+                && self.undo.iter().map(Change::size).sum::<usize>() > MAX_BYTES)
         {
             self.undo.pop_front();
         }
     }
 
     pub(super) fn replay(&mut self, forward: bool) -> Result<Option<ProjectData>, String> {
-        let change = if forward { self.redo.last() } else { self.undo.back() };
-        let Some(change) = change else { return Ok(None) };
-        let bytes = change.apply(self.current.as_deref().ok_or("Проект отсутствует")?, forward)?;
+        let change = if forward {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        };
+        let Some(change) = change else {
+            return Ok(None);
+        };
+        let bytes = change.apply(
+            self.current.as_deref().ok_or("Проект отсутствует")?,
+            forward,
+        )?;
         let data = ProjectData::decode(&bytes)?;
         if forward {
             self.undo.push_back(self.redo.pop().unwrap());
@@ -127,27 +144,42 @@ impl ProjectSession {
 
     pub(super) fn history_ui(&mut self, ctx: &egui::Context) {
         let mut open = self.history_open;
-        egui::Window::new("История проекта").open(&mut open).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.add_enabled(self.can_undo(), egui::Button::new("Отменить")).clicked() {
-                    self.request = Some(ProjectAction::Undo);
-                }
-                if ui.add_enabled(self.can_redo(), egui::Button::new("Повторить")).clicked() {
-                    self.request = Some(ProjectAction::Redo);
-                }
+        egui::Window::new("История проекта")
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(self.can_undo(), egui::Button::new("Отменить"))
+                        .clicked()
+                    {
+                        self.request = Some(ProjectAction::Undo);
+                    }
+                    if ui
+                        .add_enabled(self.can_redo(), egui::Button::new("Повторить"))
+                        .clicked()
+                    {
+                        self.request = Some(ProjectAction::Redo);
+                    }
+                });
+                let bytes: usize = self.undo.iter().chain(&self.redo).map(Change::size).sum();
+                ui.small(format!(
+                    "Правок {} · повторов {} · {:.2} МиБ",
+                    self.undo.len(),
+                    self.redo.len(),
+                    bytes as f64 / 1048576.
+                ));
+                egui::ScrollArea::vertical()
+                    .max_height(280.)
+                    .show(ui, |ui| {
+                        for item in &self.redo {
+                            ui.weak(&item.label);
+                        }
+                        ui.separator();
+                        for item in self.undo.iter().rev() {
+                            ui.label(&item.label);
+                        }
+                    });
             });
-            let bytes: usize = self.undo.iter().chain(&self.redo).map(Change::size).sum();
-            ui.small(format!("Правок {} · повторов {} · {:.2} МиБ", self.undo.len(), self.redo.len(), bytes as f64 / 1048576.));
-            egui::ScrollArea::vertical().max_height(280.).show(ui, |ui| {
-                for item in &self.redo {
-                    ui.weak(&item.label);
-                }
-                ui.separator();
-                for item in self.undo.iter().rev() {
-                    ui.label(&item.label);
-                }
-            });
-        });
         self.history_open = open;
     }
 }

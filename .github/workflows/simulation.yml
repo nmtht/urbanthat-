@@ -1,4 +1,4 @@
-name: Universal Simulation S0-S7 and Phases
+name: Experimental U1-P · optimized native app, Wiki and simulation
 on:
   push:
     branches: [simulation-s0-s2]
@@ -11,6 +11,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_INCREMENTAL: 0
+  UT_EXPERIMENTAL: "1"
   PYTHONUTF8: "1"
   PYTHONIOENCODING: utf-8
 jobs:
@@ -20,7 +21,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: native
@@ -39,37 +40,51 @@ jobs:
       - run: cargo check --locked
       - name: Format changed simulation modules
         shell: bash
-        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs
+        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
-      - run: cargo build --locked
+      - name: Baseline CPU profile binary (Linux only, not user distribution)
+        if: runner.os == 'Linux'
+        run: cargo build --locked
+      - name: Baseline synthetic CPU diagnostic
+        if: runner.os == 'Linux'
+        run: ./target/debug/urbanthat-native --benchmark-project --frames 5 > benchmark-debug.json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: U1P-Benchmark-Debug-Linux-X64
+          path: |
+            native/target/debug/urbanthat-native
+            native/benchmark-debug.json
+      - name: Optimized experimental binary
+        run: cargo build --locked --profile interactive
       - name: Native simulation smoke (public fixture)
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --build-info > build-info.json
-          python -c 'import json; d=json.load(open("build-info.json")); assert not d["release"] and not d["auto_update"],d; print(d)'
+          python -c 'import json; d=json.load(open("build-info.json")); assert not d["release"] and not d["auto_update"] and d["optimized"] and d["channel"]=="experimental",d; print(d)'
           "$binary" --simulation-self-test > simulation-smoke.json
           python -c 'import json; d=json.load(open("simulation-smoke.json")); assert d["replay_exact"] and d["population"]==501 and d["services"]==2 and d["origins"]==4, d; print(d)'
       - name: Native synthetic residents diagnostic
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --residents-self-test > residents-smoke.json
           python tools/residents_verify.py residents-smoke.json
       - name: Native dynamic transport diagnostic
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --traffic-self-test > traffic-smoke.json
           python tools/traffic_verify.py traffic-smoke.json
       - name: Native annual economics and stages
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --economy-self-test > economy-smoke.json
           python tools/economy_verify.py economy-smoke.json
@@ -78,14 +93,14 @@ jobs:
       - name: Native governance policy admission and transforms
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --governance-self-test > governance-smoke.json
           python tools/governance_verify.py governance-smoke.json
       - name: Native S7 validation and actual MCP stdio
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --check-simulation-inputs > universal-inputs-smoke.json
           python -c 'import json; d=json.load(open("universal-inputs-smoke.json",encoding="utf-8")); assert d["simulation_input_persistence"] and d["legacy_v2_missing_guard"] and d["population_before"]==501 and d["population_after"]==502, d'
@@ -95,6 +110,13 @@ jobs:
           "$binary" --calibration-self-test > calibration-smoke.json
           python tools/calibration_verify.py calibration-smoke.json
           python tools/s7_mcp_verify.py "$binary" > s7-mcp-smoke.json
+      - name: Optimized CPU performance gate on same synthetic geometry
+        shell: bash
+        run: |
+          binary=target/interactive/urbanthat-native
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          "$binary" --benchmark-project --frames 5 > benchmark-optimized.json
+          python -c 'import json; d=json.load(open("benchmark-optimized.json")); assert d["source_unchanged"] and d["profile"]=="optimized" and d["history"]["idle_full_captures"]==0 and d["scale_only"]["model_rebuild_delta"]==0 and d["scale_only"]["geometry_and_metrics_preserved"],d'
       - uses: actions/upload-artifact@v4
         with:
           name: Simulation-diagnostic-${{ runner.os }}
@@ -111,34 +133,37 @@ jobs:
             native/wiki-mcp-smoke.json
             native/s7-mcp-smoke.json
             native/build-info.json
+            native/benchmark-optimized.json
       - name: Actual simulation desk screenshot
         if: runner.os == 'Linux'
         env:
           WGPU_BACKEND: vulkan
         run: |
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --simulation-ui-smoke "$RUNNER_TEMP/simulation.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --simulation-ui-smoke "$RUNNER_TEMP/simulation.png"
           test -s "$RUNNER_TEMP/simulation.png"
-          timeout 240s xvfb-run -a ./target/debug/urbanthat-native --residents-ui-smoke "$RUNNER_TEMP/residents.png"
+          timeout 240s xvfb-run -a ./target/interactive/urbanthat-native --residents-ui-smoke "$RUNNER_TEMP/residents.png"
           test -s "$RUNNER_TEMP/residents.png"
-          timeout 300s xvfb-run -a ./target/debug/urbanthat-native --traffic-ui-smoke "$RUNNER_TEMP/traffic.png"
+          timeout 300s xvfb-run -a ./target/interactive/urbanthat-native --traffic-ui-smoke "$RUNNER_TEMP/traffic.png"
           test -s "$RUNNER_TEMP/traffic.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --economy-ui-smoke "$RUNNER_TEMP/economy.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --economy-ui-smoke "$RUNNER_TEMP/economy.png"
           test -s "$RUNNER_TEMP/economy.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --phases-ui-smoke "$RUNNER_TEMP/phases.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --phases-ui-smoke "$RUNNER_TEMP/phases.png"
           test -s "$RUNNER_TEMP/phases.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --governance-ui-smoke "$RUNNER_TEMP/governance.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --governance-ui-smoke "$RUNNER_TEMP/governance.png"
           test -s "$RUNNER_TEMP/governance.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --calibration-ui-smoke "$RUNNER_TEMP/calibration.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --calibration-ui-smoke "$RUNNER_TEMP/calibration.png"
           test -s "$RUNNER_TEMP/calibration.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --simulation-data-ui-smoke "$RUNNER_TEMP/simulation-data.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --simulation-data-ui-smoke "$RUNNER_TEMP/simulation-data.png"
           test -s "$RUNNER_TEMP/simulation-data.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --simulation-input-edit-ui-smoke "$RUNNER_TEMP/simulation-edit.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --simulation-input-edit-ui-smoke "$RUNNER_TEMP/simulation-edit.png"
           test -s "$RUNNER_TEMP/simulation-edit.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --wiki-ui-smoke "$RUNNER_TEMP/wiki.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --wiki-ui-smoke "$RUNNER_TEMP/wiki.png"
           test -s "$RUNNER_TEMP/wiki.png"
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --wiki-edit-ui-smoke "$RUNNER_TEMP/wiki-edit.png" | tee "$RUNNER_TEMP/wiki-edit.log"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --wiki-edit-ui-smoke "$RUNNER_TEMP/wiki-edit.png" | tee "$RUNNER_TEMP/wiki-edit.log"
           grep WIKI_UI_EDIT_APPLIED "$RUNNER_TEMP/wiki-edit.log"
           test -s "$RUNNER_TEMP/wiki-edit.png"
+          timeout 540s xvfb-run -a ./target/interactive/urbanthat-native --performance-ui-smoke "$RUNNER_TEMP/performance-ui.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["source_unchanged"] and len(d["cases"])==6 and all(c["frame_wall"]["samples"]==120 for c in d["cases"]) and d["wiki_undo_model_ready_ms"] is not None,d' "$RUNNER_TEMP/performance-ui.json"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -155,10 +180,11 @@ jobs:
             ${{ runner.temp }}/simulation-edit.png
             ${{ runner.temp }}/wiki.png
             ${{ runner.temp }}/wiki-edit.png
+            ${{ runner.temp }}/performance-ui.json
       - name: Smoke executable stdio MCP
         shell: bash
         run: |
-          binary=target/debug/urbanthat-native
+          binary=target/interactive/urbanthat-native
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           python tools/mcp_walkthrough.py --smoke "$binary"
       - name: Editor visual smoke
@@ -166,12 +192,12 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: |
-          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --precision-panel --visual-smoke "$RUNNER_TEMP/frame.png"
+          timeout 180s xvfb-run -a ./target/interactive/urbanthat-native --precision-panel --visual-smoke "$RUNNER_TEMP/frame.png"
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-U1-Spatial-Wiki-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-U1P-Optimized-${{ runner.os }}-${{ runner.arch }}
           path: |
-            native/target/debug/urbanthat-native
-            native/target/debug/urbanthat-native.exe
+            native/target/interactive/urbanthat-native
+            native/target/interactive/urbanthat-native.exe
           if-no-files-found: error

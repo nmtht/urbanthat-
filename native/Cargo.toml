@@ -55,3 +55,14 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # RFD portal supports Wayland parent handles; load libwayland at runtime instead of requiring wayland-client.pc.
 wayland-backend = { version = "0.3", features = ["dlopen"] }
+
+# Explicitly optimized but non-published experimental build; workflow sets UT_EXPERIMENTAL=1.
+[profile.interactive]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+debug = false
+strip = "debuginfo"
+overflow-checks = true
+incremental = false

@@ -34,7 +34,7 @@ impl Planning {
             for (i,t) in self.structures.iter().enumerate(){if skip!=Some(Pick::Structure(i)){path(&[t.a,t.b],false)}}
         }
         if !local.is_empty(){
-            for (i,t) in s.streets.iter().enumerate(){
+            for i in s.near_road_indices(p,s.snap_radius){let t=&s.streets[i];
                 if Some(i)==road || t.layer!=0 {continue}
                 for w in t.points.windows(2){
                     if crate::streets::closest(p,w[0],w[1]).distance(p)<=s.snap_radius {local.push((w[0],w[1]));}

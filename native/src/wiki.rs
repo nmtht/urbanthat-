@@ -394,6 +394,7 @@ pub(crate) struct Panel {
     pub open: bool,
     pub map_layer: bool,
     pub(crate) consume_pick: bool,
+    pub(crate) changed: bool,
     pub(crate) objects: Vec<crate::phases::Object>,
     pub(crate) sources: BTreeMap<u64, ObjectSource>,
     pub(crate) loaded: bool,
@@ -616,6 +617,7 @@ impl Panel {
         match candidate.validate(live) {
             Ok(()) => {
                 *b = Some(candidate);
+                self.changed = true;
                 self.message = "Записано в проект · доступна Отмена".into();
                 true
             }
@@ -704,7 +706,7 @@ impl Panel {
             .with_clip_rect(ctx.available_rect());
         let mut cells = BTreeSet::new();
         let query = self.query.to_lowercase();
-        let by_id: BTreeMap<_, _> = objects.iter().map(|o| (o.id, o)).collect();
+        // Native object catalogue is in stable numeric ID order; do not rebuild a 28k-entry map on each frame.
         for n in book
             .notes
             .iter()
@@ -720,9 +722,14 @@ impl Panel {
                 .as_ref()
                 .map(|l| Vec2::from_array(l.point))
                 .or_else(|| {
-                    n.object_ids
-                        .iter()
-                        .find_map(|id| by_id.get(id).filter(|o| o.visible).map(|o| o.center()))
+                    n.object_ids.iter().find_map(|id| {
+                        objects
+                            .binary_search_by_key(id, |o| o.id)
+                            .ok()
+                            .map(|i| &objects[i])
+                            .filter(|o| o.visible)
+                            .map(|o| o.center())
+                    })
                 });
             let Some(pos) = pos else { continue };
             let q = if map {

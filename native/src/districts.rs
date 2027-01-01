@@ -1,5 +1,7 @@
 #[path="catalog.rs"] pub(crate) mod catalog;
 use super::*;
+#[path="districts/render_cache.rs"] mod render_cache;
+pub(crate) use render_cache::{RenderCache,DrawStats};
 use egui::Color32 as Ink;
 use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
@@ -195,7 +197,8 @@ fn use_color(u:LandUse)->Ink{
         };Ink::from_rgb(c[0],c[1],c[2])
 }
 impl Feature{
-    pub fn draw(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool){
+    pub fn draw(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool){self.draw_impl(p,project,px,unit,selected,None,true,true,true,true);}
+    fn draw_impl(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool,triangles:Option<&[u32]>,area_outline:bool,label:bool,fill_area:bool,hatch_area:bool){
         let color=self.color();
         let pts:Vec<_>=self.points.iter().copied().map(project).collect();
         if pts.is_empty(){return}
@@ -234,9 +237,10 @@ impl Feature{
             stroke(1.8*unit,color,g.dashed);
         }else if self.kind.area(){
             let alpha=(g.opacity.min(100) as f32)*0.01;
-            fill_ring(p,&pts,Ink::from_rgba_unmultiplied(color.r(),color.g(),color.b(),(255.*alpha) as u8));
-            if g.hatch{hatch(p,&pts,unit,color);}
-            stroke(1.4*unit,color,g.dashed||(self.kind==LegalZone&&(self.approximate()||self.rough_draft())));
+            let ink=Ink::from_rgba_unmultiplied(color.r(),color.g(),color.b(),(255.*alpha) as u8);
+            if fill_area{if let Some(ix)=triangles{let mut mesh=egui::Mesh::default();for &v in &pts{mesh.colored_vertex(v,ink);}mesh.indices.extend_from_slice(ix);p.add(egui::Shape::mesh(mesh));}else{fill_ring(p,&pts,ink);}}
+            if g.hatch&&hatch_area{hatch(p,&pts,unit,color);}
+            if area_outline{stroke(1.4*unit,color,g.dashed||(self.kind==LegalZone&&(self.approximate()||self.rough_draft())));}
         }else if self.kind.point(){
             let at=pts[0];
             for i in 0..g.rings.min(5){
@@ -300,7 +304,7 @@ impl Feature{
         }
         let osm=self.details.starts_with("© OpenStreetMap contributors");
         let generic=osm&&matches!(self.name.as_str(),"Озеленение"|"Водоток"|"Водоём");
-        if !g.hidden&&!self.name.is_empty()&&(selected||g.leader||!generic){
+        if label&&!g.hidden&&!self.name.is_empty()&&(selected||g.leader||!generic){
             let base=egui::Rect::from_points(&pts).center();
             let q=if g.leader{
                 let target=base+egui::vec2(g.shift[0] as f32,g.shift[1] as f32)*unit;
@@ -337,6 +341,30 @@ pub struct Panel {
     class:&'static str,query:String,filter_kind:usize,
     pub wash:u8, radius:f32, split:bool, moving:bool, anchor:Option<Vec2>,
     loose: bool, fine: bool, filter: String, usage: LandUse, source: ObjectSource, source_for:Option<u64>,
+    spatial:render_cache::SpatialIndex,
+    inventory:InventoryCache,
+}
+#[derive(Default)]
+struct InventoryCache {
+    key:Option<(u64,LegalLayers,String)>, rows:Vec<InventoryRow>,
+    context_count:usize,group_count:usize,fragment_count:usize,draft_count:usize,
+    groups:Vec<Vec<usize>>,group_lookup:Vec<Option<usize>>,
+}
+struct InventoryRow {i:usize,label:String,group:Option<usize>}
+impl InventoryCache {
+    fn ensure(&mut self,items:&[Feature],revision:u64,layers:LegalLayers,query:&str){
+        let query=query.trim().to_lowercase();if self.key.as_ref().is_some_and(|(r,l,q)|*r==revision&&*l==layers&&q==&query){return}
+        self.rows.clear();self.groups.clear();self.group_lookup=vec![None;items.len()];self.draft_count=0;
+        let mut legal:std::collections::BTreeMap<LegalGroupKey<'_>,Vec<usize>>=Default::default();let mut context=vec![];
+        for (i,x) in items.iter().enumerate(){if x.kind==LegalZone&&x.rough_draft(){self.draft_count+=1;}if !layers.visible(x){continue}if let Some(key)=x.legal_group_key(){legal.entry(key).or_default().push(i);}else{context.push(i);}}
+        self.context_count=context.len();self.group_count=legal.len();self.fragment_count=legal.values().map(Vec::len).sum();
+        for (key,mut parts) in legal{let x=&items[parts[0]];let title=x.zone_group_label();let row=InventoryRow{i:parts[0],label:format!("{title} · {} фрагм.",parts.len()),group:Some(self.groups.len())};
+            let matched=query.is_empty()||title.to_lowercase().contains(&query)||parts.iter().any(|&i|items[i].name.to_lowercase().contains(&query)||items[i].attr("source_feature_id").is_some_and(|id|id.to_lowercase().contains(&query)))||key.5.to_lowercase().contains(&query);
+            for &i in &parts{self.group_lookup[i]=row.group;}parts.sort_by_key(|&j|items[j].attr("part_index").and_then(|v|v.parse::<usize>().ok()).unwrap_or(usize::MAX));self.groups.push(parts);if matched{self.rows.push(row);}
+        }
+        for i in context{let x=&items[i];let label=if x.name.trim().is_empty(){format!("{} {}",x.kind.label(),i+1)}else{x.name.clone()};if label.to_lowercase().contains(&query){self.rows.push(InventoryRow{i,label,group:None});}}
+        self.key=Some((revision,layers,query));
+    }
 }
 pub(crate) fn zone_title(u: LandUse) -> &'static str {
     match u {
@@ -551,8 +579,8 @@ impl Panel {
         }
         self.reset();Ok(())
     }
-    fn commit(&mut self,items:&mut Vec<Feature>){
-        if let Err(e)=self.finish(items){self.message=e;}
+    fn commit(&mut self,items:&mut Vec<Feature>)->bool{
+        match self.finish(items){Ok(())=>true,Err(e)=>{self.message=e;false}}
     }
     fn sample(&mut self,p:Vec2,unit:f32){
         let Some(&a)=self.draft.first() else{return};
@@ -632,8 +660,8 @@ fn encode(items:&[Feature],origin:Option<[f64;2]>,local:bool)->Result<String,Str
 }
 
 impl Planning{
-    pub(crate) fn remove_district_id(&mut self,id:u64)->bool{if let Some(i)=self.districts.iter().position(|x|x.id==id){self.districts.remove(i);self.dirty=true;self.wiki_ui.loaded=false;true}else{false}}
-    pub(crate) fn create_wiki_diagnostic_forest(&mut self)->Result<u64,String>{let mut panel=Panel::default();panel.start(Forest,Edit::New);panel.mode=ShapeMode::Nodes;panel.draft=vec![Vec2::ZERO,Vec2::X*20.,Vec2::splat(20.),Vec2::Y*20.];panel.finish(&mut self.districts)?;let x=self.districts.last_mut().ok_or("Нет нового леса")?;x.name="QA temporary native forest".into();let old_id=x.id;let moved=x.points.iter().map(|p|*p+Vec2::new(10.,10.)).collect();set_points(x,moved)?;if x.id!=old_id||!x.valid(){return Err("Правка леса потеряла ID".into())}self.dirty=true;Ok(old_id)}
+    pub(crate) fn remove_district_id(&mut self,id:u64)->bool{if let Some(i)=self.districts.iter().position(|x|x.id==id){self.districts.remove(i);if let Some(j)=self.district_ui.selected{if j==i{self.district_ui.selected=None;self.district_ui.reset();}else if j>i{self.district_ui.selected=Some(j-1);}}self.district_revision=new_id();self.wiki_ui.loaded=false;true}else{false}}
+    pub(crate) fn create_wiki_diagnostic_forest(&mut self)->Result<u64,String>{let mut panel=Panel::default();panel.start(Forest,Edit::New);panel.mode=ShapeMode::Nodes;panel.draft=vec![Vec2::ZERO,Vec2::X*20.,Vec2::splat(20.),Vec2::Y*20.];panel.finish(&mut self.districts)?;let x=self.districts.last_mut().ok_or("Нет нового леса")?;x.name="QA temporary native forest".into();let old_id=x.id;let moved=x.points.iter().map(|p|*p+Vec2::new(10.,10.)).collect();set_points(x,moved)?;if x.id!=old_id||!x.valid(){return Err("Правка леса потеряла ID".into())}self.district_revision=new_id();self.wiki_ui.loaded=false;Ok(old_id)}
     pub fn locate_note(&mut self,i:usize,orbit:&mut Orbit){
         if let Some(x)=self.districts.get(i){
             self.district_ui.reset();self.district_ui.selected=Some(i);self.district_ui.filter.clear();
@@ -643,8 +671,10 @@ impl Planning{
         }
     }
     pub fn district_input(&mut self,ctx:&egui::Context,o:&Orbit){
-        if ctx.input(|i|i.pointer.any_down()||i.pointer.any_released()){self.wiki_ui.loaded=false;}
         let filter=self.legal_layers;let t=&mut self.district_ui;
+        // Only successful native mutations invalidate the geometry and Wiki caches.
+        let previous_revision=self.district_revision;let revision=&mut self.district_revision;let loaded=&mut self.wiki_ui.loaded;
+        let mut changed=||{*revision=new_id();*loaded=false;};
         let items=&mut self.districts;
         if t.selected.is_some_and(|i|items.get(i).is_none_or(|x|!filter.visible(x))){t.selected=None;t.reset();}
         if ctx.wants_keyboard_input(){return}
@@ -657,7 +687,7 @@ impl Planning{
         if t.drag.is_some() && !down && !release {t.drag=None;t.draft.clear();return}
         if t.draw&&matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve){
             if back{t.draft.pop();}
-            if enter{t.commit(items);return}
+            if enter{if t.commit(items){changed();}return}
         }
         let Some(q)=pos.filter(|_|!ctx.is_pointer_over_area()) else{
             t.cursor=None;
@@ -672,15 +702,8 @@ impl Planning{
         let mut p=raw;
         let r=unit*9.;
         if !t.loose && (t.draw||t.drag.is_some()) && (t.mode!=ShapeMode::Trace||t.draft.is_empty()||t.drag.is_some()){
-            let mut best=r;
-            for (i,x) in items.iter().enumerate(){
-                if !filter.visible(x){continue}
-                if t.drag.is_some()&&Some(i)==t.selected{continue}
-                if let Some(j)=nearest(x,raw,best){p=x.points[j];best=p.distance(raw);}
-                else if let Some((_,v))=edge(x,raw).filter(|(_,v)|v.distance(raw)<best){
-                    p=v;best=p.distance(raw);
-                }
-            }
+            t.spatial.ensure(items,previous_revision);
+            p=t.spatial.snap(items,raw,r,filter,t.selected.filter(|_|t.drag.is_some()));
         }
         t.cursor=Some(p);
         if t.split||t.moving {
@@ -690,8 +713,8 @@ impl Planning{
             if let Some(a)=t.anchor{
                 t.draft=if t.split{vec![a,raw]}else{items[i].points.iter().map(|v|*v+(raw-a)).collect()};
                 if release||!down{
-                    let result=if t.split{divide(items,i,a,raw)}else{set_points(&mut items[i],std::mem::take(&mut t.draft))};
-                    t.reset();t.message=result.err().unwrap_or_default();
+                    let result=if t.split{divide(items,i,a,raw).map(|_|true)}else{let points=std::mem::take(&mut t.draft);let different=points!=items[i].points;set_points(&mut items[i],points).map(|_|different)};
+                    if result.as_ref().is_ok_and(|v|*v){changed();}t.reset();t.message=result.err().unwrap_or_default();
                 }
             }
             return
@@ -699,15 +722,15 @@ impl Planning{
         if t.draw{
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if t.kind.point(){
-                if press{t.draft=vec![p];t.commit(items);}
+                if press{t.draft=vec![p];if t.commit(items){changed();}}
             }else if matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve){
                 if press{
                     t.message.clear();
                     if t.kind.area()&&t.draft.len()>=3&&t.draft[0].distance(p)<r{
-                        t.commit(items);
+                        if t.commit(items){changed();}
                     }else if t.draft.len()<(if t.mode==ShapeMode::Curve{1200}else{5000}) && t.draft.last().is_none_or(|v|v.distance(p)>unit*2.){t.draft.push(p);}
                 }
-                if double&&!t.draft.is_empty(){t.commit(items);}
+                if double&&!t.draft.is_empty(){if t.commit(items){changed();}}
             }else{
                 if press {t.message.clear();t.draft=vec![p];}
                 if (down||release)&&!t.draft.is_empty(){
@@ -719,7 +742,7 @@ impl Planning{
                             while t.kind.area() && t.draft.len()>3 && t.draft[0].distance(*t.draft.last().unwrap())<r{t.draft.pop();}
                             simplify_trace(&mut t.draft,unit*if t.fine{1.}else{3.});
                         }
-                        t.commit(items);
+                        if t.commit(items){changed();}
                     }
                 }
             }
@@ -730,7 +753,7 @@ impl Planning{
                 t.draft[j]=p;
                 if release||!down{
                     t.drag=None;
-                    t.message=set_points(x,std::mem::take(&mut t.draft)).err().unwrap_or_default();
+                    let points=std::mem::take(&mut t.draft);let different=points!=x.points;let result=set_points(x,points);if different&&result.is_ok(){changed();}t.message=result.err().unwrap_or_default();
                 }
                 return
             }
@@ -738,7 +761,7 @@ impl Planning{
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
                 if press{
                     let mut points=x.points.clone();
-                    if shift{points.remove(j);t.message=set_points(x,points).err().unwrap_or_default();}
+                    if shift{points.remove(j);let result=set_points(x,points);if result.is_ok(){changed();}t.message=result.err().unwrap_or_default();}
                     else{t.drag=Some(j);t.draft=points;}
                 }
                 return
@@ -751,17 +774,19 @@ impl Planning{
                 return
             }
         }
-        if press {t.selected=pick_visible(items,raw,r,filter);t.filter.clear();t.message.clear();}
+        if press {t.spatial.ensure(items,previous_revision);t.selected=t.spatial.pick(items,raw,r,filter);t.filter.clear();t.message.clear();}
     }
     pub fn district_tools(&mut self,ui:&mut egui::Ui){
         let t=&mut self.district_ui;
-        let draft_fragments=self.districts.iter().filter(|x|x.kind==LegalZone&&x.rough_draft()).count();
-        if self.legal_layers.ui(ui,draft_fragments)&&t.selected.is_some_and(|i|self.districts.get(i).is_none_or(|x|!self.legal_layers.visible(x))){t.selected=None;t.reset();}
+        t.inventory.ensure(&self.districts,self.district_revision,self.legal_layers,&t.filter);let draft_fragments=t.inventory.draft_count;
+        if self.legal_layers.ui(ui,draft_fragments){self.wiki_ui.loaded=false;self.model_revision=new_id();if t.selected.is_some_and(|i|self.districts.get(i).is_none_or(|x|!self.legal_layers.visible(x))){t.selected=None;t.reset();}}
         ui.strong("Документ");
+        let scheme=self.strategy.scheme;
         ui.horizontal(|ui|{
             ui.selectable_value(&mut self.strategy.scheme,false,"Генплан");
             ui.selectable_value(&mut self.strategy.scheme,true,"СТП района");
         });
+        if scheme!=self.strategy.scheme{self.model_revision=new_id();}
         if self.strategy.scheme{
             ui.small("СТП муниципального района · ст. 19 ГрК РФ");
             ui.small("Функциональные зоны на межселенных территориях — при размещении нелинейных объектов федерального, регионального или местного значения.");
@@ -830,7 +855,7 @@ impl Planning{
             if matches!(t.mode,ShapeMode::Nodes|ShapeMode::Curve)&&!t.kind.point(){
                 ui.horizontal(|ui|{
                     if ui.button("Шаг назад").clicked(){t.draft.pop();}
-                    if ui.button("Завершить").clicked(){t.commit(&mut self.districts);}
+                    if ui.button("Завершить").clicked()&&t.commit(&mut self.districts){self.district_revision=new_id();self.wiki_ui.loaded=false;}
                 });
             }
             if ui.button("Отменить · Esc").clicked(){t.reset();}
@@ -844,44 +869,26 @@ impl Planning{
         // Documentary geometries with holes may be decomposed into native simple rings.
         // Group by original source identity, never count fragments as separate legal zones.
         if !self.districts.is_empty(){
-            let mut legal:std::collections::BTreeMap<LegalGroupKey<'_>,Vec<usize>>=Default::default();let mut context=vec![];
-            for (i,x) in self.districts.iter().enumerate(){if !self.legal_layers.visible(x){continue}if let Some(key)=x.legal_group_key(){legal.entry(key).or_default().push(i);}else{context.push(i);}}
-            let n_fragments=legal.values().map(Vec::len).sum::<usize>();
-            ui.strong(format!("Контекст · {} объектов",context.len()));
-            if !legal.is_empty(){ui.strong(format!("Документы · {} исходных групп / {} фрагментов",legal.len(),n_fragments));ui.small("Одна исходная геометрия может состоять из нескольких редактируемых контуров.");}
             ui.add(egui::TextEdit::singleline(&mut t.filter).hint_text("Найти по названию, типу, коду или источнику"));
-            let query=t.filter.trim().to_lowercase();
-            egui::ScrollArea::vertical().id_salt("tp_list").max_height(190.).show(ui,|ui|{
-                for (key,parts) in &legal{
-                    let x=&self.districts[parts[0]];let title=x.zone_group_label();
-                    if !query.is_empty()&&!title.to_lowercase().contains(&query)&&!parts.iter().any(|&i|self.districts[i].name.to_lowercase().contains(&query)||self.districts[i].attr("source_feature_id").is_some_and(|id|id.to_lowercase().contains(&query)))&&!key.5.to_lowercase().contains(&query){continue}
-                    let selected=t.selected.is_some_and(|i|parts.contains(&i));
-                    ui.push_id(key,|ui|{ui.horizontal(|ui|{
-                        let (dot,_)=ui.allocate_exact_size(egui::vec2(12.,16.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),5.,x.color());
-                        if ui.selectable_label(selected,format!("{title} · {} фрагм.",parts.len())).clicked(){t.selected=Some(parts[0]);t.reset();}
-                    });});
-                }
-                for i in context{
-                    let x=&self.districts[i];let label=if x.name.trim().is_empty(){format!("{} {}",x.kind.label(),i+1)}else{x.name.clone()};
-                    if !label.to_lowercase().contains(&query){continue}
-                    ui.horizontal(|ui|{
-                        let (dot,_)=ui.allocate_exact_size(egui::vec2(12.,16.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),5.,x.color());
-                        if ui.selectable_label(t.selected==Some(i),label).clicked(){t.selected=Some(i);t.reset();}
-                    });
-                }
-            });
+            t.inventory.ensure(&self.districts,self.district_revision,self.legal_layers,&t.filter);
+            ui.strong(format!("Контекст · {} объектов",t.inventory.context_count));
+            if t.inventory.group_count>0{ui.strong(format!("Документы · {} исходных групп / {} фрагментов",t.inventory.group_count,t.inventory.fragment_count));ui.small("Одна исходная геометрия может состоять из нескольких редактируемых контуров.");}
+            let mut chosen=None;
+            egui::ScrollArea::vertical().id_salt("tp_list").max_height(190.).show_rows(ui,22.,t.inventory.rows.len(),|ui,range|{
+                for j in range{let row=&t.inventory.rows[j];let x=&self.districts[row.i];let selected=if let Some(group)=row.group{t.selected.is_some_and(|i|t.inventory.group_lookup.get(i).copied().flatten()==Some(group))}else{t.selected==Some(row.i)};
+                    ui.push_id(x.id,|ui|{ui.horizontal(|ui|{let (dot,_)=ui.allocate_exact_size(egui::vec2(12.,16.),egui::Sense::hover());ui.painter().circle_filled(dot.center(),5.,x.color());if ui.selectable_label(selected,&row.label).clicked(){chosen=Some(row.i);}});});}
+            });if let Some(i)=chosen{t.selected=Some(i);t.reset();}
         }else{ui.label("Выберите тип объекта слева и обведите территорию на карте.");}
         ui.separator();
         if let Some(mut i)=t.selected.filter(|&i|i<self.districts.len()){
-            if let Some(key)=self.districts[i].legal_group_key(){
-                let mut parts=self.districts.iter().enumerate().filter(|(_,x)|self.legal_layers.visible(x)&&x.legal_group_key()==Some(key)).map(|(i,_)|i).collect::<Vec<_>>();
-                parts.sort_by_key(|&j|self.districts[j].attr("part_index").and_then(|v|v.parse::<usize>().ok()).unwrap_or(usize::MAX));
+            if let Some(parts)=t.inventory.group_lookup.get(i).copied().flatten().and_then(|g|t.inventory.groups.get(g)){
                 if parts.len()>1{let mut index=parts.iter().position(|&j|j==i).unwrap_or(0)+1;ui.strong(format!("Исходная группа · {} фрагментов",parts.len()));ui.small("Подсвечена вся группа, редактируется только выбранный контур.");if ui.button("Показать всю исходную группу").clicked(){let points=parts.iter().flat_map(|&j|self.districts[j].points.iter().copied());if let (Some(lo),Some(hi))=(points.clone().reduce(Vec2::min),points.reduce(Vec2::max)){orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);}}if ui.add(egui::DragValue::new(&mut index).range(1..=parts.len()).prefix("Фрагмент ")).changed(){i=parts[index-1];t.selected=Some(i);t.reset();}}
             }
             let x=&mut self.districts[i];
+            let before=ui.input(|input|!input.events.is_empty()).then(||serde_json::to_vec(x).ok()).flatten();
             if t.source_for!=Some(x.id){t.source=ObjectSource::default();t.source_for=Some(x.id);}
             ui.strong(x.kind.label());
-            if ui.text_edit_singleline(&mut x.name).changed(){self.wiki_ui.loaded=false;}ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);ui.small("Для дополнительных или расходящихся источников используйте Wiki, не заменяя исходную атрибуцию.");}else{ui.collapsing("Добавить исходный источник объекта",|ui|{ui.label("Название / автор источника");ui.text_edit_singleline(&mut t.source.provider);ui.label("Ссылка или архивный реквизит");ui.text_edit_singleline(&mut t.source.reference);if ui.button("Привязать исходный источник").clicked(){if t.source.identified(){x.source=Some(t.source.clone());t.source=ObjectSource::default();self.wiki_ui.loaded=false;}else{t.message="Укажите название и реквизиты источника".into();}}});}
+            if ui.text_edit_singleline(&mut x.name).changed(){self.wiki_ui.loaded=false;self.district_revision=new_id();}ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);ui.small("Для дополнительных или расходящихся источников используйте Wiki, не заменяя исходную атрибуцию.");}else{ui.collapsing("Добавить исходный источник объекта",|ui|{ui.label("Название / автор источника");ui.text_edit_singleline(&mut t.source.provider);ui.label("Ссылка или архивный реквизит");ui.text_edit_singleline(&mut t.source.reference);if ui.button("Привязать исходный источник").clicked(){if t.source.identified(){x.source=Some(t.source.clone());t.source=ObjectSource::default();self.wiki_ui.loaded=false;self.district_revision=new_id();}else{t.message="Укажите название и реквизиты источника".into();}}});}
             if !matches!(x.kind,Facility|Linear){ui.collapsing("Семантическая карточка объекта",|ui|{for(field,title)in[(&mut x.purpose,"Вид и назначение"),(&mut x.details,"Основные характеристики"),(&mut x.location,"Местоположение / пространственный контекст"),(&mut x.limits,"Ограничения / условия")]{ui.label(title);ui.text_edit_singleline(field);}});}
             if x.kind==LegalZone{x.legal_warning(ui);}
             ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
@@ -966,7 +973,8 @@ impl Planning{
             }else if !x.kind.area()&&!x.kind.point(){
                 ui.add(egui::Slider::new(&mut x.width,1.0..=500.).text("Ширина, м"));
             }
-            if ui.button("Удалить объект").clicked(){self.districts.remove(i);self.dirty=true;t.selected=None;t.reset();}
+            if before.is_some_and(|b|serde_json::to_vec(&self.districts[i]).ok().is_some_and(|a|a!=b)){self.district_revision=new_id();self.wiki_ui.loaded=false;}
+            if ui.button("Удалить объект").clicked(){self.districts.remove(i);self.district_revision=new_id();self.wiki_ui.loaded=false;t.selected=None;t.reset();}
         }
         ui.collapsing("Импорт и экспорт GeoJSON",|ui|{
         ui.strong("Путь к GeoJSON");
@@ -988,7 +996,7 @@ impl Planning{
                                 self.zones.push(Zone{id:new_id(),poly:x.points,spec});
                             }
                             self.dirty=true;
-                        }else{t.selected=Some(self.districts.len());self.districts.extend(items);t.reset();self.dirty=true;}
+                        }else{t.selected=Some(self.districts.len());self.districts.extend(items);t.reset();self.district_revision=new_id();self.wiki_ui.loaded=false;}
                         format!("Импортировано {count}")
                     }
                     Err(e)=>e,
@@ -1003,6 +1011,8 @@ impl Planning{
         });
         });
     }
+    // Diagnostic view filter only; no geometry or source mutation.
+    pub(crate) fn diagnostic_legal_layers(&mut self,flags:[bool;5])->[bool;5]{let old=self.legal_layers;let [gp,pzz,other,context,rough_draft]=flags;self.legal_layers=LegalLayers{gp,pzz,other,context,rough_draft};if self.legal_layers!=old{self.model_revision=new_id();self.wiki_ui.loaded=false;}[old.gp,old.pzz,old.other,old.context,old.rough_draft]}
     pub fn district_legend(&self)->Vec<(&'static str,Ink)>{
         let mut rows=vec![];
         for x in &self.districts{
@@ -1012,7 +1022,7 @@ impl Planning{
         }
         rows
     }
-    pub fn draw_districts(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2+Copy,px:f32){
+    pub(crate) fn draw_districts_legacy(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2+Copy,px:f32){
         let t=&self.district_ui;let group=if t.open{t.selected.and_then(|i|self.districts.get(i)).and_then(Feature::legal_group_key)}else{None};
         for layer in 0..3{
             for (i,x) in self.districts.iter().enumerate(){
@@ -1023,6 +1033,10 @@ impl Planning{
                 }
             }
         }
+        self.draw_district_preview(p,project,px);
+    }
+    fn draw_district_preview(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2+Copy,px:f32){
+        let t=&self.district_ui;
         if t.open && (t.draw||t.drag.is_some()||t.anchor.is_some()){
             let mut pts:Vec<_>=t.draft.iter().copied().map(project).collect();
             let kind=if t.drag.is_some()||t.anchor.is_some(){t.selected.and_then(|i|self.districts.get(i)).map_or(t.kind,|x|x.kind)}else{t.kind};

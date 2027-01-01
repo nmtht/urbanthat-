@@ -318,6 +318,9 @@ pub struct Performance {
     pending: Option<std::time::Instant>,
     switch_ms: f32,
     frames: std::collections::VecDeque<f32>,
+    measurement:Option<(Vec<f64>,[u64;4])>,
+    last_measurement:Option<serde_json::Value>,
+    interval_mode:String,
 }
 impl Performance {
     fn tick(&mut self) {
@@ -326,22 +329,26 @@ impl Performance {
             self.switch_ms = now.duration_since(start).as_secs_f32() * 1000.;
         }
         if let Some(last) = self.previous.replace(now) {
-            if self.frames.len() == 60 { self.frames.pop_front(); }
-            self.frames.push_back(now.duration_since(last).as_secs_f32() * 1000.);
+            if self.frames.len() == 120 { self.frames.pop_front(); }
+            let ms=now.duration_since(last).as_secs_f64()*1000.;self.frames.push_back(ms as f32);if let Some((v,_))=&mut self.measurement{if v.len()<120{v.push(ms);}}
         }
     }
 
-    fn show(&mut self, ctx: &egui::Context) {
+    fn show(&mut self, ctx: &egui::Context,atlas:&Atlas,streets:&StreetEditor,plan:&Planning) {
         if !self.open || self.frames.is_empty() {return}
         let mean = self.frames.iter().sum::<f32>() / self.frames.len() as f32;
         let worst = self.frames.iter().copied().fold(0.,f32::max);
+        if self.measurement.as_ref().is_some_and(|(v,_)|v.len()>=120){let(v,base)=self.measurement.take().unwrap();let now=crate::performance::counts();self.last_measurement=Some(serde_json::json!({"profile":if cfg!(debug_assertions){"debug"}else{"optimized"},"mode":self.interval_mode,"mode_end":format!("{:?} / {}",atlas.scale,atlas.desk.title()),"frame_wall":crate::performance::percentiles(&v),"event_to_next_frame_ms":self.switch_ms,"viewport":[ctx.screen_rect().width(),ctx.screen_rect().height()],"quality":streets.quality,"native_roads":streets.streets.len(),"native_territorial_objects":plan.districts.len(),"rebuild_model_delta":now[0].saturating_sub(base[0]),"rebuild_visual_delta":now[1].saturating_sub(base[1]),"snapshot_delta":now[2].saturating_sub(base[2]),"worker_delta":now[3].saturating_sub(base[3]),"counters":crate::performance::counters(),"district_draw":atlas.district_cache.stats,"note":"Actual application frame wall time, not GPU-only; process CPU uses single-core equivalent. Event-to-next frame is not measured input-to-display."}));}
         egui::Window::new("Производительность").open(&mut self.open).resizable(false).show(ctx,|ui|{
             ui.monospace(format!("{:.1} кадр/с · {:.1} мс/кадр",1000./mean,mean));
             ui.small(format!("Пик за {} кадров · {:.1} мс",self.frames.len(),worst));
             crate::performance::panel(ui,&self.frames);
-            if self.switch_ms > 0. {
-                ui.label(format!("Отклик интерфейса · {:.1} мс",self.switch_ms));
-            }
+            if self.switch_ms > 0. {ui.label(format!("Переключение области → следующий кадр · {:.1} мс",self.switch_ms));}
+            ui.small("Замер 120 фактических кадров. Для отдельного теста оставьте сцену в покое, перемещайтесь или редактируйте.");
+            if ui.button("Начать замер 120 кадров").clicked(){self.measurement=Some((Vec::with_capacity(120),crate::performance::counts()));self.interval_mode=format!("{:?} / {}",atlas.scale,atlas.desk.title());self.last_measurement=None;}
+            if let Some((v,_))=&self.measurement{ui.label(format!("Замер: {}/120",v.len()));}
+            if let Some(report)=&self.last_measurement{if ui.button("Копировать JSON замера").clicked(){ui.ctx().copy_text(serde_json::to_string_pretty(report).unwrap_or_default());}}
+
         });
     }
 }
@@ -350,6 +357,11 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let parent=primary.get_single().ok().and_then(|entity|windows.get_window(entity)).map(|window|&**window);
     let ctx=contexts.ctx_mut();
     perf.tick();
+    // Egui text/paste/click interactions can persist metadata without rebuilding geometry.
+    // Pointer motion and wheel navigation over the scene are not edits.
+    let ui_event=ctx.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::Text(_)|egui::Event::Paste(_)|egui::Event::Key{pressed:true,..}|egui::Event::PointerButton{pressed:false,..})));
+    if ui_event&&(ctx.wants_keyboard_input()||ctx.is_pointer_over_area()||vault.open||book.open||plan.phase_ui.open){project.model_event();}
+
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     let shortcut = |key: &str| format!("{modifier}{key}");
     let narrow = ctx.screen_rect().width() < 1540.;
@@ -379,12 +391,13 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         project.note_dirty=vault.dirty_note();
         return
     }
-    if views.capture(&mut commands, &mut state) {
+    let capture_active=views.capture(&mut commands, &mut state);
+    if capture_active {project.capture_activity(true);
         atlas.paint(ctx,&orbit,&plan,&streets,&state,&[]);
         return;
     }
     state.publishing=book.open;
-    if book.render_step(ctx,&mut state,&mut atlas,&mut orbit,&mut studio,&env,&mut streets,&mut plan,&mut views,&mut commands){return}
+    let book_render=book.render_step(ctx,&mut state,&mut atlas,&mut orbit,&mut studio,&env,&mut streets,&mut plan,&mut views,&mut commands);project.capture_activity(book_render);if book_render{return}
     if book.open {
         streets.ui_blocked=true;
         streets.keyboard_blocked=true;
@@ -864,8 +877,9 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     if previous_desk != atlas.desk {perf.pending=perf.previous;}
     updater.tick(ctx);
     ai.show(ctx, &mut ai_paste);
-    perf.show(ctx);
+    perf.show(ctx,&atlas,&streets,&plan);
     appearance.show(ctx);
+    if ui_event&&(ctx.wants_keyboard_input()||ctx.is_pointer_over_area()){project.model_event();}
     streets.ui_blocked=plan.wiki_ui.consume_pick||atlas.switching_view()||searching||state.map_open||ctx.is_pointer_over_area()||ctx.wants_pointer_input();
     streets.keyboard_blocked=searching||state.map_open||ctx.wants_keyboard_input();
     streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
@@ -931,7 +945,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                 }
                 if buildings+roads+imported_features.len()>0{
                     for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();buildings=0;for (ring,height,source) in imported_buildings{if plan.import_native_building(ring,height,Some(source)).is_some(){buildings+=1;}}
-                    let thematic=imported_features.len();plan.districts=imported_features;
+                    let thematic=imported_features.len();plan.districts=imported_features;plan.district_revision=new_id();
                     state.origin=Some([lat,lon]);orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Загружено зданий {buildings}, коридоров {roads}, транспортных объектов {thematic}");
                 }else{state.status="Нет подходящей геометрии OSM. Сцена сохранена.".into();}

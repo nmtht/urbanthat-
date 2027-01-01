@@ -13,16 +13,17 @@ const REPOSITORY_ID:u64=1388884584;
 const LEGACY_FLOOR:u64=80;
 const MAC:bool=cfg!(target_os="macos");
 const NAME:&str=if MAC{"Update-macOS-ARM64"}else{"Update-Windows-X64"};
+fn experimental()->bool{option_env!("UT_EXPERIMENTAL")==Some("1")}
 fn version()->u64{option_env!("UT_BUILD").unwrap_or("0").parse().unwrap_or(0)}
 pub fn label()->String{
     let n=version();
-    format!("v{} · main · {}",env!("CARGO_PKG_VERSION"),if n==0{"локальная".into()}else{format!("сборка №{n}")})
+    format!("v{} · {} · {}",env!("CARGO_PKG_VERSION"),if experimental(){"experimental"}else{BRANCH},if n==0{"локальная".into()}else{format!("сборка №{n}")})
 }
 pub(crate) fn build_info()->Value{
-    serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"build":version(),"channel":BRANCH,"release":!cfg!(debug_assertions),"auto_update":can_update()})
+    serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"build":version(),"channel":if experimental(){"experimental"}else{BRANCH},"release":!cfg!(debug_assertions)&&!experimental(),"auto_update":can_update(),"optimized":!cfg!(debug_assertions)})
 }
 fn supported()->bool{cfg!(any(all(target_os="macos",target_arch="aarch64"),all(target_os="windows",target_arch="x86_64")))}
-fn can_update()->bool{supported()&&version()>LEGACY_FLOOR&&!cfg!(debug_assertions)}
+fn can_update()->bool{supported()&&version()>LEGACY_FLOOR&&!cfg!(debug_assertions)&&!experimental()}
 #[derive(Clone,Debug)]
 struct Package{build:u64,id:u64,sha:String,size:u64}
 #[derive(Clone,Debug)]
@@ -256,8 +257,8 @@ mod tests{
     })}
     #[test]fn identity_matches_compile_time_build(){
         let identity=build_info();
-        assert_eq!(identity["channel"],"main");assert_eq!(identity["build"],version());
-        assert_eq!(identity["release"],!cfg!(debug_assertions));assert_eq!(identity["auto_update"],can_update());
+        assert_eq!(identity["channel"],if experimental(){"experimental"}else{"main"});assert_eq!(identity["build"],version());
+        assert_eq!(identity["release"],!cfg!(debug_assertions)&&!experimental());assert_eq!(identity["auto_update"],can_update());
     }
     #[test]fn main_channel_only_and_monotonic_floor(){
         assert!(approved_run(&run(80,27)).is_none());

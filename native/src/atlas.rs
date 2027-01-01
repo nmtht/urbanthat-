@@ -48,10 +48,23 @@ pub struct Atlas {
     pub scale: Scale,
     pub locked: Option<Scale>,
     cache: Vec<AreaFill>,
+    pub(crate) district_cache:super::districts::RenderCache,
+    road_map:RoadMapCache,
     anchors: Vec<(usize, Vec2, f64)>,
     contours: Vec<[Vec2; 2]>,
     contour_key: Option<(u64, Option<[f64; 2]>,u16)>,
     relief:crate::terrain::relief::Relief,
+}
+// Runtime-only road envelope/class/length index, preserving source order and exact paths.
+#[derive(Clone,Copy)]
+struct RoadBox{index:usize,lo:[f32;2],hi:[f32;2]}
+impl rstar::RTreeObject for RoadBox{type Envelope=rstar::AABB<[f32;2]>;fn envelope(&self)->Self::Envelope{rstar::AABB::from_corners(self.lo,self.hi)}}
+#[derive(Default)]
+struct RoadMapCache{key:Option<(u64,u64,usize)>,tree:rstar::RTree<RoadBox>,lengths:Vec<f32>,widths:Vec<f32>,sources_key:Option<(u64,u64,u64,u64)>,existing:std::collections::HashSet<u64>}
+impl RoadMapCache{
+    fn ensure(&mut self,streets:&StreetEditor,model_rev:u64,editing:bool){let key=(streets.revision,model_rev,streets.streets.len());if self.key==Some(key)&&!streets.dirty&&!editing{return}self.key=Some(key);self.lengths=streets.streets.iter().map(|s|s.points.windows(2).map(|w|w[0].distance(w[1])).sum()).collect();self.widths=streets.streets.iter().map(|s|s.profile.total()).collect();self.tree=rstar::RTree::bulk_load(streets.streets.iter().enumerate().filter_map(|(index,s)|{let first=*s.points.first()?;let(lo,hi)=s.points.iter().fold((first,first),|(lo,hi),&q|(lo.min(q),hi.max(q)));Some(RoadBox{index,lo:lo.to_array(),hi:hi.to_array()})}).collect());}
+    fn visible(&self,min:Vec2,max:Vec2,px:f32)->Vec<usize>{let pad=Vec2::splat(12./px.max(1e-9));let mut ids=self.tree.locate_in_envelope_intersecting(&rstar::AABB::from_corners((min-pad).to_array(),(max+pad).to_array())).map(|x|x.index).collect::<Vec<_>>();ids.sort_unstable();ids}
+    fn existing(&mut self,streets:&StreetEditor,plan:&Planning,import:&ImportState){let key=(streets.revision,plan.model_revision,import.terrain_revision,import.link.history_hint());if self.sources_key!=Some(key)||streets.dirty{self.existing=import.link.existing_ids();self.sources_key=Some(key);}}
 }
 #[derive(Default)]
 struct MapTransition {
@@ -315,6 +328,7 @@ impl Atlas {
                 clip.top() - screen.center().y,
             ) / px;
         let max = min + Vec2::new(clip.width(), clip.height()) / px;
+        let road_ids=if visible(1){self.road_map.ensure(streets,plan.model_revision,streets.tool==Tool::Vertex&&ctx.input(|i|i.pointer.primary_down()));self.road_map.visible(min,max,px)}else{vec![]};
         let mut mesh = egui::Mesh::default();
         for area in &self.cache {
             if !visible(area.bit) {
@@ -389,8 +403,9 @@ impl Atlas {
             if plan.layers.visible(plan.boundary_id){path(&plan.boundary, 1.8, ACCENT, true);}
         }
         if visible(1) {
-            let existing_ids=import.link.existing_ids();
-            // Draw casings before centre lines, in order of importance.
+            if self.desk==Desk::Territory{self.road_map.existing(streets,plan,import);}
+            let mut by_class:[Vec<usize>;5]=std::array::from_fn(|_|vec![]);for &i in &road_ids{let s=&streets.streets[i];if plan.layers.visible(s.id){by_class[s.profile.road_class as usize].push(i);}}
+            // Draw casings before centre lines, in order of importance and original feature order.
             for (class, weight, ink) in [
                 (RoadClass::Access, 0.8, Ink::from_gray(181)),
                 (RoadClass::Local, 1.4, Ink::from_rgb(133, 139, 160)),
@@ -399,14 +414,10 @@ impl Atlas {
                 (RoadClass::Expressway, 6., Ink::from_rgb(55, 69, 123)),
             ] {
                 for casing in [true, false] {
-                    for road in streets
-                        .streets
-                        .iter()
-                        .filter(|s| plan.layers.visible(s.id)&&s.profile.road_class == class)
-                    {
-                        let w = (road.profile.total() * px * 0.38).clamp(weight, weight * 3.);
-                        path(
-                            &road.points,
+                    for &i in &by_class[class as usize] {
+                        let road=&streets.streets[i];if road.points.len()<2{continue;}
+                        let w = (self.road_map.widths[i] * px * 0.38).clamp(weight, weight * 3.);
+                        paint.add(egui::Shape::line(road.points.iter().copied().map(project).collect(),Stroke::new(
                             if casing { w + 2. } else { w },
                             if casing {
                                 PAPER
@@ -414,15 +425,14 @@ impl Atlas {
                                 Ink::from_gray(211)
                             } else if analysis {
                                 Ink::from_gray(160)
-                            } else if self.desk==Desk::Territory && !existing_ids.contains(&road.id){
+                            } else if self.desk==Desk::Territory && !self.road_map.existing.contains(&road.id){
                                 Ink::from_rgb(105,105,255)
                             } else if road.profile.rail > 0 {
                                 ACCENT
                             } else {
                                 ink
                             },
-                            false,
-                        );
+                        )));
                     }
                 }
             }
@@ -491,7 +501,7 @@ impl Atlas {
                 },
             ));
         }
-        if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);let mut key=plan.district_legend();if !key.is_empty(){key.extend(rows.into_iter().take(4));key.truncate(((clip.height()-115.)/20.).max(1.) as usize);rows=key;}}
+        if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);let mut key=self.district_cache.legend(plan);if !key.is_empty(){key.extend(rows.into_iter().take(4));key.truncate(((clip.height()-115.)/20.).max(1.) as usize);rows=key;}}
         if transport{rows=legend.iter().map(|(label,c)|(label.as_str(),*c)).collect();}
         let panel = crate::design::free_corner(
             clip,
@@ -525,8 +535,8 @@ impl Atlas {
                 }
             }
             if visible(1) && !self.style.hide_roads {
-                for road in &streets.streets {
-                    if !plan.layers.visible(road.id){continue}
+                for &i in &road_ids {
+                    let road=&streets.streets[i];if !plan.layers.visible(road.id){continue}
                     let major = matches!(
                         road.profile.road_class,
                         RoadClass::Collector | RoadClass::Arterial | RoadClass::Expressway
@@ -535,7 +545,7 @@ impl Atlas {
                         continue;
                     }
                     let segments = road.points.windows(2);
-                    let length: f32 = segments.clone().map(|w| w[0].distance(w[1])).sum();
+                    let length=self.road_map.lengths[i];
                     if length * px < 110. {
                         continue;
                     }
@@ -608,7 +618,7 @@ impl Atlas {
         if self.desk==Desk::Territory && plan.district_ui.open && plan.district_ui.wash>0{
             paint.rect_filled(clip,0.,egui::Color32::from_white_alpha((plan.district_ui.wash as f32*2.55) as u8));
         }
-        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){plan.draw_districts(&paint,project,px);}
+        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){plan.draw_districts_cached(&paint,project,px,min,max,&mut self.district_cache);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();
@@ -960,3 +970,7 @@ fn same_editable_site_survives_all_three_representations() {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn atlas_road_map_bbox_order_and_revisions(){let mut roads=StreetEditor::default();for (i,x) in [0.,3000.,30.,-4000.].into_iter().enumerate(){roads.streets.push(Street{id:(i+1) as u64,source:None,points:vec![Vec2::new(x,0.),Vec2::new(x+20.,0.)],profile:Profile::default(),name:format!("{i}"),layer:0});}let mut cache=RoadMapCache::default();cache.ensure(&roads,1,false);assert_eq!(cache.visible(Vec2::splat(-10.),Vec2::splat(100.),1.),vec![0,2]);roads.dirty=false;roads.streets[1].points=vec![Vec2::new(40.,10.),Vec2::new(70.,10.)];cache.ensure(&roads,1,true);assert_eq!(cache.visible(Vec2::splat(-10.),Vec2::splat(100.),1.),vec![0,1,2]);assert_eq!(cache.lengths[1],30.);roads.streets[0].points=vec![Vec2::splat(5000.),Vec2::splat(5020.)];roads.revision+=1;cache.ensure(&roads,1,false);assert_eq!(cache.visible(Vec2::splat(-10.),Vec2::splat(100.),1.),vec![1,2]);}

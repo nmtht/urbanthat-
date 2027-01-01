@@ -128,6 +128,8 @@ impl Catalog {
     }
 }
 impl Link {
+    pub(crate) fn history_hint(&self)->u64{use std::hash::{Hash,Hasher};let mut h=std::collections::hash_map::DefaultHasher::new();self.path.hash(&mut h);self.sources.len().hash(&mut h);self.styles.len().hash(&mut h);self.views.len().hash(&mut h);self.areas.len().hash(&mut h);h.finish()}
+
     pub fn attached(&self) -> bool {
         !self.path.is_empty()
     }

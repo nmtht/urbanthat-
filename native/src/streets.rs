@@ -87,6 +87,7 @@ pub struct Street {#[serde(default,skip_serializing_if="Option::is_none")] pub s
 pub enum Tool{#[default] Select,Line,Curve,Freehand,Vertex,Ramp}
 #[derive(Resource)]
 pub struct StreetEditor{
+    snap_index:crate::street_spatial::Index,
     pub rings: Vec<RingRecord>,
     pub junction_edits: Vec<JunctionEdit>,
     last_junction_edits: Vec<JunctionEdit>,
@@ -101,7 +102,7 @@ pub struct StreetEditor{
     drag_vertex:Option<usize>, pub profile_drag:bool,
     pub snap_enabled:bool,pub snap_radius:f32,pub snap_grid:bool,pub snap_ends:bool,pub snap_center:bool,pub snap_edges:bool,pub grid_step:f32,pub revision:u64,pub junction_count:usize,pub night_gain:f32,pub quality:u8,pub season:u8,pub ui_dragging:bool,pub snap_intersections:bool,pub snap_midpoints:bool,junction_points:Vec<Vec2>,last_geometry:Vec<Street>,pub approaches:Vec<(Vec2,Vec2,Profile)>,
 }
-impl Default for StreetEditor{fn default()->Self{Self{rings:vec![],junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,junction_from:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:2,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],approaches:vec![]}}}
+impl Default for StreetEditor{fn default()->Self{Self{snap_index:default(),rings:vec![],junction_edits:vec![],last_junction_edits:vec![],editable_junctions:vec![],selected_junction:None,junction_from:None,unresolved_junction_edits:0,streets:vec![],selected:None,tool:Tool::Select,draft:vec![],hover:None,dirty:true,default_profile:Profile::default(),hour:13.,shown_hour:13.,ui_blocked:false,keyboard_blocked:false,undo:vec![],redo:vec![],drag_vertex:None,profile_drag:false,snap_enabled:true,snap_radius:3.,snap_grid:false,snap_ends:true,snap_center:true,snap_edges:true,grid_step:5.,revision:0,junction_count:0,night_gain:1.6,quality:2,season:1,ui_dragging:false,snap_intersections:true,snap_midpoints:false,junction_points:vec![],last_geometry:vec![],approaches:vec![]}}}
 impl StreetEditor{
     pub fn replace(&mut self,streets:Vec<Street>){self.streets=streets;self.rings.clear();self.junction_edits.clear();self.editable_junctions.clear();self.selected_junction=None;self.selected=None;self.draft.clear();self.undo.clear();self.redo.clear();self.drag_vertex=None;self.dirty=true;}
     pub fn checkpoint(&mut self){}
@@ -129,9 +130,11 @@ impl StreetEditor{
     pub(crate) fn snap_candidate(&self,p:Vec2,skip:Option<usize>,edges:bool)->(Vec2,f32){
         if !self.snap_enabled{return (p,0.)}let mut best=p;let mut distance=self.snap_radius;
         let mut offer=|q:Vec2,priority:f32|{let d=p.distance(q)*priority;if p.distance(q)<=self.snap_radius&&d<distance{best=q;distance=d;}};
-        if self.snap_intersections{for &q in &self.junction_points{offer(q,0.65);}}
+        let indexed=self.snap_index.valid(self.revision,self.streets.len(),self.dirty);
+        if self.snap_intersections{if indexed{for i in self.snap_index.junctions(p,self.snap_radius){offer(self.junction_points[i],0.65);}}else{for &q in &self.junction_points{offer(q,0.65);}}}
         if self.snap_grid{offer((p/self.grid_step).round()*self.grid_step,1.);}
-        for (i,s) in self.streets.iter().enumerate(){if Some(i)==skip||s.layer!=0{continue}
+        let candidates=if indexed{self.snap_index.roads(p,self.snap_radius)}else{(0..self.streets.len()).collect()};
+        for i in candidates{let s=&self.streets[i];if Some(i)==skip||s.layer!=0{continue}
             if self.snap_ends{for &q in &s.points{offer(q,0.70);}}
             for w in s.points.windows(2){if self.snap_midpoints{offer((w[0]+w[1])*0.5,0.85);}if self.snap_center{offer(closest(p,w[0],w[1]),1.);}
                 if edges&&self.snap_edges{let d=(w[1]-w[0]).normalize_or_zero();let n=normal(d);for side in s.profile.bounds(){offer(closest(p,w[0]+n*side,w[1]+n*side),0.9);}}
@@ -139,8 +142,8 @@ impl StreetEditor{
         }(best,distance)
     }
 }
-pub fn select(p: Vec2, streets: &[Street]) -> Option<usize> {
-    streets.iter().enumerate().filter_map(|(i, street)| {
+fn select_candidates(p:Vec2,streets:&[Street],ids:impl Iterator<Item=usize>)->Option<usize>{
+    ids.filter_map(|i| {let street=&streets[i];
         let [min, max] = street.profile.bounds();
         let distance = street.points.windows(2).filter_map(|points| {
             let axis = (points[1] - points[0]).normalize_or_zero();
@@ -152,6 +155,8 @@ pub fn select(p: Vec2, streets: &[Street]) -> Option<usize> {
         Some((i, distance))
     }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
 }
+pub fn select(p:Vec2,streets:&[Street])->Option<usize>{select_candidates(p,streets,0..streets.len())}
+impl StreetEditor{pub(crate) fn select_indexed(&self,p:Vec2)->Option<usize>{if self.snap_index.valid(self.revision,self.streets.len(),self.dirty){select_candidates(p,&self.streets,self.snap_index.roads(p,2.1).into_iter())}else{select(p,&self.streets)}}pub(crate) fn near_road_indices(&self,p:Vec2,r:f32)->Vec<usize>{if self.snap_index.valid(self.revision,self.streets.len(),self.dirty){self.snap_index.roads(p,r)}else{(0..self.streets.len()).collect()}}}
 pub fn crossing(a:Vec2,b:Vec2,c:Vec2,d:Vec2)->Option<(f32,f32)>{
     let u=b-a;let v=d-c;let den=u.perp_dot(v);if den.abs()<0.00001{return None}
     let t=(c-a).perp_dot(v)/den;let s=(c-a).perp_dot(u)/den;
@@ -217,12 +222,12 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
     });
     let over_ui=state.ui_blocked;
     let pointer=pointer.map(|p| {
-        if !over_ui && atlas.desk==Desk::Territory && state.snap_enabled {
+        if !over_ui && atlas.desk==Desk::Territory && state.snap_enabled && !matches!(state.tool,Tool::Select) {
             atlas.browser.snap(&import.link,p,state.snap_radius)
         }else{p}
     });
     state.hover=if over_ui{None}else{pointer.and_then(|p|{
-        if state.tool!=Tool::Ramp {Some(plan.snap_transport(p,&state))}
+        if matches!(state.tool,Tool::Select)||state.tool==Tool::Vertex&&state.drag_vertex.is_none(){Some(p)}else if state.tool!=Tool::Ramp {Some(plan.snap_transport(p,&state))}
         else if state.draft.len()==1 {Some(p)}
         else {ramp_endpoint(p,&state.streets,state.snap_radius.max(6.)).map(|(_,q)|q)}
     })};
@@ -230,7 +235,7 @@ pub fn street_input(atlas:Res<Atlas>,mut state:ResMut<StreetEditor>,import:Res<I
         if let Some(p)=pointer{
             if mouse.just_pressed(MouseButton::Left){
                 match state.tool{
-                    Tool::Select=>{state.selected=select(p,&state.streets);},
+                    Tool::Select=>{state.selected=state.select_indexed(p);},
                     Tool::Line|Tool::Curve=>{let q=plan.snap_transport(p,&state);state.draft.push(q);let n=if state.tool==Tool::Line{2}else{3};if state.draft.len()==n{let pts=std::mem::take(&mut state.draft);let pts=if n==3{quadratic(pts[0],pts[1],pts[2])}else{pts};state.add(pts);plan.adopt_street(&mut state);}},
                     Tool::Ramp=>{
                         plan.notice.clear();
@@ -910,7 +915,7 @@ pub fn rebuild_streets(mut c:Commands,mut state:ResMut<StreetEditor>,mut m:ResMu
     add_structure_junctions(&mut nodes,&segs,&state.streets,&state.approaches);
     state.unresolved_junction_edits=apply_junction_edits(&mut nodes,&state.junction_edits);
     state.editable_junctions=nodes.iter().filter(|node|node.approaches().is_some()).cloned().collect();
-    state.junction_count=nodes.len()+state.rings.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets||state.last_junction_edits!=state.junction_edits{state.last_geometry=state.streets.clone();state.last_junction_edits=state.junction_edits.clone();state.revision=state.revision.wrapping_add(1);}
+    state.junction_count=nodes.len()+state.rings.len();state.junction_points=nodes.iter().filter(|n|n.layer==0).map(|n|n.p).collect();if state.last_geometry!=state.streets||state.last_junction_edits!=state.junction_edits{state.last_geometry=state.streets.clone();state.last_junction_edits=state.junction_edits.clone();state.revision=state.revision.wrapping_add(1);let mut index=std::mem::take(&mut state.snap_index);index.rebuild(&state.streets,&state.junction_points,state.revision);state.snap_index=index;}
     for n in &nodes{batches[1].polygon(&junction_polygon(n,true),0.075);batches[0].polygon(&junction_polygon(n,false),0.13);}
     // Zebra crossings and stop lines on each junction approach, on the carriageway.
     for node in &nodes{
@@ -1285,3 +1290,5 @@ impl StreetEditor{
         self.selected=None;self.selected_junction=Some(r.center);self.dirty=true;
     }
 }
+
+#[test]fn indexed_street_snap_and_pick_matches_exhaustive(){let mut s=StreetEditor::default();for i in 0..40 {s.streets.push(Street{source:None,id:i+1,points:vec![Vec2::new(i as f32*30.,-10.),Vec2::new(i as f32*30.,50.),Vec2::new(i as f32*30.+7.,68.)],profile:Profile::default(),name:String::new(),layer:0});}s.junction_points=vec![Vec2::ZERO,Vec2::new(30.,50.)];s.snap_index.rebuild(&s.streets,&s.junction_points,s.revision);for x in (0..1200).step_by(7){for y in [-11.,0.,45.,60.,80.]{let p=Vec2::new(x as f32,y);s.dirty=false;let got=s.snap_candidate(p,None,true);let picked=s.select_indexed(p);s.dirty=true;assert_eq!(got,s.snap_candidate(p,None,true));assert_eq!(picked,select(p,&s.streets));}}}

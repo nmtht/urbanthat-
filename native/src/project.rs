@@ -32,9 +32,25 @@ impl ProjectData{
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub enum ProjectAction{Save,Open,New,Recover,Undo,Redo,Close}
 struct RecoveryWorker{bytes:Vec<u8>,rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<(),String>>>}
+// History snapshots are admitted only by explicit UI/model revisions, not an idle timer.
+// Serialization and delta construction are bounded to one worker; a pending file/undo action
+// waits asynchronously for the latest completed snapshot, so no edit can be lost.
+#[derive(Clone,PartialEq)]
+struct HistoryStamp{streets:u64,model:u64,district:u64,terrain:u64,origin:Option<[f64;2]>,quality:u8,hour:u32,gain:u32,season:u8,weather:u8,link:u64}
+impl HistoryStamp{fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{Self{streets:streets.revision,model:plan.model_revision,district:plan.district_revision,terrain:import.terrain_revision,origin:import.origin,quality:streets.quality,hour:streets.hour.to_bits(),gain:streets.night_gain.to_bits(),season:env.season,weather:env.weather,link:import.link.history_hint()}}}
+struct SnapshotResult{bytes:Vec<u8>,change:Option<history::Change>}
+struct SnapshotWorker{rx:std::sync::Mutex<std::sync::mpsc::Receiver<Result<SnapshotResult,String>>>}
+#[derive(Default)]struct HistoryGate{stamp:Option<HistoryStamp>,pending:bool,flush:Option<ProjectAction>,capture_active:bool}
+impl HistoryGate{
+    fn hint(&mut self){self.pending=true;}
+    fn revision(&mut self,s:HistoryStamp){if self.stamp.as_ref()!=Some(&s){self.stamp=Some(s);self.pending=true;}}
+    fn flush(&mut self,a:Option<ProjectAction>){if a!=self.flush{self.flush=a;if a.is_some(){self.pending=true;}}}
+    fn ready(&self,initial:bool,busy:bool,dragging:bool,now:f32,check:f32)->bool{!busy&&!self.capture_active&&(!dragging||self.flush.is_some())&&(initial||self.pending&&(now>=check||self.flush.is_some()))}
+    fn begin(&mut self){self.pending=false;}
+}
 #[derive(Resource)]
-pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,path_error:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>}
-impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open_fit:None,open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),path_error:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None}}}
+pub struct ProjectSession{pub note_dirty:bool,resume:Option<(ProjectAction,Option<String>)>,discard:bool,overwrite:bool,recovery_id:u64,recoveries:Vec<PathBuf>,pub path:String,open_fit:Option<(Vec2,f32)>,pub open:bool,pub dialog_action:ProjectAction,dialog_path:String,path_error:String,pending_path:Option<String>,pub autosave:bool,pub message:String,pub request:Option<ProjectAction>,pub history_open:bool,undo:VecDeque<history::Change>,redo:Vec<history::Change>,current:Option<Vec<u8>>,saved:Option<Vec<u8>>,last_recovery:Option<Vec<u8>>,check_at:f32,autosave_at:f32,pub dirty:bool,pub confirm:Option<ProjectAction>,recovery_worker:Option<RecoveryWorker>,snapshot_worker:Option<SnapshotWorker>,history_gate:HistoryGate}
+impl Default for ProjectSession{fn default()->Self{Self{note_dirty:false,resume:None,discard:false,overwrite:false,recovery_id:new_id(),recoveries:vec![],path:String::new(),open_fit:None,open:false,dialog_action:ProjectAction::Open,dialog_path:String::new(),path_error:String::new(),pending_path:None,autosave:true,message:"Новый несохранённый проект".into(),request:None,history_open:false,undo:VecDeque::new(),redo:vec![],current:None,saved:None,last_recovery:None,check_at:0.,autosave_at:0.,dirty:false,confirm:None,recovery_worker:None,snapshot_worker:None,history_gate:HistoryGate::default()}}}
 fn default_path()->PathBuf{std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(||PathBuf::from(".")).join("Documents").join("UrbanThat").join("Без названия.urbanthat")}
 fn recovery_path()->PathBuf{default_path().with_file_name("Recovery.urbanthat")}
 fn atomic_save(path:&Path,bytes:&[u8])->Result<(),String>{write_file(path,bytes,true)}
@@ -102,7 +118,15 @@ impl ProjectSession{
         self.recovery_id=new_id();self.last_recovery=None;
         self.recovery_worker=None;self.autosave_at=0.;
     }
-    pub fn can_undo(&self)->bool{!self.undo.is_empty()}
+    pub(crate) fn model_event(&mut self){self.history_gate.hint();}
+    pub(crate) fn capture_activity(&mut self,active:bool){if self.history_gate.capture_active&&!active{self.history_gate.hint();}self.history_gate.capture_active=active;}
+    pub fn can_undo(&self)->bool{!self.undo.is_empty()||self.snapshot_worker.is_some()}
+    fn prepare_snapshot(&mut self,data:ProjectData){
+        let old=self.current.clone();let (tx,rx)=std::sync::mpsc::sync_channel(1);self.history_gate.begin();
+        std::thread::spawn(move||{let started=std::time::Instant::now();let result=serde_json::to_vec(&data).map(|bytes|{let change=old.as_ref().filter(|old|**old!=bytes).map(|old|history::Change::new(old,&bytes));SnapshotResult{bytes,change}}).map_err(|e|e.to_string());crate::performance::snapshot_worker(started);let _=tx.send(result);});self.snapshot_worker=Some(SnapshotWorker{rx:std::sync::Mutex::new(rx)});
+    }
+    fn accept_snapshot(&mut self,result:SnapshotResult){if self.current.is_none(){let pending=self.history_gate.pending;self.reset_history(result.bytes,true);self.history_gate.pending=pending;return}if let Some(change)=result.change{self.record_prepared(change);self.current=Some(result.bytes);self.dirty=self.current!=self.saved;}}
+    fn poll_snapshot(&mut self)->Result<(),String>{let received=self.snapshot_worker.as_ref().and_then(|job|match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Снимок истории прерван".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None});if let Some(v)=received{self.snapshot_worker=None;self.accept_snapshot(v?);}Ok(())}
     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
     fn observe(&mut self,bytes:Vec<u8>){
         if self.current.as_ref()==Some(&bytes){return}
@@ -110,7 +134,7 @@ impl ProjectSession{
         self.current=Some(bytes);
         self.dirty=self.saved.as_ref()!=self.current.as_ref();
     }
-    fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;}
+    fn reset_history(&mut self,bytes:Vec<u8>,saved:bool){self.undo.clear();self.redo.clear();self.current=Some(bytes.clone());self.saved=saved.then_some(bytes);self.dirty=!saved;self.history_gate.pending=false;}
 }
 // Opening urban districts at the generic 370m site camera is misleading.
 // Keep existing camera behavior for small projects and never persist this fit.
@@ -357,7 +381,7 @@ impl SnapshotCache {
     }
 }
 
-pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,mut exit:EventWriter<AppExit>,mut cache: Local<SnapshotCache>,atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
+pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,mut exit:EventWriter<AppExit>,atlas:Res<Atlas>,mut session:ResMut<ProjectSession>,mut streets:ResMut<StreetEditor>,mut plan:ResMut<Planning>,mut env:ResMut<Environment>,mut import:ResMut<ImportState>,keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,time:Res<Time>){
     if closing.read().count()>0 && !session.open {
         if session.note_dirty{session.message="Сохраните изменения заметки перед закрытием".into();}
         else{session.request=Some(ProjectAction::Close);}
@@ -370,19 +394,19 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
         if cmd&&keys.just_pressed(KeyCode::KeyN){session.request=Some(ProjectAction::New);}
         if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if !plan.phase_ui.open && !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && plan.kind_matches(atlas.desk) && cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if !plan.phase_ui.open&&cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if !plan.phase_ui.open && !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
     }
-    if session.current.is_some() && (streets.ui_dragging||mouse.pressed(MouseButton::Left))&&session.request.is_none(){return}
-    if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
-        session.check_at=now+0.35;
-        plan.wiki_prune(&streets);
-        match cache.changed(ProjectData::capture(&streets,&plan,&env,&import)) {
-            Ok(Some(bytes)) if session.current.is_none() => session.reset_history(bytes,true),
-            Ok(Some(bytes)) => session.observe(bytes),
-            Ok(None) => (),
-            Err(e) => {session.message=format!("Ошибка создания снимка — {e}");session.request=None;session.cancel();session.dirty=true;return;},
-        }
+    // A file/Undo command always flushes the latest live model before acting; the UI remains responsive while the worker finishes.
+    let stamp=HistoryStamp::capture(&streets,&plan,&env,&import);session.history_gate.revision(stamp);
+    if keys.get_just_pressed().next().is_some()||mouse.just_released(MouseButton::Left)&&streets.ui_blocked{session.history_gate.hint();}
+    let request=session.request;session.history_gate.flush(request);
+    if let Err(e)=session.poll_snapshot(){session.message=format!("Ошибка снимка — {e}");session.request=None;session.history_gate.flush(None);session.history_gate.hint();session.dirty=true;return}
+    let dragging=streets.ui_dragging||mouse.pressed(MouseButton::Left);
+    if session.history_gate.ready(session.current.is_none(),session.snapshot_worker.is_some(),dragging,now,session.check_at){
+        let started=std::time::Instant::now();plan.wiki_prune(&streets);let data=ProjectData::capture(&streets,&plan,&env,&import);
+        session.check_at=now+0.20;session.prepare_snapshot(data);crate::performance::snapshot_capture(started);
     }
+    if session.snapshot_worker.is_some()||session.request.is_some()&&session.history_gate.pending{return}
     if let Some(action)=session.request.take(){
-        cache.previous = None;
+        session.history_gate.flush(None);
         if action==ProjectAction::Recover && session.pending_path.is_none(){
             session.recoveries=storage::recoveries();
             session.show_file_dialog(action);
@@ -442,7 +466,7 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
             }
         }
     }
-    if session.autosave&&now>=session.autosave_at&&session.recovery_worker.is_none(){session.autosave_at=now+30.;if session.dirty&&session.current!=session.last_recovery{if let Some(bytes)=session.current.clone(){let (tx,rx)=std::sync::mpsc::channel();let data=bytes.clone();let id=session.recovery_id;let name=session.path.clone();std::thread::spawn(move||{let _=tx.send(storage::recover(id,&name,&data));});session.recovery_worker=Some(RecoveryWorker{bytes,rx:std::sync::Mutex::new(rx)});}}}
+    if session.autosave&&!session.history_gate.pending&&now>=session.autosave_at&&session.recovery_worker.is_none(){session.autosave_at=now+30.;if session.dirty&&session.current!=session.last_recovery{if let Some(bytes)=session.current.clone(){let (tx,rx)=std::sync::mpsc::channel();let data=bytes.clone();let id=session.recovery_id;let name=session.path.clone();std::thread::spawn(move||{let _=tx.send(storage::recover(id,&name,&data));});session.recovery_worker=Some(RecoveryWorker{bytes,rx:std::sync::Mutex::new(rx)});}}}
 }
 #[cfg(test)]mod tests{use super::*;
 #[test]
@@ -871,3 +895,48 @@ pub(crate) fn check_wiki_project(path:Option<&Path>)->Result<serde_json::Value,S
     Ok(serde_json::json!({"wiki":original_summary,"native_selection":true,"native_forest_add":true,"note_metric_crud":true,"source_filter":true,"deleted_object_unlinked":true,"deleted_object_history_restored":true,"deleted_note_unlinked":true,"undo_redo":true,"save_reopen":true,"version":4,"v3_guard":true,"source_unchanged":true,"geometry_simulation_phases_unchanged":true,"invalid_reference_guard":true,"unsafe_photo_guard":true,"legacy_no_wiki":true}))
 }
 #[test]fn wiki_native_history_and_selection(){assert!(check_wiki_project(None).is_ok());}
+
+#[test]fn idle_snapshot_gate_admits_only_real_hint_or_flush(){let mut g=HistoryGate::default();let s=HistoryStamp::capture(&StreetEditor::default(),&Planning::default(),&Environment::default(),&ImportState::default());g.revision(s.clone());assert!(g.ready(true,false,false,0.,0.));g.begin();for i in 0..1000{g.revision(s.clone());assert!(!g.ready(false,false,false,i as f32,0.));}g.hint();assert!(!g.ready(false,false,true,10.,0.));assert!(g.ready(false,false,false,10.,0.));g.begin();g.flush(Some(ProjectAction::Save));assert!(g.ready(false,false,true,10.,20.));g.begin();g.flush(Some(ProjectAction::Save));assert!(!g.ready(false,false,false,100.,0.));g.flush(None);}
+#[test]fn asynchronous_snapshot_retains_undo_redo_and_source(){let s=StreetEditor::default();let p=Planning::default();let e=Environment::default();let i=ImportState::default();let mut data=ProjectData::capture(&s,&p,&e,&i);let mut session=ProjectSession::default();let initial=serde_json::to_vec(&data).unwrap();session.reset_history(initial.clone(),true);data.hour=4.;let changed=serde_json::to_vec(&data).unwrap();session.prepare_snapshot(data);while session.snapshot_worker.is_some(){session.poll_snapshot().unwrap();std::thread::sleep(std::time::Duration::from_millis(1));}assert_eq!(session.current.as_ref(),Some(&changed));assert!(session.can_undo());session.replay(false).unwrap().unwrap();assert_eq!(session.current.as_ref(),Some(&initial));session.replay(true).unwrap().unwrap();assert_eq!(session.current.as_ref(),Some(&changed));}
+
+/// CPU benchmark uses the actual native project loader, planner, exact legacy and cached
+/// district painters plus egui tessellation. No GPU timings, network or source writes.
+pub(crate) fn benchmark_project(path:Option<&Path>,frames:usize,focus:Option<Vec2>,draw_only:bool)->Result<serde_json::Value,String>{
+    use crate::performance::{counts,percentiles};use crate::planning::districts::{RenderCache,DrawStats};
+    let frames=frames.clamp(3,120);let source=path.map(|p|std::fs::read(p).map(md5::compute)).transpose().map_err(|e|e.to_string())?;
+    let t=std::time::Instant::now();let d=if let Some(p)=path{storage::load(p)?.0}else{ProjectData::decode(include_bytes!("../tests/fixtures/alder-dune-wiki.urbanthat"))?};let load_ms=t.elapsed().as_secs_f64()*1000.;
+    let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());d.apply(&mut streets,&mut plan,&mut env,&mut import);import.publishing=true;
+    // Optional public synthetic legal polygons only in the explicit benchmark fixture, never inserted into arbitrary projects.
+    if path.is_none(){use crate::planning::districts::{Feature,Kind};for j in 0..10{for i in 0..20{let lo=Vec2::new(i as f32*35.,j as f32*35.);let mut f=Feature::new(Kind::LegalZone,vec![lo,lo+Vec2::X*35.,lo+Vec2::splat(35.),lo+Vec2::Y*35.],format!("QA synthetic zone {j}"));let mut source=ObjectSource{provider:"QA synthetic source".into(),reference:"fixture:performance".into(),..default()};source.attributes.insert("document_type".into(),"GP".into());source.attributes.insert("source_group_id".into(),format!("row-{j}"));source.attributes.insert("confidence_tier".into(),"rough_draft".into());f.source=Some(source);plan.districts.push(f);}}}
+    let mut app=App::new();app.add_plugins(bevy::core::TaskPoolPlugin::default()).insert_resource(streets).insert_resource(plan).insert_resource(env).insert_resource(import).init_resource::<Atlas>().init_resource::<VisualLibrary>().init_resource::<Assets<Mesh>>().init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>().add_systems(Update,(rebuild_streets,rebuild_planning).chain());
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::Plan;app.world_mut().resource_mut::<Atlas>().desk=Desk::Territory;
+    let t=std::time::Instant::now();app.update();let rebuild_ms=t.elapsed().as_secs_f64()*1000.;
+    let count_summary=app.world().resource::<Planning>().native_object_summary();let roads=app.world().resource::<StreetEditor>().streets.len();let flags=app.world_mut().resource_mut::<Planning>().diagnostic_legal_layers([true,true,true,true,false]);
+    let lohi=app.world().resource::<Planning>().boundary.iter().copied().fold(None,|acc:Option<(Vec2,Vec2)>,q|Some(acc.map_or((q,q),|(lo,hi)|(lo.min(q),hi.max(q))))).unwrap_or((Vec2::splat(-500.),Vec2::splat(500.)));
+    let wide=(lohi.0+lohi.1)*0.5;let local=focus.or_else(||app.world().resource::<Planning>().districts.iter().find(|f|f.kind==crate::planning::districts::Kind::SettlementPoint).and_then(|f|f.points.first().copied())).unwrap_or(wide);
+    let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.,900.));let clip=egui::Rect::from_min_max(egui::pos2(269.,33.),egui::pos2(1105.,868.));let ctx=egui::Context::default();crate::editor::configure_workspace_fonts(&ctx);
+    fn draw_frame(ctx:&egui::Context,screen:egui::Rect,clip:egui::Rect,plan:&Planning,center:Vec2,distance:f32,legacy:bool,cache:&mut RenderCache)->(f64,DrawStats,usize,usize){let t=std::time::Instant::now();let px=screen.height()/(distance*0.83);let project=|p:Vec2|{let v=(p-center)*px;screen.center()+egui::vec2(v.x,v.y)};let lo=center+Vec2::new(clip.left()-screen.center().x,clip.top()-screen.center().y)/px;let hi=lo+Vec2::new(clip.width(),clip.height())/px;let mut stats=DrawStats::default();let out=ctx.run(egui::RawInput{screen_rect:Some(screen),..default()},|ctx|{let painter=ctx.layer_painter(egui::LayerId::background()).with_clip_rect(clip);if legacy{plan.draw_districts_legacy(&painter,project,px);}else{stats=plan.draw_districts_cached(&painter,project,px,lo,hi,cache);}});let meshes=ctx.tessellate(out.shapes,out.pixels_per_point);let verts=meshes.iter().map(|p|match &p.primitive{egui::epaint::Primitive::Mesh(m)=>m.vertices.len(),_=>0}).sum();(t.elapsed().as_secs_f64()*1000.,stats,meshes.len(),verts)}
+    let mut cases=vec![];let wide_distance=((lohi.1-lohi.0).max_element()*1.7).clamp(1300.,600000.);let local_distance=3900.;
+    for (name,center,distance,layers,motion) in [("wide_normal_idle",wide,wide_distance,[true,true,true,true,false],false),("wide_rough_compare",wide,wide_distance,[true,true,true,true,true],false),("local_gp_pan",local,local_distance,[true,false,true,true,true],true),("local_pzz_pan",local,local_distance,[false,true,true,true,true],true),("local_both_pan_zoom",local,local_distance,[true,true,true,true,true],true)]{
+        app.world_mut().resource_mut::<Planning>().diagnostic_legal_layers(layers);let plan=app.world().resource::<Planning>();let mut cache=RenderCache::default();let pos=|i:usize|if motion{center+Vec2::new((i%19)as f32*8.-72.,(i%13)as f32*5.-30.)}else{center};let zoom=|i:usize|if motion{distance*(1.+((i%9)as f32-4.)*0.012)}else{distance};
+        let old_first=draw_frame(&ctx,screen,clip,plan,center,distance,true,&mut cache).0;let (new_first,first_stats,_,_)=draw_frame(&ctx,screen,clip,plan,center,distance,false,&mut cache);
+        let mut old=vec![];let mut new=vec![];let mut sums=[0usize;4];let mut maxverts=[0usize;2];let mut last=DrawStats::default();for i in 0..frames{let(a,_,_,v)=draw_frame(&ctx,screen,clip,plan,pos(i),zoom(i),true,&mut cache);let(b,stats,_,w)=draw_frame(&ctx,screen,clip,plan,pos(i),zoom(i),false,&mut cache);old.push(a);new.push(b);sums[0]+=stats.candidates;sums[1]+=stats.visible_features;sums[2]+=stats.triangulations;sums[3]+=stats.group_unions;maxverts[0]=maxverts[0].max(v);maxverts[1]=maxverts[1].max(w);last=stats;}
+        cases.push(serde_json::json!({"name":name,"layers":layers,"legacy_cpu":percentiles(&old),"cached_cpu":percentiles(&new),"first_legacy_ms":old_first,"first_cached_ms":new_first,"first_stats":first_stats,"last_stats":last,"mean_candidates":sums[0] as f64/frames as f64,"mean_visible_features":sums[1] as f64/frames as f64,"warm_triangulations":sums[2],"warm_union_builds":sums[3],"max_tessellated_vertices_legacy_cached":maxverts}));
+    }
+    app.world_mut().resource_mut::<Planning>().diagnostic_legal_layers(flags);
+    let union=if draw_only{let mut cache=RenderCache::default();cache.diagnostic_union_stats(app.world().resource::<Planning>(),None)}else{let mut cache=RenderCache::default();cache.diagnostic_union_stats(app.world().resource::<Planning>(),None)};
+    // Full actual map painter (including roads, architecture, labels, source filters).
+    let mut full_map=vec![];let mut full_map_pan=vec![];for i in 0..frames*2{let motion=i>=frames;let center=if motion{local+Vec2::new(((i%19)as f32-9.)*8.,0.)}else{wide};let distance=if motion{local_distance}else{wide_distance};let orbit=Orbit{yaw:0.65,pitch:0.85,distance,target:Vec3::new(center.x,0.,center.y),top:true};let t=std::time::Instant::now();let out=ctx.run(egui::RawInput{screen_rect:Some(screen),..default()},|ctx|{egui::SidePanel::left("benchmark_tools").exact_width(269.).show(ctx,|_|{});egui::SidePanel::right("benchmark_properties").exact_width(335.).show(ctx,|_|{});egui::TopBottomPanel::top("benchmark_top").exact_height(33.).show(ctx,|_|{});egui::TopBottomPanel::bottom("benchmark_bottom").exact_height(32.).show(ctx,|_|{});app.world_mut().resource_scope(|w,mut atlas:Mut<Atlas>|{atlas.paint(ctx,&orbit,w.resource::<Planning>(),w.resource::<StreetEditor>(),w.resource::<ImportState>(),&[])});});let _=ctx.tessellate(out.shapes,out.pixels_per_point);if motion{full_map_pan.push(t.elapsed().as_secs_f64()*1000.)}else{full_map.push(t.elapsed().as_secs_f64()*1000.)}}
+    let wiki_cpu=if let Some(book)=app.world().resource::<Planning>().wiki.clone(){let p=app.world().resource::<Planning>();let objects=p.phase_objects(app.world().resource::<StreetEditor>());let sources=p.simulation_sources(app.world().resource::<StreetEditor>());let mut b=Some(book.clone());let mut panel=crate::wiki::Panel::default();panel.smoke(&book);let orbit=Orbit{yaw:0.65,pitch:0.85,distance:wide_distance,target:Vec3::new(wide.x,0.,wide.y),top:true};let mut samples=vec![];for _ in 0..frames{let t=std::time::Instant::now();let out=ctx.run(egui::RawInput{screen_rect:Some(screen),..default()},|ctx|{panel.show(ctx,&mut b,&objects,&sources,None);panel.draw_markers(ctx,b.as_ref().unwrap(),&objects,app.world().resource::<ImportState>(),&orbit,true,None);});let _=ctx.tessellate(out.shapes,out.pixels_per_point);samples.push(t.elapsed().as_secs_f64()*1000.);}if b!=Some(book){return Err("Wiki benchmark changed data".into())}percentiles(&samples)}else{serde_json::Value::Null};
+    let mut history=serde_json::Value::Null;let mut scale=serde_json::Value::Null;let mut editing=serde_json::Value::Null;
+    let capture=|app:&App|ProjectData::capture(app.world().resource::<StreetEditor>(),app.world().resource::<Planning>(),app.world().resource::<Environment>(),app.world().resource::<ImportState>());
+    let bytes=|app:&App|serde_json::to_vec(&capture(app)).map_err(|e|e.to_string());
+    if !draw_only{
+        let original=bytes(&app)?;let mut old=SnapshotCache::default();let mut old_ms=vec![];for _ in 0..5{let t=std::time::Instant::now();let _=old.changed(capture(&app)).map_err(|e|e.to_string())?;old_ms.push(t.elapsed().as_secs_f64()*1000.);}
+        let stamp=HistoryStamp::capture(app.world().resource::<StreetEditor>(),app.world().resource::<Planning>(),app.world().resource::<Environment>(),app.world().resource::<ImportState>());let mut gate=HistoryGate::default();gate.revision(stamp.clone());gate.begin();let mut gate_ms=vec![];let mut captures=0;for i in 0..120{let t=std::time::Instant::now();gate.revision(stamp.clone());if gate.ready(false,false,false,i as f32,0.){captures+=1;}gate_ms.push(t.elapsed().as_secs_f64()*1000.);}if captures!=0{return Err("Idle captured full snapshot".into())}history=serde_json::json!({"legacy_unchanged_full_snapshot":percentiles(&old_ms),"revision_gate_idle":percentiles(&gate_ms),"idle_full_captures":captures});
+        let first=counts();let rev=app.world().resource::<Planning>().model_revision;let mut seq=vec![];for mode in [Scale::District,Scale::Plan,Scale::District,Scale::Plan]{let t=std::time::Instant::now();app.world_mut().resource_mut::<Atlas>().scale=mode;app.update();seq.push(serde_json::json!({"scale":format!("{mode:?}"),"cpu_update_ms":t.elapsed().as_secs_f64()*1000.,"model_revision_unchanged":app.world().resource::<Planning>().model_revision==rev}));}let last=counts();if last[0]!=first[0]||bytes(&app)?!=original{return Err("Camera scale changed native plan or rebuilt model".into())}scale=serde_json::json!({"sequence":seq,"model_rebuild_delta":last[0]-first[0],"visual_rebuild_delta":last[1]-first[1],"geometry_and_metrics_preserved":true,"gpu_measured":false});
+        let t=std::time::Instant::now();let key=app.world().resource::<Planning>().native_test_pick(app.world().resource::<ImportState>());let select_ms=t.elapsed().as_secs_f64()*1000.;if let Some(key)=key{let t=std::time::Instant::now();let(id,height,src)=app.world_mut().resource_mut::<Planning>().native_test_edit(key)?;let edit_ms=t.elapsed().as_secs_f64()*1000.;let t=std::time::Instant::now();app.update();let calc_ms=t.elapsed().as_secs_f64()*1000.;let changed=bytes(&app)?;let mut session=ProjectSession::default();session.reset_history(original.clone(),true);let t=std::time::Instant::now();session.prepare_snapshot(capture(&app));let clone_ms=t.elapsed().as_secs_f64()*1000.;while session.snapshot_worker.is_some(){session.poll_snapshot()?;std::thread::sleep(std::time::Duration::from_millis(1));}let ready_ms=t.elapsed().as_secs_f64()*1000.;if session.current.as_ref()!=Some(&changed){return Err("Async history lost edit".into())}let t=std::time::Instant::now();let undo=session.replay(false)?.ok_or("No Undo")?;let undo_ms=t.elapsed().as_secs_f64()*1000.;if session.current.as_ref()!=Some(&original){return Err("Undo mismatch".into())}let redo=session.replay(true)?.ok_or("No Redo")?;if session.current.as_ref()!=Some(&changed){return Err("Redo mismatch".into())}let(mut s,mut p,mut e,mut i)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());undo.apply(&mut s,&mut p,&mut e,&mut i);redo.apply(&mut s,&mut p,&mut e,&mut i);if !p.native_test_state(id,height,&src){return Err("Native edit/source not restored".into())}editing=serde_json::json!({"native_ray_pick_ms":select_ms,"edit_operation_ms":edit_ms,"native_recalculate_ms":calc_ms,"history_clone_ui_ms":clone_ms,"history_worker_ready_ms":ready_ms,"undo_decode_ms":undo_ms,"undo_redo_source_preserved":true});}
+    }
+    if let Some(p)=path{if Some(md5::compute(std::fs::read(p).map_err(|e|e.to_string())?))!=source{return Err("Benchmark changed source".into())}}
+    Ok(serde_json::json!({"schema":"urbanthat-u1p-cpu/1","source_md5_not_auth":source.map(|x|format!("{x:x}")),"source_unchanged":true,"profile":if cfg!(debug_assertions){"dev-unoptimized"}else{"optimized"},"resolution":[1440,900],"viewport":[269,33,1105,868],"frames_per_case":frames,"quality":app.world().resource::<StreetEditor>().quality,"metrics":count_summary,"roads":roads,"load_ms":load_ms,"initial_native_rebuild_ms":rebuild_ms,"scope":"Actual native loader, legacy/cached territorial renderer and egui CPU tessellation; full cached native map; headless 3D model/update only, no GPU or physical hardware FPS.","district_cases":cases,"group_union":union,"full_native_map_idle":percentiles(&full_map),"full_native_map_pan":percentiles(&full_map_pan),"wiki_panel_cpu":wiki_cpu,"history":history,"scale_only":scale,"native_edit":editing,"counters":crate::performance::counters()}))
+}
