@@ -1555,10 +1555,12 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     if tiles.terrain!=grid {tiles.set_terrain(grid,&mut c);plan.dirty=true;}
     let model_dirty=plan.dirty||plan.last_revision!=streets.revision||plan.last_quality!=streets.quality;
     if !model_dirty{
-        // Map hides existing 3D visuals: preserve them for return, and do not recompute native plan geometry/metrics on zoom.
-        if atlas.scale==Scale::Plan||tiles.scale==Some(atlas.scale){tiles.poll(&mut c,&mut m,&mut a);return}
+        if tiles.scale==Some(atlas.scale){tiles.poll(&mut c,&mut m,&mut a);return}
+        // Preserve the established memory invariant: Plan 2D releases 3D building volumes.
+        // This is a visual change only; native records, network and all metrics stay cached.
         let started=std::time::Instant::now();tiles.scale=Some(atlas.scale);
         for (e,is_building) in &old{if is_building{c.entity(e).despawn_recursive();}}
+        if atlas.scale==Scale::Plan{tiles.sync(tiles::Input::new(),&mut c);crate::performance::visual_rebuilt(started);return}
         let mut cache=BuildingRenderCache{scale:atlas.scale,style:env.visual.drawing(),accent:env.visual.accent,..default()};
         let zones:std::collections::BTreeMap<_,_>=plan.zones.iter().map(|z|(z.id,&z.spec)).collect();
         for b in &plan.buildings{let mut appearance=plan.building_overrides.get(&b.key).cloned().unwrap_or_else(||if b.imported||plan.pinned.contains_key(&b.key){BuildingSpec::new(b.count,b.kind)}else{generator::appearance(b.owner.and_then(|id|zones.get(&id).copied()),b.count,b.kind)});appearance.floors.resize(b.count,b.kind);let _=render_building(b,&appearance,&mut c,&mut m,&mut a,streets.quality,streets.season,&mut cache);}

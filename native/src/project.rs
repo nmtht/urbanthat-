@@ -668,14 +668,21 @@ mod session_tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .add_systems(Update, project_tick);
         app.world_mut().resource_mut::<ProjectSession>().autosave = false;
-        app.update();
+        settle(&mut app);
         app
+    }
+
+    // Production operations are asynchronous; drive the actual project_tick until the command
+    // and bounded worker complete, then assert the same user-visible state as before.
+    fn settle(app:&mut App){
+        for _ in 0..5000{app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));app.update();let s=app.world().resource::<ProjectSession>();if s.snapshot_worker.is_none()&&s.request.is_none()&&!s.history_gate.pending{return}std::thread::sleep(std::time::Duration::from_millis(1));}
+        panic!("Project command did not settle");
     }
 
     fn edit(app: &mut App, action: ProjectAction) {
         app.world_mut().resource_mut::<StreetEditor>().hour = 4.25;
         app.world_mut().resource_mut::<ProjectSession>().request = Some(action);
-        app.update();
+        settle(app);
     }
 
     #[test]
@@ -687,7 +694,7 @@ mod session_tests {
         let bytes=serde_json::to_vec(&ProjectData::capture(&StreetEditor::default(),&plan,&Environment::default(),&ImportState::default())).unwrap();
         storage::save(&path,&bytes,false).unwrap();
         {let mut session=app.world_mut().resource_mut::<ProjectSession>();session.pending_path=Some(path.to_string_lossy().into_owned());session.request=Some(ProjectAction::Open);}
-        app.update();
+        settle(&mut app);
         {let mut session=app.world_mut().resource_mut::<ProjectSession>();let (center,distance)=session.take_open_fit().unwrap();assert_eq!(center,Vec2::new(6_500.,5_000.));assert!(distance>11_000.);assert_eq!(session.take_open_fit(),None);assert!(!session.dirty&&!session.can_undo());}
         assert!(big_boundary_fit(&[Vec2::ZERO,Vec2::X,Vec2::Y]).is_none());
         std::fs::remove_file(path).unwrap();
@@ -706,7 +713,7 @@ mod session_tests {
         session.request = session.confirm.take();
         session.open = false;
         session.discard = true;
-        app.update();
+        settle(&mut app);
         let session = app.world().resource::<ProjectSession>();
         assert!(session.dirty && session.open && session.message.starts_with("Ошибка открытия"));
         assert_eq!(session.current, before);
@@ -722,21 +729,21 @@ mod session_tests {
         assert!(session.open && session.path.is_empty() && session.dirty);
         session.cancel();
         session.request = Some(ProjectAction::New);
-        app.update();
+        settle(&mut app);
         let mut session = app.world_mut().resource_mut::<ProjectSession>();
         assert!(session.confirm == Some(ProjectAction::New));
         session.save_then_continue();
         session.open = false;
-        app.update();
+        settle(&mut app);
         let path = std::env::temp_dir().join(format!("test-{}.urbanthat", new_id()));
         let mut session = app.world_mut().resource_mut::<ProjectSession>();
         assert!(session.open && session.dialog_action == ProjectAction::Save);
         session.pending_path = Some(path.to_string_lossy().into_owned());
         session.open = false;
         session.request = Some(ProjectAction::Save);
-        app.update();
+        settle(&mut app);
         assert_eq!(storage::load(&path).unwrap().0.hour, 4.25);
-        app.update();
+        settle(&mut app);
         let session = app.world().resource::<ProjectSession>();
         assert!(session.path.is_empty() && !session.dirty && !session.can_undo());
         std::fs::remove_file(path).unwrap();
@@ -748,7 +755,7 @@ mod session_tests {
         let window = app.world_mut().spawn_empty().id();
         app.world_mut().resource_mut::<StreetEditor>().hour = 4.25;
         app.world_mut().send_event(bevy::window::WindowCloseRequested { window });
-        app.update();
+        settle(&mut app);
         let session = app.world().resource::<ProjectSession>();
         assert!(session.confirm == Some(ProjectAction::Close) && session.open);
         assert!(app.world().resource::<Events<AppExit>>().is_empty());
