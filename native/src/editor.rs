@@ -357,6 +357,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
     let parent=primary.get_single().ok().and_then(|entity|windows.get_window(entity)).map(|window|&**window);
     let ctx=contexts.ctx_mut();
     perf.tick();
+    if project.replay_busy(){
+        streets.ui_blocked=true;streets.keyboard_blocked=true;streets.ui_dragging=false;
+        egui::Window::new("История проекта").collapsible(false).resizable(false).show(ctx,|ui|{ui.spinner();ui.label("Подготовка отмены или повтора…");});
+        return
+    }
+
     // Egui text/paste/click interactions can persist metadata without rebuilding geometry.
     // Pointer motion and wheel navigation over the scene are not edits.
     let ui_event=ctx.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::Text(_)|egui::Event::Paste(_)|egui::Event::Key{pressed:true,..}|egui::Event::PointerButton{pressed:false,..})));
@@ -945,7 +951,7 @@ pub fn poll_import(mut c:Commands,mut state:ResMut<ImportState>,mut m:ResMut<Ass
                 }
                 if buildings+roads+imported_features.len()>0{
                     for entity in &old{c.entity(entity).despawn();} streets.replace(imported);plan.clear();buildings=0;for (ring,height,source) in imported_buildings{if plan.import_native_building(ring,height,Some(source)).is_some(){buildings+=1;}}
-                    let thematic=imported_features.len();plan.districts=imported_features;plan.district_revision=new_id();
+                    let thematic=imported_features.len();plan.districts=imported_features.into();plan.district_revision=new_id();
                     state.origin=Some([lat,lon]);orbit.target=Vec3::ZERO;orbit.distance=650.;
                     state.status=format!("Загружено зданий {buildings}, коридоров {roads}, транспортных объектов {thematic}");
                 }else{state.status="Нет подходящей геометрии OSM. Сцена сохранена.".into();}

@@ -73,7 +73,7 @@ struct ParkingCheck {
 }
 
 #[derive(Resource)]
-pub struct Planning{building_pick_index:building_spatial::BuildingIndex,pub(crate) model_revision:u64,pub(crate) district_revision:u64,pub(crate) wiki:Option<crate::wiki::Book>,pub(crate) wiki_ui:crate::wiki::Panel,pub(crate) simulation_inputs:Option<crate::simulation::ProjectInputs>,pub(crate) phases:urbanthat_sim::phases::Book,pub(crate) phase_ui:crate::phases::Panel,audit_stamp:u64,audit_plates:Vec<f64>,pub strategy:Strategy,pub brief_open:bool,pub district_ui:districts::Panel,pub(crate) districts:Vec<districts::Feature>,legal_layers:districts::LegalLayers,analysis:analytics::Panel,pub deck_profile:Option<Profile>,layers:precision::Layers,precision:precision::Panel,walks:Vec<[Vec2;2]>,survey:access::Survey,tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,building_height:f32,building_floors:usize,building_query:String,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,pub boundary_source:Option<ObjectSource>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
+pub struct Planning{building_visual_dirty:bool,building_audit_dirty:bool,building_pick_index:building_spatial::BuildingIndex,pub(crate) model_revision:u64,pub(crate) district_revision:u64,pub(crate) wiki:Option<crate::wiki::Book>,pub(crate) wiki_ui:crate::wiki::Panel,pub(crate) simulation_inputs:Option<crate::simulation::ProjectInputs>,pub(crate) phases:urbanthat_sim::phases::Book,pub(crate) phase_ui:crate::phases::Panel,audit_stamp:u64,audit_plates:Vec<f64>,pub strategy:Strategy,pub brief_open:bool,pub district_ui:districts::Panel,pub(crate) districts:crate::shared_project::Shared<Vec<districts::Feature>>,legal_layers:districts::LegalLayers,analysis:analytics::Panel,pub deck_profile:Option<Profile>,layers:precision::Layers,precision:precision::Panel,walks:Vec<[Vec2;2]>,survey:access::Survey,tree_clearance:std::collections::HashMap<(i32,i32),Vec<usize>>,parking_entrances:std::collections::BTreeMap<u64,Vec2>,pick_parking_entrance:Option<u64>,pub tool:PlanTool,pub draft:Vec<Vec2>,pub hover:Option<Vec2>,pub spec:ZoneSpec,pub height:f32,building_height:f32,building_floors:usize,building_query:String,pub dirty:bool,pub stats_open:bool,pub show_zones:bool,pub show_tunnels:bool,zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,structures:Vec<Structure>,selected:Option<Pick>,pub metrics:PlanMetrics,last_revision:u64,pub notice:String,pub existing_footprints:Vec<Vec<Vec2>>,pub boundary:Vec<Vec2>,pub boundary_source:Option<ObjectSource>,stops:Vec<Stop>,stop_mode:u8,bridge_span:f32,bridge_pier:f32,bridge_deck:f32,bridge_grade:f32,bridge_railing:bool,bridge_style:u8,pub stats_tab:u8,stats_filter:usize,pub last_quality:u8,road_cache:Vec<Polygon<f64>>,road_cache_revision:u64,mobility_cache:[f64;12],existing_count:usize,existing_area:f64,drag:Option<(usize,Vec<Vec2>)>,pub imported_buildings:Vec<(Vec<Vec2>,f32)>,buildings:Vec<BuildingRecord>,building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,network:NetworkGraph,parking_ids:Vec<u64>,boundary_id:u64,building_ids:std::collections::BTreeMap<u64,u64>,pinned:crate::shared_project::Shared<std::collections::BTreeMap<u64,BuildingRecord>>,pub groups:std::collections::BTreeMap<u64,u64>,pub locked:std::collections::BTreeSet<u64>,pub layer_mask:u8,pub multi:Vec<u64>,pub transform_delta:Vec2,pub transform_angle:f32,clipboard:Vec<ClipboardObject>}
 impl Planning {
     pub(crate) fn simulation_configured(&self)->bool { self.simulation_inputs.is_some() }
     pub(crate) fn simulation_input(&self, streets:&StreetEditor)->crate::simulation::Input {
@@ -104,7 +104,7 @@ impl Planning {
         for x in &self.structures{x.id.hash(&mut h);x.a.x.to_bits().hash(&mut h);x.a.y.to_bits().hash(&mut h);x.b.x.to_bits().hash(&mut h);x.b.y.to_bits().hash(&mut h);x.raised().hash(&mut h);serde_json::to_string(&x.profile).unwrap_or_default().hash(&mut h);}h.finish()
     }
 }
-impl Default for Planning{fn default()->Self{Self{building_pick_index:default(),model_revision:new_id(),district_revision:new_id(),wiki:None,wiki_ui:default(),simulation_inputs:None,phases:default(),phase_ui:default(),audit_stamp:0,audit_plates:vec![],strategy:default(),brief_open:false,district_ui:default(),districts:vec![],legal_layers:default(),analysis:default(),deck_profile:None,layers:default(),precision:default(),walks:Vec::new(),survey:Default::default(),tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,building_height:6.4,building_floors:2,building_query:String::new(),dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],boundary_source:None,stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
+impl Default for Planning{fn default()->Self{Self{building_visual_dirty:false,building_audit_dirty:false,building_pick_index:default(),model_revision:new_id(),district_revision:new_id(),wiki:None,wiki_ui:default(),simulation_inputs:None,phases:default(),phase_ui:default(),audit_stamp:0,audit_plates:vec![],strategy:default(),brief_open:false,district_ui:default(),districts:default(),legal_layers:default(),analysis:default(),deck_profile:None,layers:default(),precision:default(),walks:Vec::new(),survey:Default::default(),tree_clearance:Default::default(),parking_entrances:Default::default(),pick_parking_entrance:None,tool:PlanTool::Select,draft:vec![],hover:None,spec:ZoneSpec::default(),height:8.,building_height:6.4,building_floors:2,building_query:String::new(),dirty:true,stats_open:false,show_zones:true,show_tunnels:true,zones:vec![],parking:vec![],structures:vec![],selected:None,metrics:PlanMetrics::default(),last_revision:0,notice:String::new(),existing_footprints:vec![],boundary:vec![],boundary_source:None,stops:vec![],stop_mode:0,bridge_span:24.,bridge_pier:1.6,bridge_deck:0.8,bridge_grade:6.,bridge_railing:true,bridge_style:0,stats_tab:0,stats_filter:0,last_quality:255,road_cache:vec![],road_cache_revision:u64::MAX,mobility_cache:[0.;12],existing_count:0,existing_area:0.,drag:None,imported_buildings:vec![],buildings:vec![],building_overrides:default(),deleted_buildings:default(),network:NetworkGraph::default(),parking_ids:vec![],boundary_id:new_id(),building_ids:default(),pinned:default(),groups:default(),locked:default(),layer_mask:31,multi:vec![],transform_delta:Vec2::new(20.,0.),transform_angle:0.,clipboard:vec![]}}}
 #[derive(Clone)]
 enum ClipboardObject{Street(Street),Zone(Zone),Parking(Vec<Vec2>,Option<Vec2>),Structure(Structure),Stop(Stop),Building(BuildingRecord,BuildingSpec)}
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
@@ -113,7 +113,7 @@ pub struct PlanningData {
     #[serde(default,skip_serializing_if="Option::is_none",rename="simulation")] simulation_inputs:Option<crate::simulation::ProjectInputs>,
     #[serde(default,skip_serializing_if="urbanthat_sim::phases::Book::is_empty")] phases:urbanthat_sim::phases::Book,
     #[serde(default)] strategy:Strategy,
-    #[serde(default)] districts:Vec<districts::Feature>,
+    #[serde(default)] districts:crate::shared_project::Shared<Vec<districts::Feature>>,
     #[serde(default)] legal_layers:districts::LegalLayers,
     #[serde(default,skip_serializing_if="Option::is_none")] boundary_source:Option<ObjectSource>,
     #[serde(default)] layers:precision::Layers,
@@ -122,10 +122,18 @@ pub struct PlanningData {
     zones:Vec<Zone>,parking:Vec<Vec<Vec2>>,parking_ids:Vec<u64>,structures:Vec<Structure>,stops:Vec<Stop>,boundary:Vec<Vec2>,boundary_id:u64,
     existing_footprints:Vec<Vec<Vec2>>,imported_buildings:Vec<(Vec<Vec2>,f32)>,
     building_overrides:std::collections::BTreeMap<u64,BuildingSpec>,deleted_buildings:std::collections::BTreeSet<u64>,
-    building_ids:std::collections::BTreeMap<u64,u64>,pinned:std::collections::BTreeMap<u64,BuildingRecord>,
+    building_ids:std::collections::BTreeMap<u64,u64>,pinned:crate::shared_project::Shared<std::collections::BTreeMap<u64,BuildingRecord>>,
     groups:std::collections::BTreeMap<u64,u64>,locked:std::collections::BTreeSet<u64>,layer_mask:u8,
 }
+pub(crate) struct PlanningMetadata {
+    wiki:Option<crate::wiki::Book>,
+    simulation_inputs:Option<crate::simulation::ProjectInputs>,
+    phases:urbanthat_sim::phases::Book,
+}
 impl PlanningData {
+    pub(crate) fn into_metadata(self)->PlanningMetadata{
+        PlanningMetadata{wiki:self.wiki,simulation_inputs:self.simulation_inputs,phases:self.phases}
+    }
     pub fn object_ids(&self)->Vec<u64>{let mut ids=vec![self.boundary_id];ids.extend(self.districts.iter().map(|x|x.id));ids.extend(self.zones.iter().map(|x|x.id));ids.extend(self.structures.iter().map(|x|x.id));ids.extend(self.stops.iter().map(|x|x.id));ids.extend(self.parking_ids.iter().copied());ids.extend(self.building_ids.values().copied());ids}
     pub fn validate(&self)->Result<(),String>{if let Some(v)=&self.simulation_inputs{v.validate_storage()?;}if self.boundary_source.as_ref().is_some_and(|s|!s.valid())||self.districts.iter().any(|d|!d.valid())||self.parking_entrances.iter().any(|(id,p)|!p.is_finite()||!self.parking_ids.contains(id))||self.parking.len()!=self.parking_ids.len()||self.parking.iter().any(|p|!valid(p))||(!self.boundary.is_empty()&&!valid(&self.boundary))||self.zones.iter().any(|z|!valid(&z.poly)||z.spec.floor<=0.||z.spec.height<=0.)||self.structures.iter().any(|s|!s.a.is_finite()||!s.b.is_finite()||s.a.distance(s.b)<10.||s.style>8||!s.profile.valid()||s.profile.section.is_some())||self.stops.iter().any(|s|!s.p.is_finite()||s.mode>3)||self.building_overrides.values().any(|b|!b.architecture.valid()||b.operations.len()>=massing::LIMIT||b.style>4||b.system.into_iter().chain(b.finishes.keys().copied()).any(|id|id as usize>=crate::facade::COUNT)||b.facade_floors.values().any(|&id|id as usize>=crate::facade::COUNT)||b.floors.iter().any(|&v|v>5))||self.pinned.values().any(|b|b.source.as_ref().is_some_and(|s|!s.valid())||!b.footprint.unsigned_area().is_finite()||b.footprint.unsigned_area()<=0.||b.footprint.exterior().0.len()<4||!b.height.is_finite()||b.height<=0.||b.floor<=0.||b.count==0||b.count>1000){return Err("Ошибка объектов планировки".into())}Ok(())}
 }
@@ -245,6 +253,14 @@ pub fn seed_visual_test(plan:&mut Planning){
     plan.show_zones=false;plan.dirty=true;
 }
 impl Planning {
+    pub(crate) fn restore_metadata(&mut self,d:PlanningMetadata,streets:&StreetEditor){
+        let phase_open=self.phase_ui.open;
+        self.wiki=d.wiki;self.simulation_inputs=d.simulation_inputs;self.phases=d.phases;
+        let wiki_open=self.wiki_ui.open;let wiki_layer=self.wiki_ui.map_layer;
+        self.wiki_ui=default();self.wiki_ui.open=wiki_open;self.wiki_ui.map_layer=wiki_layer;
+        if phase_open{self.phase_launch(streets);}
+        self.model_revision=new_id();
+    }
     pub fn snapshot(&self)->PlanningData{PlanningData{wiki:self.wiki.clone(),simulation_inputs:self.simulation_inputs.clone(),phases:self.phases.clone(),strategy:self.strategy.clone(),districts:self.districts.clone(),legal_layers:self.legal_layers,boundary_source:self.boundary_source.clone(),layers:self.layers.clone(),survey:self.survey.clone(),parking_entrances:self.parking_entrances.clone(),zones:self.zones.clone(),parking:self.parking.clone(),parking_ids:self.parking_ids.clone(),structures:self.structures.clone(),stops:self.stops.clone(),boundary:self.boundary.clone(),boundary_id:self.boundary_id,existing_footprints:self.existing_footprints.clone(),imported_buildings:self.imported_buildings.clone(),building_overrides:self.building_overrides.clone(),deleted_buildings:self.deleted_buildings.clone(),building_ids:self.building_ids.clone(),pinned:self.pinned.clone(),groups:self.groups.clone(),locked:self.locked.clone(),layer_mask:self.layer_mask}}
     pub fn restore(&mut self,d:PlanningData){let clipboard=std::mem::take(&mut self.clipboard);let open=self.precision.open;let wiki_open=self.wiki_ui.open;let wiki_layer=self.wiki_ui.map_layer;*self=Self{wiki:d.wiki,simulation_inputs:d.simulation_inputs,phases:d.phases,strategy:d.strategy,districts:d.districts,legal_layers:d.legal_layers,boundary_source:d.boundary_source,layers:d.layers,precision:precision::Panel{open,..default()},clipboard,survey:d.survey,parking_entrances:d.parking_entrances,zones:d.zones,parking:d.parking,parking_ids:d.parking_ids,structures:d.structures,stops:d.stops,boundary:d.boundary,boundary_id:d.boundary_id,existing_footprints:d.existing_footprints,imported_buildings:d.imported_buildings,building_overrides:d.building_overrides,deleted_buildings:d.deleted_buildings,building_ids:d.building_ids,pinned:d.pinned,groups:d.groups,locked:d.locked,layer_mask:d.layer_mask,..default()};self.wiki_ui.open=wiki_open;self.wiki_ui.map_layer=wiki_layer;}
     fn object_id(&self,p:Pick,streets:&StreetEditor)->Option<u64>{match p{Pick::Street(i)=>streets.streets.get(i).map(|s|s.id),Pick::Zone(i)=>self.zones.get(i).map(|z|z.id),Pick::Structure(i)=>self.structures.get(i).map(|s|s.id),Pick::Stop(i)=>self.stops.get(i).map(|s|s.id),Pick::Parking(i)=>self.parking_ids.get(i).copied(),Pick::Boundary=>Some(self.boundary_id),Pick::Building(k)=>self.building_ids.get(&k).copied()}}
@@ -420,7 +436,22 @@ impl Planning {
         if !height.is_finite()||!(0.5..=1000.).contains(&height)||!(1..=250).contains(&count){return Err("Некорректная высота или этажность".into())}
         let mut b=self.editable_building(key).ok_or("Здание не найдено")?;
         if !self.pinned.contains_key(&key)&&b.owner.is_some(){return Err("Сначала закрепите здание как независимую архитектуру".into())}
-        b.height=height;b.count=count;b.floor=height/count as f32;self.store_native_building(b);Ok(())
+        // A height-only edit to an independent, simple existing building in a
+        // model without generated development zones changes no planar obstacle,
+        // floor area, network, footprint or spatial index. Keep these caches.
+        // More complex massing/count/zone changes take the full exact rebuild.
+        let index=(!self.dirty&&self.zones.is_empty()&&b.imported&&b.owner.is_none()&&
+            b.count==count&&self.pinned.contains_key(&key)&&
+            self.building_overrides.get(&key).is_none_or(|s|s.operations.is_empty()&&s.composition.form==massing::Form::Block))
+            .then(||self.buildings.iter().position(|x|x.key==key)).flatten();
+        b.height=height;b.count=count;b.floor=height/count as f32;
+        if let Some(i)=index {
+            self.store_native_building(b.clone());
+            self.buildings[i]=b;
+            self.dirty=false;self.building_visual_dirty=true;self.building_audit_dirty=true;
+            self.model_revision=new_id();
+        }else{self.store_native_building(b);}
+        Ok(())
     }
     pub(crate) fn import_native_building(&mut self,ring:Vec<Vec2>,height:f32,source:Option<ObjectSource>)->Option<u64>{
         if ring.len()>5000||!precision::simple_ring(&ring)||!height.is_finite()||!(0.5..=1000.).contains(&height){return None}
@@ -1555,7 +1586,9 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
     if tiles.terrain!=grid {tiles.set_terrain(grid,&mut c);plan.dirty=true;}
     let model_dirty=plan.dirty||plan.last_revision!=streets.revision||plan.last_quality!=streets.quality;
     if !model_dirty{
-        if tiles.scale==Some(atlas.scale){tiles.poll(&mut c,&mut m,&mut a);return}
+        if plan.building_audit_dirty{plan.audit_stamp=audit::fingerprint(plan,&streets);plan.building_audit_dirty=false;}
+        let visual_dirty=std::mem::take(&mut plan.building_visual_dirty);
+        if tiles.scale==Some(atlas.scale)&&(!visual_dirty||atlas.scale==Scale::Plan){tiles.poll(&mut c,&mut m,&mut a);return}
         // Preserve the established memory invariant: Plan 2D releases 3D building volumes.
         // This is a visual change only; native records, network and all metrics stay cached.
         let started=std::time::Instant::now();tiles.scale=Some(atlas.scale);
@@ -1567,7 +1600,7 @@ pub fn rebuild_planning(import:Option<Res<ImportState>>,mut tiles:Local<tiles::T
         flush_building_visuals(&mut cache,&mut tiles,&mut c,&mut m,&mut a,&mut images,&mut facade_textures,&library,&env.visual,streets.quality);
         crate::performance::visual_rebuilt(started);return;
     }
-    tiles.scale=Some(atlas.scale);plan.dirty=false;plan.model_revision=new_id();plan.district_revision=new_id();plan.wiki_ui.loaded=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for (e,_) in &old{c.entity(e).despawn_recursive();}
+    tiles.scale=Some(atlas.scale);plan.building_visual_dirty=false;plan.building_audit_dirty=false;plan.dirty=false;plan.model_revision=new_id();plan.wiki_ui.loaded=false;plan.last_revision=streets.revision;plan.last_quality=streets.quality;let started=std::time::Instant::now();for (e,_) in &old{c.entity(e).despawn_recursive();}
 
     let boundary=if valid(&plan.boundary){Some(poly(&plan.boundary))}else{None};let boundary_index=boundary.as_ref().map(spatial::BoundaryIndex::new);let clip=|p:&Polygon<f64>|{let region=MultiPolygon(vec![p.clone()]);if let Some(b)=&boundary{region.intersection(&MultiPolygon(vec![b.clone()]))}else{region}};
     let unit_box=tiles.unit(&mut m);
@@ -2549,7 +2582,7 @@ impl Planning {
             scene.roads.push((vec![s.a,s.b],s.profile.total(),if s.kind==PlanTool::Tunnel{2}else{1}));
         }
         scene.stops=self.stops.iter().map(|s|s.p).collect();
-        scene.districts=self.districts.clone();
+        scene.districts=self.districts.to_vec();
         scene.parking=self.parking.clone();
         scene.paths=self.walks.clone();
         self.analysis.sheet_report(&mut scene);
@@ -2670,3 +2703,25 @@ fn native_architecture_creation_edit_preserves_source_and_identity(){
     app.update();let p=app.world().resource::<Planning>();assert_eq!(p.buildings.len(),3);assert_eq!(p.existing_count,2);assert_eq!(p.pinned.len(),3);assert!(p.native_test_state(id,5.,&Some(src)));assert_eq!(p.building_ids[&key],id);assert!(p.pinned[&key].imported);p.snapshot().validate().unwrap();
 }
 #[test]fn indexed_building_ray_and_map_pick_preserve_original_order(){let mut p=Planning::default();let s=StreetEditor::default();let i=ImportState::default();for x in 0..15{for y in 0..5{let lo=Vec2::new(x as f32*20.,y as f32*20.);p.buildings.push(BuildingRecord{key:new_id(),owner:None,footprint:rect(lo,lo+Vec2::splat(12.)),height:5.+(x%3)as f32*4.,floor:3.,count:2,kind:0,imported:true,source:None});}}p.building_pick_index.rebuild(&p.buildings);let mut cases=vec![];for x in (0..300).step_by(13){for y in (0..100).step_by(11){let q=Vec2::new(x as f32,y as f32);let origin=Vec3::new(q.x,60.,q.y);for dir in [Vec3::NEG_Y,Vec3::new(0.4,-1.,0.3).normalize(),Vec3::new(-0.8,-1.,0.1).normalize()]{cases.push((q,origin,dir,pick_building(origin,dir,&p,&i),pick_object(q,&p,&s)));}}}p.building_pick_index=default();for(q,o,d,ray,map)in cases{assert!(ray==pick_building(o,d,&p,&i));assert!(map==pick_object(q,&p,&s));}}
+
+#[test]
+fn independent_height_edit_matches_full_rebuild(){
+    let mut app=App::new();
+    app.init_resource::<Atlas>().init_resource::<StreetEditor>().init_resource::<Planning>()
+       .init_resource::<Environment>().init_resource::<VisualLibrary>().init_resource::<Assets<Mesh>>()
+       .init_resource::<Assets<Image>>().init_resource::<Assets<StandardMaterial>>()
+       .add_systems(Update,rebuild_planning);
+    app.world_mut().resource_mut::<Atlas>().scale=Scale::Plan;
+    app.world_mut().resource_mut::<StreetEditor>().quality=0;
+    let id=app.world_mut().resource_mut::<Planning>().import_native_building(
+       vec![Vec2::ZERO,Vec2::X*10.,Vec2::splat(10.),Vec2::Y*10.],3.2,None).unwrap();
+    app.update();
+    let (key,district_revision)={let p=app.world().resource::<Planning>();(*p.building_ids.iter().find(|(_,v)|**v==id).unwrap().0,p.district_revision)};
+    {let mut p=app.world_mut().resource_mut::<Planning>();p.resize_native_building(key,4.2,1).unwrap();assert!(!p.dirty);}
+    app.update();
+    let cached={let p=app.world().resource::<Planning>();assert_eq!(p.district_revision,district_revision);
+        assert_eq!(p.buildings[0].height,4.2);(p.audit_stamp,p.audit_plates.clone(),p.existing_count,p.existing_area,p.metrics.floor_uses,serde_json::to_vec(&p.snapshot()).unwrap())};
+    app.world_mut().resource_mut::<Planning>().dirty=true;app.update();
+    let p=app.world().resource::<Planning>();
+    assert_eq!((p.audit_stamp,p.audit_plates.clone(),p.existing_count,p.existing_area,p.metrics.floor_uses,serde_json::to_vec(&p.snapshot()).unwrap()),cached);
+}

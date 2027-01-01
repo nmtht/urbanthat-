@@ -495,7 +495,7 @@ impl Actions {
                             ui.horizontal_wrapped(|ui|{
                                 let exists=plan.districts.iter().any(|d|d.details==x.details);
                                 if ui.add_enabled(!exists,egui::Button::new(if exists{"В проекте"}else{"+ На карту"})).clicked(){
-                                    let mut added=x.clone();added.id=new_id();plan.districts.push(added);plan.dirty=true;
+                                    let mut added=x.clone();added.id=new_id();plan.districts.push(added);plan.district_revision=new_id();plan.dirty=true;
                                     plan.district_ui.selected=Some(plan.districts.len()-1);
                                     self.status=format!("Добавлено · {}",x.name);
                                 }
@@ -525,7 +525,7 @@ impl Actions {
                             let exists=plan.districts.iter().any(|d|d.details.ends_with(&h.url));
                             if ui.add_enabled(!exists,egui::Button::new(if exists{"Уже в проекте"}else{"Добавить границу"})).clicked(){
                                 let i=plan.districts.len();
-                                plan.districts.extend(h.parts.iter().cloned().map(|mut x|{x.id=new_id();x}));
+                                plan.districts.extend(h.parts.iter().cloned().map(|mut x|{x.id=new_id();x}));plan.district_revision=new_id();
                                 plan.locate_note(i,orbit);
                                 orbit.target.x=(a.x+b.x)*0.5;orbit.target.z=(a.y+b.y)*0.5;
                                 orbit.distance=((b-a).max_element()*2.2).max(200.);

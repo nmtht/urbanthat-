@@ -1,5 +1,9 @@
 //! Runtime-only territorial drawing/index cache. No source coordinates or native objects are modified.
 use super::*;
+use super::{
+    display_lod as lod,
+    projected_cache::{ProjectedLayer, ViewKey},
+};
 use rstar::{RTree, RTreeObject, AABB};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -140,6 +144,18 @@ pub(crate) struct DrawStats {
     pub raw_group_area_m2: f64,
     pub union_area_m2: f64,
     pub group_area_difference_m2: f64,
+    pub projected_cache_hit: bool,
+    pub projected_cache_stored: bool,
+    pub projected_meshes: usize,
+    pub projected_vertices: usize,
+    pub projected_prepare_us: u64,
+    pub overview_lod: bool,
+    pub lod_error_bound_px: f32,
+    pub lod_paths_prepared: usize,
+    pub lod_source_vertices: usize,
+    pub lod_display_vertices: usize,
+    pub lod_compact_points: usize,
+    pub lod_omitted_outlines: usize,
 }
 #[derive(Default)]
 struct GroupGeometry {
@@ -284,7 +300,20 @@ pub(crate) struct RenderCache {
     feature_group: Vec<Option<usize>>,
     legend_key: Option<LegalLayers>,
     legend: Vec<(&'static str, Ink)>,
+    lod_bucket: Option<i32>,
+    display_paths: Vec<Option<Vec<Vec2>>>,
+    group_paths: Vec<Option<Vec<Vec<Vec2>>>>,
+    projected: Option<(DistrictView, ProjectedLayer, DrawStats)>,
+    last_view: Option<DistrictView>,
     pub stats: DrawStats,
+}
+#[derive(Clone, Debug, PartialEq)]
+struct DistrictView {
+    view: ViewKey,
+    revision: u64,
+    len: usize,
+    layers: LegalLayers,
+    selected: Option<usize>,
 }
 fn label_pad(f: &Feature) -> f32 {
     let g = &f.graphic;
@@ -307,6 +336,11 @@ impl RenderCache {
             return false;
         }
         self.triangles = (0..items.len()).map(|_| None).collect();
+        self.projected = None;
+        self.last_view = None;
+        self.lod_bucket = None;
+        self.display_paths.clear();
+        self.group_paths.clear();
         self.bounds = items
             .iter()
             .enumerate()
@@ -413,6 +447,71 @@ impl RenderCache {
         world_min: Vec2,
         world_max: Vec2,
     ) -> DrawStats {
+        // Local/detail views retain the previous exact paths and avoid a second cache.
+        if lod::bucket(px).is_none() {
+            self.projected = None;
+            self.last_view = None;
+            return self.draw_uncached(plan, p, project, px, world_min, world_max);
+        }
+        let t = Instant::now();
+        self.ensure(&plan.districts, plan.district_revision);
+        let key = DistrictView {
+            view: ViewKey::new(p, project, px, world_min, world_max),
+            revision: plan.district_revision,
+            len: plan.districts.len(),
+            layers: plan.legal_layers,
+            selected: plan.district_ui.selected.filter(|_| plan.district_ui.open),
+        };
+        if let Some((old, layer, stats)) = &self.projected {
+            if *old == key && layer.replay(p) {
+                let mut v = stats.clone();
+                v.projected_cache_hit = true;
+                v.projected_prepare_us = 0;
+                v.cache_rebuilt = false;
+                v.index_us = 0;
+                v.triangulations = 0;
+                v.triangle_cache_hits = 0;
+                v.group_unions = 0;
+                v.group_cache_hits = 0;
+                v.lod_paths_prepared = 0;
+                v.draw_us = t.elapsed().as_micros() as u64;
+                self.stats = v.clone();
+                return v;
+            }
+        }
+        self.projected = None;
+        // While panning, avoid a second tessellation and cache copy: let egui
+        // paint the bounded LOD once. Populate the cache only after the view settles.
+        let settled = self.last_view.as_ref() == Some(&key);
+        self.last_view = Some(key.clone());
+        if !settled {
+            return self.draw_uncached(plan, p, project, px, world_min, world_max);
+        }
+        let start = ProjectedLayer::start(p);
+        let mut v = self.draw_uncached(plan, p, project, px, world_min, world_max);
+        let prep = Instant::now();
+        let layer = ProjectedLayer::capture(p, start);
+        v.projected_prepare_us = prep.elapsed().as_micros() as u64;
+        v.projected_vertices = layer.vertices;
+        v.projected_meshes = layer.meshes;
+        v.projected_cache_stored = layer.storable();
+        layer.draw_initial(p);
+        v.draw_us = t.elapsed().as_micros() as u64;
+        if v.projected_cache_stored {
+            self.projected = Some((key, layer, v.clone()));
+        }
+        self.stats = v.clone();
+        v
+    }
+    fn draw_uncached(
+        &mut self,
+        plan: &Planning,
+        p: &egui::Painter,
+        project: impl Fn(Vec2) -> egui::Pos2 + Copy,
+        px: f32,
+        world_min: Vec2,
+        world_max: Vec2,
+    ) -> DrawStats {
         let t = Instant::now();
         let items = &plan.districts;
         self.ensure(items, plan.district_revision);
@@ -425,6 +524,16 @@ impl RenderCache {
             multi_fragment_groups: self.groups.len(),
             ..Default::default()
         };
+        let bucket = lod::bucket(px);
+        let wide = bucket.is_some();
+        stats.overview_lod = wide;
+        stats.lod_error_bound_px = if wide { lod::MAX_ERROR_PX } else { 0. };
+        if self.lod_bucket != bucket || self.display_paths.len() != items.len() {
+            self.lod_bucket = bucket;
+            self.display_paths = (0..items.len()).map(|_| None).collect();
+            self.group_paths = (0..self.groups.len()).map(|_| None).collect();
+        }
+        let eps = bucket.map(lod::epsilon).unwrap_or(0.);
         let selected = plan.district_ui.selected.filter(|_| plan.district_ui.open);
         let selected_group = selected.and_then(|i| self.feature_group.get(i).copied().flatten());
         let pad = Vec2::splat(self.pad / px.max(1e-9));
@@ -449,7 +558,11 @@ impl RenderCache {
             if !focus && !p.clip_rect().intersects(rect.expand(self.pads[i])) {
                 continue;
             }
-            if !focus && !x.kind.point() && rect.width().max(rect.height()) < 0.8 {
+            if !focus
+                && !x.kind.point()
+                && rect.width().max(rect.height()) < 0.8
+                && self.feature_group[i].is_none()
+            {
                 stats.subpixel_features += 1;
                 continue;
             }
@@ -573,6 +686,50 @@ impl RenderCache {
                 if suppress && !focus && !label && (!g.hatch || grouped_hatch) {
                     continue;
                 }
+                let exact =
+                    focus || selected_group.is_some() && self.feature_group[i] == selected_group;
+                let outline = !(wide
+                    && !exact
+                    && x.kind.area()
+                    && x.kind != Settlement
+                    && project(b.lo).distance(project(b.hi)) < 2.0)
+                    && !suppress;
+                if !outline && !suppress && x.kind.area() {
+                    stats.lod_omitted_outlines += 1;
+                }
+                if wide && !exact && x.kind.point() {
+                    stats.lod_compact_points += 1;
+                }
+                let display = if wide
+                    && !exact
+                    && !x.kind.point()
+                    && (!x.kind.area() || outline || x.kind == Settlement)
+                {
+                    if self.display_paths[i].is_none() {
+                        let simplified = if x.kind.area() {
+                            lod::simplify_ring(&x.points, eps)
+                        } else {
+                            lod::simplify_open(&x.points, eps)
+                        };
+                        self.display_paths[i] = Some(simplified);
+                        stats.lod_paths_prepared += 1;
+                    }
+                    let q = self.display_paths[i].as_deref().unwrap();
+                    stats.lod_source_vertices += x.points.len();
+                    stats.lod_display_vertices += q.len();
+                    Some(q)
+                } else {
+                    None
+                };
+                if x.kind.area()
+                    && !outline
+                    && x.kind != Settlement
+                    && !focus
+                    && !label
+                    && (!g.hatch || grouped_hatch)
+                {
+                    continue;
+                }
                 x.draw_impl(
                     p,
                     project,
@@ -580,10 +737,12 @@ impl RenderCache {
                     1.,
                     focus,
                     None,
-                    !suppress,
+                    outline,
                     label,
                     false,
                     !grouped_hatch,
+                    display,
+                    wide && !exact,
                 );
             }
             // Draw only legal group union outlines after the area fills, beneath point/line objects.
@@ -609,13 +768,34 @@ impl RenderCache {
                     {
                         hatch_union(p, &geometry.rings, project, x.color());
                     }
-                    for ring in &geometry.rings {
+                    if wide && !focus && self.group_paths[g].is_none() {
+                        self.group_paths[g] = Some(lod::simplify_group_rings(&geometry.rings, eps));
+                        stats.lod_paths_prepared += geometry.rings.len();
+                    }
+                    for (ri, ring) in geometry.rings.iter().enumerate() {
+                        let display = if wide && !focus {
+                            let q = &self.group_paths[g].as_ref().unwrap()[ri];
+                            stats.lod_source_vertices += ring.len();
+                            stats.lod_display_vertices += q.len();
+                            q
+                        } else {
+                            ring
+                        };
+                        if wide
+                            && !focus
+                            && bounds(0, ring)
+                                .is_some_and(|b| (b.hi - b.lo).max_element() * px < 1.2)
+                        {
+                            stats.lod_omitted_outlines += 1;
+                            continue;
+                        }
                         draw_union_ring(
                             p,
-                            ring,
+                            display,
                             project,
                             x.color(),
                             x.graphic.dashed || x.approximate() || x.rough_draft(),
+                            wide && !focus,
                         );
                         if focus {
                             let mut line = ring.iter().copied().map(project).collect::<Vec<_>>();
@@ -650,10 +830,17 @@ fn draw_union_ring(
     project: impl Fn(Vec2) -> egui::Pos2 + Copy,
     color: Ink,
     dash: bool,
+    wide: bool,
 ) {
     let clip = p.clip_rect().expand(3.);
     let path = ring.iter().copied().map(project).collect::<Vec<_>>();
     if path.len() < 3 {
+        return;
+    }
+    if wide {
+        let mut path = path;
+        path.push(path[0]);
+        lod::paint_stroke(p, &path, 1.4, color, dash, 1.);
         return;
     }
     let total = path
@@ -766,11 +953,12 @@ mod tests {
             make(Vec2::new(100., 100.), Vec2::new(200., 200.)),
             make(Vec2::new(10000., 10000.), Vec2::new(10100., 10100.)),
             make(Vec2::new(300., 300.), Vec2::new(302., 302.)),
-        ];
+        ]
+        .into();
         let mut cache = RenderCache::default();
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100., 100.));
-        let render = |plan: &Planning, cache: &mut RenderCache| {
+        let render_at = |plan: &Planning, cache: &mut RenderCache, shift: f32| {
             let _ = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(screen),
@@ -782,27 +970,47 @@ mod tests {
                         .with_clip_rect(screen);
                     plan.draw_districts_cached(
                         &paint,
-                        |p| egui::pos2(p.x * 0.1, p.y * 0.1),
+                        |p| egui::pos2(p.x * 0.1 + shift, p.y * 0.1),
                         0.1,
-                        Vec2::ZERO,
-                        Vec2::splat(1000.),
+                        Vec2::new(-shift * 10., 0.),
+                        Vec2::splat(1000.) - Vec2::X * shift * 10.,
                         cache,
                     );
                 },
             );
             cache.stats.clone()
         };
+        let render = |plan: &Planning, cache: &mut RenderCache| render_at(plan, cache, 0.);
         let a = render(&plan, &mut cache);
         assert_eq!(a.visible_features, 1);
         assert_eq!(a.subpixel_features, 1);
         assert_eq!(a.triangulations, 1);
         let b = render(&plan, &mut cache);
         assert_eq!(b.triangulations, 0);
+        assert!(b.projected_cache_stored);
         assert_eq!(b.triangle_cache_hits, 1);
         assert!(!b.cache_rebuilt);
+        let hit = render(&plan, &mut cache);
+        assert!(hit.projected_cache_hit);
+        assert_eq!(hit.triangulations, 0);
+        assert_eq!(hit.triangle_cache_hits, 0);
+        let moving = render_at(&plan, &mut cache, 1.);
+        assert!(!moving.projected_cache_hit && !moving.projected_cache_stored);
+        assert_eq!(moving.triangulations, 0);
+        let moving = render_at(&plan, &mut cache, 2.);
+        assert!(!moving.projected_cache_hit && !moving.projected_cache_stored);
+        assert_eq!(moving.lod_paths_prepared, 0);
+        let settled = render_at(&plan, &mut cache, 2.);
+        assert!(settled.projected_cache_stored);
+        assert!(!settled.projected_cache_hit);
+        let replay = render_at(&plan, &mut cache, 2.);
+        assert!(replay.projected_cache_hit);
+        assert_eq!(replay.triangulations, 0);
+        assert_eq!(replay.projected_prepare_us, 0);
         plan.district_ui.open = true;
         plan.district_ui.selected = Some(2);
         let c = render(&plan, &mut cache);
+        assert!(!c.projected_cache_hit);
         assert_eq!(c.visible_features, 2);
         assert_eq!(c.triangulations, 1);
         plan.districts[0]
@@ -813,6 +1021,17 @@ mod tests {
         let d = render(&plan, &mut cache);
         assert!(d.cache_rebuilt);
         assert_eq!(d.visible_features, 1);
+        let selected_points = plan.districts[2].points.clone();
+        let old = plan.diagnostic_legal_layers([true, true, true, false, false]);
+        let hidden = render(&plan, &mut cache);
+        assert!(!hidden.projected_cache_hit);
+        assert_eq!(hidden.visible_features, 0);
+        plan.diagnostic_legal_layers(old);
+        assert!(!render(&plan, &mut cache).projected_cache_hit);
+        assert_eq!(plan.districts[2].points, selected_points);
+        plan.districts[2].graphic.tone = Some([255, 0, 0]);
+        plan.district_revision = new_id();
+        assert!(!render(&plan, &mut cache).projected_cache_hit);
     }
     #[test]
     fn indexed_pick_snap_match_native_order_and_hidden() {

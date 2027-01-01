@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = 96 * 1024 * 1024;
 
+#[derive(Clone)]
 struct Edit {
     start: usize,
     before: Vec<u8>,
@@ -27,6 +28,7 @@ impl Edit {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Change {
     label: String,
     edits: Vec<Edit>,
@@ -116,6 +118,73 @@ impl ProjectSession {
         {
             self.undo.pop_front();
         }
+    }
+
+    pub(super) fn start_replay(&mut self, forward: bool) -> Result<bool, String> {
+        if self.replay_worker.is_some() {
+            return Ok(false);
+        }
+        let Some(change) = (if forward {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        })
+        .cloned() else {
+            return Ok(false);
+        };
+        let old = self.current.as_ref().ok_or("Проект отсутствует")?.clone();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let bytes = change.apply(&old, forward)?;
+                let metadata_only = metadata_only(&old, &bytes);
+                let data = ProjectData::decode(&bytes)?;
+                // Release heavy decoded but unchanged geometry in this worker,
+                // not during the application's metadata-only UI update.
+                let data = if metadata_only {
+                    ReplayData::Metadata(data.planning.into_metadata())
+                } else {
+                    ReplayData::Full(Box::new(data))
+                };
+                Ok(ReplayResult {
+                    data,
+                    bytes,
+                    forward,
+                })
+            })();
+            let _ = tx.send(result);
+        });
+        self.replay_worker = Some(ReplayWorker {
+            rx: std::sync::Mutex::new(rx),
+        });
+        Ok(true)
+    }
+    pub(super) fn poll_replay(&mut self) -> Result<Option<ReplayResult>, String> {
+        let received =
+            self.replay_worker
+                .as_ref()
+                .and_then(|job| match job.rx.lock().ok()?.try_recv() {
+                    Ok(r) => Some(r),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Some(Err("История прервана".into()))
+                    }
+                });
+        let Some(result) = received else {
+            return Ok(None);
+        };
+        self.replay_worker = None;
+        let mut result = result?;
+        if result.forward {
+            self.undo
+                .push_back(self.redo.pop().ok_or("История изменилась")?);
+        } else {
+            self.redo
+                .push(self.undo.pop_back().ok_or("История изменилась")?);
+        }
+        self.current = Some(std::mem::take(&mut result.bytes));
+        self.dirty = self.saved != self.current;
+        Ok(Some(result))
     }
 
     pub(super) fn replay(&mut self, forward: bool) -> Result<Option<ProjectData>, String> {
@@ -219,4 +288,55 @@ fn fifty_steps_then_branch() {
     session.replay(true).unwrap().unwrap();
     session.observe(start);
     assert!(!session.can_redo());
+}
+
+// Only these explicitly non-geometric fields can skip full model replacement.
+// Borrowed raw comparisons avoid normalizing or silently overlooking other fields.
+fn metadata_only(a: &[u8], b: &[u8]) -> bool {
+    type Fields<'a> = BTreeMap<&'a str, &'a RawValue>;
+    let (Ok(mut a), Ok(mut b)) = (
+        serde_json::from_slice::<Fields>(a),
+        serde_json::from_slice::<Fields>(b),
+    ) else {
+        return false;
+    };
+    let (Some(ap), Some(bp)) = (a.remove("planning"), b.remove("planning")) else {
+        return false;
+    };
+    a.remove("version");
+    b.remove("version");
+    if a.len() != b.len()
+        || a.iter()
+            .any(|(k, v)| b.get(k).is_none_or(|w| v.get() != w.get()))
+    {
+        return false;
+    }
+    let (Ok(mut a), Ok(mut b)) = (
+        serde_json::from_str::<Fields>(ap.get()),
+        serde_json::from_str::<Fields>(bp.get()),
+    ) else {
+        return false;
+    };
+    for key in ["wiki", "simulation", "phases"] {
+        a.remove(key);
+        b.remove(key);
+    }
+    a.len() == b.len()
+        && a.iter()
+            .all(|(k, v)| b.get(k).is_some_and(|w| v.get() == w.get()))
+}
+#[test]
+fn metadata_replay_only_whitelist() {
+    assert!(metadata_only(
+        br#"{"version":3,"planning":{"wiki":1,"zones":[1]}}"#,
+        br#"{"version":4,"planning":{"wiki":2,"zones":[1]}}"#
+    ));
+    assert!(!metadata_only(
+        br#"{"planning":{"wiki":1,"zones":[1]}}"#,
+        br#"{"planning":{"wiki":2,"zones":[2]}}"#
+    ));
+    assert!(!metadata_only(
+        br#"{"planning":{},"streets":[]}"#,
+        br#"{"planning":{},"streets":[1]}"#
+    ));
 }

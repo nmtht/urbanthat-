@@ -387,7 +387,7 @@ impl Extract {
         for f in &self.landscape {
             let i = layer(f.kind);
             if on[i] && areas.insert((f.kind as u8, key(&f.points, f.kind.area()))) {
-                let mut f=f.clone();f.id=new_id();plan.districts.push(f);
+                let mut f=f.clone();f.id=new_id();plan.districts.push(f);plan.district_revision=new_id();
                 n[i] += 1;
             }
         }

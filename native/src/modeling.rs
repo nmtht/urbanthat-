@@ -691,10 +691,10 @@ impl Proposal {
                 }
                 Change::Feature(f) => {
                     let idx = if let Some(Target::District(k)) = target {
-                        p.districts[k] = f;
+                        p.districts[k] = f;p.district_revision=new_id();p.wiki_ui.loaded=false;
                         k
                     } else {
-                        p.districts.push(f);
+                        p.districts.push(f);p.district_revision=new_id();p.wiki_ui.loaded=false;
                         p.districts.len() - 1
                     };
                     p.district_ui.selected = Some(idx);

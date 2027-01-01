@@ -1,6 +1,8 @@
 #[path="catalog.rs"] pub(crate) mod catalog;
 use super::*;
 #[path="districts/render_cache.rs"] mod render_cache;
+#[path="districts/display_lod.rs"] pub(crate) mod display_lod;
+#[path="districts/projected_cache.rs"] pub(crate) mod projected_cache;
 pub(crate) use render_cache::{RenderCache,DrawStats};
 use egui::Color32 as Ink;
 use serde::{Serialize,Deserialize};
@@ -197,16 +199,17 @@ fn use_color(u:LandUse)->Ink{
         };Ink::from_rgb(c[0],c[1],c[2])
 }
 impl Feature{
-    pub fn draw(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool){self.draw_impl(p,project,px,unit,selected,None,true,true,true,true);}
-    fn draw_impl(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool,triangles:Option<&[u32]>,area_outline:bool,label:bool,fill_area:bool,hatch_area:bool){
+    pub fn draw(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool){self.draw_impl(p,project,px,unit,selected,None,true,true,true,true,None,false);}
+    fn draw_impl(&self,p:&egui::Painter,project:impl Fn(Vec2)->egui::Pos2,px:f32,unit:f32,selected:bool,triangles:Option<&[u32]>,area_outline:bool,label:bool,fill_area:bool,hatch_area:bool,display_path:Option<&[Vec2]>,wide:bool){
         let color=self.color();
-        let pts:Vec<_>=self.points.iter().copied().map(project).collect();
+        let pts:Vec<_>=self.points.iter().copied().map(&project).collect();
         if pts.is_empty(){return}
         let line=|a,b,w,c|{p.line_segment([a,b],egui::Stroke::new(w,c));};
         let g=&self.graphic;
-        let mut path=pts.clone();
-        if self.kind.area(){path.push(pts[0]);}
+        let mut path=display_path.map(|v|v.iter().copied().map(&project).collect::<Vec<_>>()).unwrap_or_else(||pts.clone());
+        if self.kind.area(){path.push(path[0]);}
         let stroke=|width:f32,ink:Ink,dash:bool|{
+            if wide{display_lod::paint_stroke(p,&path,width,ink,dash,unit);return;}
             if dash{
                 let total:f32=path.windows(2).map(|w|w[0].distance(w[1])).sum();
                 let period=(9.*unit).max(total/1500.);
@@ -226,7 +229,8 @@ impl Feature{
                 for w in path.windows(2){line(w[0],w[1],width,ink);}
             }
         };
-        if self.kind==Facility&&self.card.get().is_some(){
+        if wide&&!selected&&self.kind.point(){p.circle_filled(pts[0],4.0*unit,Ink::WHITE);p.circle_filled(pts[0],2.8*unit,color);}
+        else if self.kind==Facility&&self.card.get().is_some(){
             for (r,ink) in [(13.,Ink::WHITE),(11.5,color)]{
                 let polygon=(0..24).map(|i|pts[0]+egui::Vec2::angled(i as f32*std::f32::consts::TAU/24.)*r*unit).collect();
                 p.add(egui::Shape::convex_polygon(polygon,ink,egui::Stroke::NONE));
@@ -713,7 +717,7 @@ impl Planning{
             if let Some(a)=t.anchor{
                 t.draft=if t.split{vec![a,raw]}else{items[i].points.iter().map(|v|*v+(raw-a)).collect()};
                 if release||!down{
-                    let result=if t.split{divide(items,i,a,raw).map(|_|true)}else{let points=std::mem::take(&mut t.draft);let different=points!=items[i].points;set_points(&mut items[i],points).map(|_|different)};
+                    let result=if t.split{divide(items,i,a,raw).map(|_|true)}else{let points=std::mem::take(&mut t.draft);let different=points!=items[i].points;if different{set_points(&mut items[i],points).map(|_|true)}else{Ok(false)}};
                     if result.as_ref().is_ok_and(|v|*v){changed();}t.reset();t.message=result.err().unwrap_or_default();
                 }
             }
@@ -748,12 +752,13 @@ impl Planning{
             }
             return
         }
-        if let Some(x)=t.selected.and_then(|i|items.get_mut(i)){
+        if let Some(i)=t.selected.filter(|&i|i<items.len()){
+            let x=&items[i];
             if let Some(j)=t.drag {
                 t.draft[j]=p;
                 if release||!down{
                     t.drag=None;
-                    let points=std::mem::take(&mut t.draft);let different=points!=x.points;let result=set_points(x,points);if different&&result.is_ok(){changed();}t.message=result.err().unwrap_or_default();
+                    let points=std::mem::take(&mut t.draft);if points!=x.points{let result=set_points(&mut items[i],points);if result.is_ok(){changed();}t.message=result.err().unwrap_or_default();}
                 }
                 return
             }
@@ -761,7 +766,7 @@ impl Planning{
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
                 if press{
                     let mut points=x.points.clone();
-                    if shift{points.remove(j);let result=set_points(x,points);if result.is_ok(){changed();}t.message=result.err().unwrap_or_default();}
+                    if shift{points.remove(j);let result=set_points(&mut items[i],points);if result.is_ok(){changed();}t.message=result.err().unwrap_or_default();}
                     else{t.drag=Some(j);t.draft=points;}
                 }
                 return
@@ -884,11 +889,14 @@ impl Planning{
             if let Some(parts)=t.inventory.group_lookup.get(i).copied().flatten().and_then(|g|t.inventory.groups.get(g)){
                 if parts.len()>1{let mut index=parts.iter().position(|&j|j==i).unwrap_or(0)+1;ui.strong(format!("Исходная группа · {} фрагментов",parts.len()));ui.small("Подсвечена вся группа, редактируется только выбранный контур.");if ui.button("Показать всю исходную группу").clicked(){let points=parts.iter().flat_map(|&j|self.districts[j].points.iter().copied());if let (Some(lo),Some(hi))=(points.clone().reduce(Vec2::min),points.reduce(Vec2::max)){orbit.target.x=(lo.x+hi.x)*0.5;orbit.target.z=(lo.y+hi.y)*0.5;orbit.distance=((hi-lo).max_element()*2.2).max(200.);}}if ui.add(egui::DragValue::new(&mut index).range(1..=parts.len()).prefix("Фрагмент ")).changed(){i=parts[index-1];t.selected=Some(i);t.reset();}}
             }
-            let x=&mut self.districts[i];
-            let before=ui.input(|input|!input.events.is_empty()).then(||serde_json::to_vec(x).ok()).flatten();
+            // Editing one local draft avoids cloning the whole shared native vector
+            // while an asynchronous immutable history snapshot is alive.
+            let mut edited=self.districts[i].clone();
+            let before=ui.input(|input|!input.events.is_empty()).then(||serde_json::to_vec(&edited).ok()).flatten();
+            let x=&mut edited;
             if t.source_for!=Some(x.id){t.source=ObjectSource::default();t.source_for=Some(x.id);}
             ui.strong(x.kind.label());
-            if ui.text_edit_singleline(&mut x.name).changed(){self.wiki_ui.loaded=false;self.district_revision=new_id();}ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);ui.small("Для дополнительных или расходящихся источников используйте Wiki, не заменяя исходную атрибуцию.");}else{ui.collapsing("Добавить исходный источник объекта",|ui|{ui.label("Название / автор источника");ui.text_edit_singleline(&mut t.source.provider);ui.label("Ссылка или архивный реквизит");ui.text_edit_singleline(&mut t.source.reference);if ui.button("Привязать исходный источник").clicked(){if t.source.identified(){x.source=Some(t.source.clone());t.source=ObjectSource::default();self.wiki_ui.loaded=false;self.district_revision=new_id();}else{t.message="Укажите название и реквизиты источника".into();}}});}
+            ui.text_edit_singleline(&mut x.name);ui.small(format!("Код объекта {}",x.id));if let Some(source)=&x.source{source.show(ui);ui.small("Для дополнительных или расходящихся источников используйте Wiki, не заменяя исходную атрибуцию.");}else{ui.collapsing("Добавить исходный источник объекта",|ui|{ui.label("Название / автор источника");ui.text_edit_singleline(&mut t.source.provider);ui.label("Ссылка или архивный реквизит");ui.text_edit_singleline(&mut t.source.reference);if ui.button("Привязать исходный источник").clicked(){if t.source.identified(){x.source=Some(t.source.clone());t.source=ObjectSource::default();}else{t.message="Укажите название и реквизиты источника".into();}}});}
             if !matches!(x.kind,Facility|Linear){ui.collapsing("Семантическая карточка объекта",|ui|{for(field,title)in[(&mut x.purpose,"Вид и назначение"),(&mut x.details,"Основные характеристики"),(&mut x.location,"Местоположение / пространственный контекст"),(&mut x.limits,"Ограничения / условия")]{ui.label(title);ui.text_edit_singleline(field);}});}
             if x.kind==LegalZone{x.legal_warning(ui);}
             ui.collapsing("Графика и выноска",|ui|x.graphic.controls(ui,x.kind));
@@ -929,7 +937,7 @@ impl Planning{
                     let new=smooth(&x.points,x.kind.area());
                     t.message=set_points(x,new).err().unwrap_or_default();
                 }
-                if !x.kind.area()&&!x.kind.point()&&ui.button("Развернуть").clicked(){x.points.reverse();self.wiki_ui.loaded=false;}
+                if !x.kind.area()&&!x.kind.point()&&ui.button("Развернуть").clicked(){x.points.reverse();}
             });
             if ui.button("Показать на карте").clicked(){
                 let lo=x.points.iter().copied().reduce(Vec2::min).unwrap();
@@ -967,13 +975,13 @@ impl Planning{
                 if conflicts>0{ui.colored_label(ui.visuals().warn_fg_color,format!("Наложения с функциональными зонами · {conflicts}"));}
                 let ids:Vec<_>=self.zones.iter().enumerate().filter(|(_,z)|!self.locked.contains(&z.id)&&parent(&self.districts,&z.poly).is_some_and(|p|std::ptr::eq(p,&self.districts[i]))).map(|(i,_)|i).collect();
                 if ui.button(format!("Применить к незакреплённым зонам ({})",ids.len())).clicked(){
-                    for j in ids{self.districts[i].apply(&mut self.zones[j].spec);}
+                    for j in ids{x.apply(&mut self.zones[j].spec);}
                     self.dirty=true;
                 }
             }else if !x.kind.area()&&!x.kind.point(){
                 ui.add(egui::Slider::new(&mut x.width,1.0..=500.).text("Ширина, м"));
             }
-            if before.is_some_and(|b|serde_json::to_vec(&self.districts[i]).ok().is_some_and(|a|a!=b)){self.district_revision=new_id();self.wiki_ui.loaded=false;}
+            if before.is_some_and(|b|serde_json::to_vec(&edited).ok().is_some_and(|a|a!=b)){self.districts[i]=edited;self.district_revision=new_id();self.wiki_ui.loaded=false;}
             if ui.button("Удалить объект").clicked(){self.districts.remove(i);self.district_revision=new_id();self.wiki_ui.loaded=false;t.selected=None;t.reset();}
         }
         ui.collapsing("Импорт и экспорт GeoJSON",|ui|{
@@ -1126,7 +1134,7 @@ fn tp_attributes_roundtrip(){
     assert_eq!(read[0].location,"Жилая зона");
     let mut p=Planning::default();
     p.strategy.scheme=true;p.strategy.vision="Город у воды".into();p.strategy.rate=100000;
-    p.districts=read;
+    p.districts=read.into();
     let mut file=serde_json::to_value(p.snapshot()).unwrap();
     let mut loaded=Planning::default();
     loaded.restore(serde_json::from_value(file.clone()).unwrap());
@@ -1209,5 +1217,5 @@ fn rough_document_drafts_are_hidden_by_default_and_independent_of_document_filte
 #[test]
 fn actual_legal_editor_diagnostic_preserves_source_geometry_and_filter_in_snapshot(){
     let make=|doc:&str,rough:bool|{let mut x=Feature::new(LegalZone,vec![Vec2::ZERO,Vec2::X*100.,Vec2::splat(100.),Vec2::Y*100.],doc.into());x.source=Some(ObjectSource{provider:"Test original raster".into(),reference:"Sheet".into(),attributes:std::collections::BTreeMap::from([("document_type".into(),doc.into()),("source_feature_id".into(),"one".into()),("confidence_tier".into(),if rough{"rough_draft"}else{"validated_overview"}.into()),("geometry_origin".into(),"digitized_from_official_raster".into())]),..default()});x};
-    let mut p=Planning::default();p.districts=vec![make("GP",false),make("PZZ",false),make("GP",true)];let original=p.snapshot();let evidence=p.legal_diagnostic_edit().unwrap().unwrap();assert_eq!(evidence.report["gp_pick"],true);assert_eq!(evidence.report["pzz_pick"],true);assert_eq!(evidence.report["rough_hidden_default"],true);assert_eq!(evidence.report["rough_pick_when_enabled"],true);assert!(p.legal_diagnostic_state(&evidence));let changed=p.snapshot();let bytes=serde_json::to_vec(&changed).unwrap();p.restore(original);assert!(!p.legal_diagnostic_state(&evidence));p.restore(serde_json::from_slice(&bytes).unwrap());assert!(p.legal_diagnostic_state(&evidence));
+    let mut p=Planning::default();p.districts=vec![make("GP",false),make("PZZ",false),make("GP",true)].into();let original=p.snapshot();let evidence=p.legal_diagnostic_edit().unwrap().unwrap();assert_eq!(evidence.report["gp_pick"],true);assert_eq!(evidence.report["pzz_pick"],true);assert_eq!(evidence.report["rough_hidden_default"],true);assert_eq!(evidence.report["rough_pick_when_enabled"],true);assert!(p.legal_diagnostic_state(&evidence));let changed=p.snapshot();let bytes=serde_json::to_vec(&changed).unwrap();p.restore(original);assert!(!p.legal_diagnostic_state(&evidence));p.restore(serde_json::from_slice(&bytes).unwrap());assert!(p.legal_diagnostic_state(&evidence));
 }

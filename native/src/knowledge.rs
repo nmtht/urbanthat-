@@ -229,9 +229,11 @@ impl Vault {
                             }
                         });
                         ui.separator();
-                        if let Some(x)=self.target.and_then(|i|plan.districts.get_mut(i)){
-                            if x.note!=self.active&&ui.button(format!("Связать с «{}»",x.name)).clicked(){x.note=self.active.clone();}
-                            if x.note==self.active&&ui.button("Убрать связь с выбранным объектом").clicked(){x.note.clear();}
+                        if let Some(i)=self.target.filter(|&i|i<plan.districts.len()){
+                            let x=&plan.districts[i];
+                            let set=x.note!=self.active&&ui.button(format!("Связать с «{}»",x.name)).clicked();
+                            let clear=x.note==self.active&&ui.button("Убрать связь с выбранным объектом").clicked();
+                            if set||clear{plan.districts[i].note=if set{self.active.clone()}else{String::new()};plan.district_revision=crate::project::new_id();plan.wiki_ui.loaded=false;}
                         }
                         for (i,x) in plan.districts.iter().enumerate(){
                             if x.note==self.active&&ui.link(format!("На карту → {}",x.name)).clicked(){self.jump=Some(i);self.open=false;}

@@ -9,6 +9,7 @@ mod cartography;
 pub use cartography::Theme as MapTheme;
 pub use cartography::MapStyle;
 use cartography::{Labels, Theme};
+use super::districts::{display_lod as lod,projected_cache::{ProjectedLayer,ViewKey}};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Scale {
@@ -50,6 +51,9 @@ pub struct Atlas {
     cache: Vec<AreaFill>,
     pub(crate) district_cache:super::districts::RenderCache,
     road_map:RoadMapCache,
+    area_screen:Option<(AreaView,egui::Mesh)>,
+    last_wide_view:Option<ViewKey>,
+    contour_screen:Option<((u64,Option<[f64;2]>,u16),ViewKey,ProjectedLayer)>,
     anchors: Vec<(usize, Vec2, f64)>,
     contours: Vec<[Vec2; 2]>,
     contour_key: Option<(u64, Option<[f64; 2]>,u16)>,
@@ -60,17 +64,22 @@ pub struct Atlas {
 struct RoadBox{index:usize,lo:[f32;2],hi:[f32;2]}
 impl rstar::RTreeObject for RoadBox{type Envelope=rstar::AABB<[f32;2]>;fn envelope(&self)->Self::Envelope{rstar::AABB::from_corners(self.lo,self.hi)}}
 #[derive(Default)]
-struct RoadMapCache{key:Option<(u64,u64,usize)>,tree:rstar::RTree<RoadBox>,lengths:Vec<f32>,widths:Vec<f32>,sources_key:Option<(u64,u64,u64,u64)>,existing:std::collections::HashSet<u64>}
+struct RoadMapCache{key:Option<(u64,u64,usize)>,tree:rstar::RTree<RoadBox>,lengths:Vec<f32>,widths:Vec<f32>,sources_key:Option<(u64,u64,u64,u64)>,existing:std::collections::HashSet<u64>,bucket:Option<i32>,paths:Vec<Option<Vec<Vec2>>>,screen:Option<(RoadView,ProjectedLayer)>}
+#[derive(Clone,PartialEq)]struct AreaView{view:ViewKey,theme:Theme,desk:Desk,mask:u8,revision:u64,hidden:Vec<u64>}
+#[derive(Clone,PartialEq)]struct RoadView{view:ViewKey,theme:Theme,desk:Desk,mask:u8,model_revision:u64,street_revision:u64,source_key:Option<(u64,u64,u64,u64)>,selected:Option<usize>,hidden:Vec<u64>}
 impl RoadMapCache{
-    fn ensure(&mut self,streets:&StreetEditor,model_rev:u64,editing:bool){let key=(streets.revision,model_rev,streets.streets.len());if self.key==Some(key)&&!streets.dirty&&!editing{return}self.key=Some(key);self.lengths=streets.streets.iter().map(|s|s.points.windows(2).map(|w|w[0].distance(w[1])).sum()).collect();self.widths=streets.streets.iter().map(|s|s.profile.total()).collect();self.tree=rstar::RTree::bulk_load(streets.streets.iter().enumerate().filter_map(|(index,s)|{let first=*s.points.first()?;let(lo,hi)=s.points.iter().fold((first,first),|(lo,hi),&q|(lo.min(q),hi.max(q)));Some(RoadBox{index,lo:lo.to_array(),hi:hi.to_array()})}).collect());}
+    fn ensure(&mut self,streets:&StreetEditor,model_rev:u64,editing:bool){let key=(streets.revision,model_rev,streets.streets.len());if self.key==Some(key)&&!streets.dirty&&!editing{return}self.key=Some(key);self.bucket=None;self.paths.clear();self.screen=None;self.lengths=streets.streets.iter().map(|s|s.points.windows(2).map(|w|w[0].distance(w[1])).sum()).collect();self.widths=streets.streets.iter().map(|s|s.profile.total()).collect();self.tree=rstar::RTree::bulk_load(streets.streets.iter().enumerate().filter_map(|(index,s)|{let first=*s.points.first()?;let(lo,hi)=s.points.iter().fold((first,first),|(lo,hi),&q|(lo.min(q),hi.max(q)));Some(RoadBox{index,lo:lo.to_array(),hi:hi.to_array()})}).collect());}
     fn visible(&self,min:Vec2,max:Vec2,px:f32)->Vec<usize>{let pad=Vec2::splat(12./px.max(1e-9));let mut ids=self.tree.locate_in_envelope_intersecting(&rstar::AABB::from_corners((min-pad).to_array(),(max+pad).to_array())).map(|x|x.index).collect::<Vec<_>>();ids.sort_unstable();ids}
-    fn existing(&mut self,streets:&StreetEditor,plan:&Planning,import:&ImportState){let key=(streets.revision,plan.model_revision,import.terrain_revision,import.link.history_hint());if self.sources_key!=Some(key)||streets.dirty{self.existing=import.link.existing_ids();self.sources_key=Some(key);}}
+    fn lod_path<'a>(&'a mut self,streets:&'a StreetEditor,i:usize,px:f32)->&'a [Vec2]{let bucket=lod::bucket(px);if bucket.is_none()||streets.selected==Some(i){return &streets.streets[i].points}if self.bucket!=bucket||self.paths.len()!=streets.streets.len(){self.bucket=bucket;self.paths=(0..streets.streets.len()).map(|_|None).collect();}if self.paths[i].is_none(){self.paths[i]=Some(lod::simplify_open(&streets.streets[i].points,lod::epsilon(bucket.unwrap())));}self.paths[i].as_deref().unwrap()}
+    fn existing(&mut self,streets:&StreetEditor,plan:&Planning,import:&ImportState){let key=(streets.revision,plan.model_revision,import.terrain_revision,import.link.history_hint());if self.sources_key!=Some(key)||streets.dirty{self.existing=import.link.existing_ids();self.sources_key=Some(key);self.screen=None;}}
 }
 #[derive(Default)]
 struct MapTransition {
     snapshot: Vec<egui::epaint::ClippedShape>,
     started: Option<std::time::Instant>,
+    snapshot_key:Option<TransitionView>,
 }
+#[derive(Clone,PartialEq)]struct TransitionView{view:ViewKey,model:u64,district:u64,street:u64,terrain:u64,link:u64,theme:Theme,mask:u8,selected:Option<usize>,district_open:bool,hidden:Vec<u64>}
 impl MapTransition {
     fn show(&mut self, ctx: &egui::Context, pending: bool) {
         if self.snapshot.is_empty() {
@@ -135,6 +144,7 @@ struct AreaFill {
     ink: Ink,
     bit: u8,
     zone: Option<usize>,
+    object_id:Option<u64>,
 }
 impl AreaFill {
     fn new(p: &Polygon<f64>, ink: Ink, bit: u8) -> Option<Self> {
@@ -162,6 +172,7 @@ impl AreaFill {
             ink,
             bit,
             zone: None,
+            object_id:None,
         })
     }
 }
@@ -211,11 +222,11 @@ impl Atlas {
     // Called after regeneration, never on a camera-only change.
     pub fn rebuild(&mut self, plan: &Planning, visual: &VisualSettings) {
         self.access.stale = true;
+        self.area_screen=None;
         self.cache.clear();
         self.anchors.clear();
         for i in generator::order(&plan.zones).into_iter().rev() {
             let z=&plan.zones[i];
-            if !plan.layers.visible(z.id){continue}
             let ink = USES
                 .iter()
                 .find(|(kind, _)| *kind == z.spec.use_type)
@@ -234,17 +245,14 @@ impl Atlas {
                 ));
             }
             if let Some(mut area) = AreaFill::new(&shape, ink, 2) {
-                area.zone = Some(i);
+                area.zone = Some(i);area.object_id=Some(z.id);
                 self.cache.push(area);
             }
         }
         for (i,lot) in plan.parking.iter().enumerate() {
-            if plan.parking_ids.get(i).is_some_and(|id|!plan.layers.visible(*id)){continue}
-            self.cache
-                .extend(AreaFill::new(&poly(lot), Ink::from_rgb(215, 218, 226), 2));
+            self.cache.extend(AreaFill::new(&poly(lot),Ink::from_rgb(215,218,226),2).map(|mut a|{a.object_id=plan.parking_ids.get(i).copied();a}));
         }
         for b in &plan.buildings {
-            if plan.building_ids.get(&b.key).is_some_and(|id|!plan.layers.visible(*id)){continue}
             let spec = plan.building_overrides.get(&b.key);
             let proposal = spec.and_then(|s| s.proposal).unwrap_or(!b.imported);
             let usage = spec
@@ -261,7 +269,7 @@ impl Atlas {
                     Ink::from_rgb(95, 94, 121)
                 },
                 4,
-            ));
+            ).map(|mut a|{a.object_id=plan.building_ids.get(&b.key).copied();a}));
         }
     }
     pub fn paint(
@@ -313,7 +321,16 @@ impl Atlas {
             self.contours = import.terrain.contours_at(import.origin,interval);
             self.contour_key = Some(key);
         }
+        let min = orbit.target.xz()
+            + Vec2::new(
+                clip.left() - screen.center().x,
+                clip.top() - screen.center().y,
+            ) / px;
+        let max = min + Vec2::new(clip.width(), clip.height()) / px;
+        let wide=lod::bucket(px).is_some();let view_key=ViewKey::new(&paint,project,px,min,max);let settled=wide&&self.last_wide_view.as_ref()==Some(&view_key);self.last_wide_view=wide.then(||view_key.clone());
         if visible(8) && interval!=u16::MAX {
+            let reused=wide&&self.contour_screen.as_ref().is_some_and(|(k,v,layer)|*k==key&&*v==view_key&&layer.replay(&paint));
+            if !reused{self.contour_screen=None;let capture=settled.then(||ProjectedLayer::start(&paint));
             for pair in &self.contours {
                 let segment = pair.map(project);
                 if egui::Rect::from_two_pos(segment[0], segment[1]).intersects(clip) {
@@ -321,17 +338,18 @@ impl Atlas {
                         .line_segment(segment, Stroke::new(0.85_f32, Ink::from_rgb(214,221,202)));
                 }
             }
+            if let Some(start)=capture{let layer=ProjectedLayer::capture(&paint,start);layer.draw_initial(&paint);if layer.storable(){self.contour_screen=Some((key,view_key.clone(),layer));}}
+            }
         }
-        let min = orbit.target.xz()
-            + Vec2::new(
-                clip.left() - screen.center().x,
-                clip.top() - screen.center().y,
-            ) / px;
-        let max = min + Vec2::new(clip.width(), clip.height()) / px;
         let road_ids=if visible(1){self.road_map.ensure(streets,plan.model_revision,streets.tool==Tool::Vertex&&ctx.input(|i|i.pointer.primary_down()));self.road_map.visible(min,max,px)}else{vec![]};
-        let mut mesh = egui::Mesh::default();
+        // Exact native per-object visibility is part of both screen cache keys;
+        // an edit within this frame cannot replay a stale geometry layer.
+        let hidden:Vec<u64>=plan.layers.member.keys().copied().filter(|id|!plan.layers.visible(*id)).collect();
+        let area_key=AreaView{view:view_key.clone(),theme,desk:self.desk,mask:plan.layer_mask,revision:plan.model_revision,hidden:hidden.clone()};
+        let reused=wide&&self.area_screen.as_ref().is_some_and(|(k,m)|{if *k==area_key{paint.add(egui::Shape::mesh(m.clone()));true}else{false}});
+        if !reused{self.area_screen=None;let mut mesh = egui::Mesh::default();
         for area in &self.cache {
-            if !visible(area.bit) {
+            if !visible(area.bit)||area.object_id.is_some_and(|id|!plan.layers.visible(id)) {
                 continue;
             }
             let rect = egui::Rect::from_two_pos(project(area.lo), project(area.hi));
@@ -358,7 +376,8 @@ impl Atlas {
             mesh.indices
                 .extend(area.triangles.iter().map(|i| i + offset));
         }
-        paint.add(egui::Shape::mesh(mesh));
+        if settled&&mesh.vertices.len()<=1_500_000{self.area_screen=Some((area_key,mesh.clone()));}
+        paint.add(egui::Shape::mesh(mesh));}
         let path = |pts: &[Vec2], width: f32, ink: Ink, closed: bool| {
             if pts.len() < 2 {
                 return;
@@ -404,6 +423,9 @@ impl Atlas {
         }
         if visible(1) {
             if self.desk==Desk::Territory{self.road_map.existing(streets,plan,import);}
+            let road_view=RoadView{view:view_key.clone(),theme,desk:self.desk,mask:plan.layer_mask,model_revision:plan.model_revision,street_revision:streets.revision,source_key:self.road_map.sources_key,selected:streets.selected,hidden:hidden.clone()};
+            let reused=wide&&self.road_map.screen.as_ref().is_some_and(|(k,layer)|*k==road_view&&layer.replay(&paint));
+            if !reused{self.road_map.screen=None;let capture=settled.then(||ProjectedLayer::start(&paint));
             let mut by_class:[Vec<usize>;5]=std::array::from_fn(|_|vec![]);for &i in &road_ids{let s=&streets.streets[i];if plan.layers.visible(s.id){by_class[s.profile.road_class as usize].push(i);}}
             // Draw casings before centre lines, in order of importance and original feature order.
             for (class, weight, ink) in [
@@ -417,7 +439,9 @@ impl Atlas {
                     for &i in &by_class[class as usize] {
                         let road=&streets.streets[i];if road.points.len()<2{continue;}
                         let w = (self.road_map.widths[i] * px * 0.38).clamp(weight, weight * 3.);
-                        paint.add(egui::Shape::line(road.points.iter().copied().map(project).collect(),Stroke::new(
+                        let ink_for_road=if self.desk==Desk::Territory{self.road_map.existing.contains(&road.id)}else{true};
+                        let points=self.road_map.lod_path(streets,i,px);
+                        paint.add(egui::Shape::line(points.iter().copied().map(project).collect(),Stroke::new(
                             if casing { w + 2. } else { w },
                             if casing {
                                 PAPER
@@ -425,7 +449,7 @@ impl Atlas {
                                 Ink::from_gray(211)
                             } else if analysis {
                                 Ink::from_gray(160)
-                            } else if self.desk==Desk::Territory && !self.road_map.existing.contains(&road.id){
+                            } else if self.desk==Desk::Territory && !ink_for_road{
                                 Ink::from_rgb(105,105,255)
                             } else if road.profile.rail > 0 {
                                 ACCENT
@@ -435,6 +459,8 @@ impl Atlas {
                         )));
                     }
                 }
+            }
+            if let Some(start)=capture{let layer=ProjectedLayer::capture(&paint,start);layer.draw_initial(&paint);if layer.storable(){self.road_map.screen=Some((road_view,layer));}}
             }
         }
         if visible(1) {
@@ -503,6 +529,7 @@ impl Atlas {
         }
         if self.desk==Desk::Territory {rows=self.browser.legend(&import.link);let mut key=self.district_cache.legend(plan);if !key.is_empty(){key.extend(rows.into_iter().take(4));key.truncate(((clip.height()-115.)/20.).max(1.) as usize);rows=key;}}
         if transport{rows=legend.iter().map(|(label,c)|(label.as_str(),*c)).collect();}
+        if wide{let limit=((clip.height()-115.)/20.).max(2.) as usize;rows.truncate(limit.saturating_sub(1));rows.push(("Обзор · линии ≤0,45 px",ACCENT));}
         let panel = crate::design::free_corner(
             clip,
             egui::vec2(if self.desk==Desk::Territory{245.}else{150.}, 70. + rows.len() as f32 * 20.),
@@ -528,7 +555,7 @@ impl Atlas {
                 for &(i, q, area) in self.anchors.iter().filter(|_|visible(2)) {
                     let p = project(q);
                     if area * (px as f64).powi(2) >= 1800. && clip.contains(p) {
-                        if let Some(z) = plan.zones.get(i) {
+                        if let Some(z) = plan.zones.get(i).filter(|z|plan.layers.visible(z.id)) {
                             labels.zone(p, &z.spec, &self.style, plan.metrics.zones.get(i));
                         }
                     }
@@ -672,16 +699,10 @@ impl Atlas {
             INK,
         );
         if !import.publishing{self.base.credit(ctx,clip);}
-        self.transition.snapshot.clear();
         if self.desk == Desk::Territory && import.link.attached() {
-            ctx.graphics(|g| {
-                if let Some(list) = g.get(paint.layer_id()) {
-                    self.transition
-                        .snapshot
-                        .extend(list.all_entries().skip(shape_start).cloned());
-                }
-            });
-        }
+            let key=TransitionView{view:view_key,model:plan.model_revision,district:plan.district_revision,street:streets.revision,terrain:import.terrain_revision,link:import.link.history_hint(),theme,mask:plan.layer_mask,selected:plan.district_ui.selected,district_open:plan.district_ui.open,hidden};
+            if self.transition.snapshot_key.as_ref()!=Some(&key){self.transition.snapshot.clear();ctx.graphics(|g|{if let Some(list)=g.get(paint.layer_id()){self.transition.snapshot.extend(list.all_entries().skip(shape_start).filter(|s|!matches!(s.shape,egui::Shape::Noop)).cloned());}});self.transition.snapshot_key=Some(key);}
+        }else{self.transition.snapshot.clear();self.transition.snapshot_key=None;}
     }
 }
 

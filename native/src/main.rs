@@ -27,6 +27,7 @@ mod streets;
 mod street_spatial;
 use streets::*;
 mod planning;
+mod shared_project;
 mod parking;
 use planning::*;
 mod environment;
