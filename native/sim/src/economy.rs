@@ -157,8 +157,14 @@ fn summarize(year:u32, cohorts:Vec<Cohort>,c:&Config,stock:u32,jobs:[u32;4],job_
     let burden=if income==0{None}else{Some(((u128::from(housing_target)*1000/u128::from(income)).min(u128::from(u32::MAX))) as u32)};
     Year{year,cohorts,population,births:flows[0],deaths:flows[1],in_migration:flows[2],out_migration:flows[3],households,dwelling_stock:stock,units_built:flows[4],units_retired:flows[5],occupied,vacant:stock-occupied,households_unhoused:households-occupied,labor_force,labor_by_sector,jobs,job_delta_realized,matched,unemployed:labor_force-work,unfilled:jobs.iter().sum::<u32>()-work,wage_income_rub,nonlabor_income_rub,total_income_rub:income,housing_expense_rub,local_other_consumption_rub:local,external_other_consumption_rub:other-local,residual_income_rub:income-housing_expense_rub-other,housing_shortfall_rub:housing_target-housing_expense_rub,mean_housing_burden_per_1000:burden,private_housing_capex_rub:u64::from(flows[4])*u64::from(c.housing_unit_capex_rub)}
 }
-pub fn solve(b:&Basis,c:&Config)->Result<Report,String>{
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq,Serialize,Deserialize)]
+pub struct AnnualEffect{pub housing_units:u32,pub jobs:[u32;4]}
+pub fn solve(b:&Basis,c:&Config)->Result<Report,String>{solve_scheduled(b,c,&[])}
+/// S6 applies audited annual additions to the same stock/flow model. Empty
+/// schedule returns the exact S5 report; costs remain in the separate S6 ledger.
+pub fn solve_scheduled(b:&Basis,c:&Config,effects:&[AnnualEffect])->Result<Report,String>{
     validate(b,c)?;
+    if (!effects.is_empty()&&effects.len()!=c.years as usize)||effects.iter().any(|e|e.housing_units>100_000||e.jobs.iter().any(|&n|n>100_000)){return Err("S6: недопустимый годовой эффект".into())}
     let mut cohorts=initial(b);
     let households=(u64::from(b.population)*100).div_ceil(u64::from(c.household_size_x100));
     let mut stock=(households*1000).div_ceil(u64::from(1000-c.initial_vacancy_per_1000))as u32;
@@ -189,11 +195,13 @@ pub fn solve(b:&Basis,c:&Config)->Result<Report,String>{
         if pop(&next)>5_000_000{return Err("S5: условный итог вышел за лимит модели 5 млн".into())}
         if u64::from(pop(&next))+u64::from(deaths)+u64::from(out)!=u64::from(prior)+u64::from(births)+u64::from(incoming){return Err("Нарушен баланс населения".into())}
         cohorts=next;
-        let retired=stock.min(c.annual_retired_units);stock=stock-retired+c.annual_new_units;
+        let effect=effects.get((offset-1) as usize).copied().unwrap_or_default();
+        let built=c.annual_new_units+effect.housing_units;
+        let retired=stock.min(c.annual_retired_units);stock=stock-retired+built;
         let previous_jobs=jobs;
-        for (j,delta)in jobs.iter_mut().zip(c.annual_jobs_delta){*j=(*j as i64+i64::from(delta)).max(0).min(5_000_000)as u32;}
+        for (i,(j,delta))in jobs.iter_mut().zip(c.annual_jobs_delta).enumerate(){*j=(*j as i64+i64::from(delta)+i64::from(effect.jobs[i])).max(0).min(5_000_000)as u32;}
         let realized=std::array::from_fn(|i|jobs[i] as i32-previous_jobs[i] as i32);
-        let row=summarize(b.year+offset,cohorts.clone(),c,stock,jobs,realized,[births,deaths,incoming,out,c.annual_new_units,retired]);
+        let row=summarize(b.year+offset,cohorts.clone(),c,stock,jobs,realized,[births,deaths,incoming,out,built,retired]);
         years.push(row);
     }
     Ok(Report{basis:b.clone(),config:c.clone(),years})

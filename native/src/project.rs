@@ -207,6 +207,23 @@ pub(crate) fn capture_planning_frames(path:&Path,out:&Path)->Result<serde_json::
     if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}
     Ok(serde_json::json!({"source_unchanged":true,"mode":"offscreen_native_egui","phase_demo_only":true,"frames":2}))
 }
+pub(crate) fn check_governance_project(path:&Path,with_traffic:bool)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
+    let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    load_traffic_capture(path,&mut streets,&mut plan,&mut env,&mut import)?;
+    let mut out=crate::simulation::governance_check(plan.residents_input(&streets),plan.phases.clone(),with_traffic)?;
+    if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}out["source_unchanged"]=serde_json::json!(true);Ok(out)
+}
+pub(crate) fn capture_governance_frame(path:&Path,out:&Path)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
+    let(mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    load_traffic_capture(path,&mut streets,&mut plan,&mut env,&mut import)?;
+    let img=crate::simulation::governance_frame(&plan,&streets)?;
+    let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(out).map_err(|e|e.to_string())?;
+    image::DynamicImage::ImageRgb8(img).write_to(&mut f,image::ImageFormat::Png).map_err(|e|e.to_string())?;
+    if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}
+    Ok(serde_json::json!({"source_unchanged":true,"mode":"offscreen_native_egui","traffic_evaluated":false}))
+}
 pub(crate) fn check_economy_project(path:&Path)->Result<serde_json::Value,String>{
     let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
     let (mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());

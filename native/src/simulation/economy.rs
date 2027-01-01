@@ -27,7 +27,7 @@ struct Snapshot{
     comparison:e::Comparison,
     evidence:serde_json::Value,
 }
-fn input_basis(input:&Input)->Result<(e::Basis,String,usize),String>{
+pub(super) fn input_basis(input:&Input)->Result<(e::Basis,String,usize),String>{
     if !input.district{return Err("Откройте исходный редактируемый Николаевский район (старый ОКТМО 73625000)".into())}
     let known:BTreeMap<_,_>=census().into_iter().map(|r|(r.osm,(r.census,r.scaled,r.oktmo))).collect();
     let mut found=BTreeMap::new();

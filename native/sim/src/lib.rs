@@ -11,6 +11,7 @@ pub mod residents;
 pub mod traffic;
 pub mod economy;
 pub mod phases;
+pub mod governance;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Walk,

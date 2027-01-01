@@ -1,0 +1,373 @@
+{
+  "schema_version": 1,
+  "scope": "S6 only; Nikolaevsky successor municipal district (historical OKTMO73625000, new73525000 01.01.2027); evidence is not model permission or legal advice; RUB nominal by year",
+  "transition": [
+    {
+      "instrument": "Regional 33-ЗО 16.04.2026",
+      "source": "https://publication.pravo.gov.ru/document/7300202604170009",
+      "articles": "1,2,5",
+      "effect": "district/settlements successor, prior acts apply only if consistent; separate 2026 old district and settlement budgets continue; hearings on new 2027 budget; no successor 2026 budget"
+    },
+    {
+      "instrument": "Federal 33-ФЗ 20.03.2025, art91 current rev28.12.2026 after 85-ФЗ 09.04.2026",
+      "source": "https://www.consultant.ru/document/cons_doc_LAW_501319/b8394f4cd60580ecc9e5ad6e55f730c65215b313/",
+      "effect": "MSU authority scope until 01.01.2028 under 131-ФЗ arts14–18; do not assume new powers all operative Jan2027"
+    }
+  ],
+  "financial_evidence": {
+    "old_district_2026_initial_adopted": {
+      "source": "https://nikolaevka.gosuslugi.ru/netcat_files/414/3125/r_e_SD_ot_23.12.2025_159.pdf",
+      "date": "2025-12-23",
+      "decision": "159",
+      "status": "initial adopted standalone old district plan, not actual or free funding",
+      "revenue_rub": 1042174305.83,
+      "expense_rub": 1042174305.83,
+      "transfer_rub": 923100305.83,
+      "own_revenue_rub": 119074000,
+      "road_fund_rub": 16319100,
+      "regulated_municipal_route_cofinance_rub": 3018873.68,
+      "pages": "Art1 pp1–2, Art4(6)p3, program pp38,100,143"
+    },
+    "consolidated_2024_execution": {
+      "source": "https://nikolaevka.gosuslugi.ru/netcat_files/274/2923/Dlya_SD_Otchet_Glavy_administratsii_1_.pdf#page=4",
+      "status": "rounded reported historical consolidated district+settlements actual",
+      "revenue_rub": 983700000,
+      "expense_rub": 977900000,
+      "surplus_rub": 5800000
+    },
+    "old_district_2025_execution": {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/467/3222/Otkrytyy_byudzhet_po_ispolneniyu_za_2025_god_rayon.pdf",
+      "file": "budget-execution-2025.pdf",
+      "sha256": "216fc47e8743c83cff7f568ebe3d595e915684d387eb24f4ff4e680a199357fe",
+      "location": "pp5,13",
+      "status": "historic standalone reported actual",
+      "revenue_rub": 1106134600,
+      "expense_rub": 1066855400,
+      "surplus_rub": 39279200,
+      "road_expense_rub": 104363300,
+      "transport_expense_rub": 4214400
+    },
+    "consolidated_2025_execution": {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/257/2918/otchet_o_deyatel_nosti_upravleniya_finansov_za_2025god.pdf",
+      "file": "finance-report-2025.pdf",
+      "sha256": "e737af09e4e5f3881c08206b0b33ed112cd593bdc2682c05b183181b49298f3e",
+      "location": "p5",
+      "status": "historic consolidated reported rounded",
+      "revenue_rub": 1148700000,
+      "expense_rub": 1106600000,
+      "surplus_rub": 42100000,
+      "regional_financial_assistance_rub": 962400000
+    },
+    "old_district_program_2025": {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/351/2981/Ispoln._mun.programm_za_2025god..xlsx",
+      "file": "program-execution-2025.xlsx",
+      "sha256": "3a031f3d2862f0c3c94e8aeefe1b2e56039e8145fd20fa3af07d1623134c9228",
+      "location": "Бюджет rows53,60,73,75,95",
+      "status": "limits vs accounting outflows at01.01.2026; not outcome/asset capacity",
+      "rows": {
+        "regulated_routes": {
+          "row": 75,
+          "code": "52 4 02 S237 0",
+          "limit_rub": 4214520.11,
+          "outflow_rub": 4214355.81
+        },
+        "road_cofinance": {
+          "row": 73,
+          "code": "52 4 01 SД11 0",
+          "limit_rub": 84865891.87,
+          "outflow_rub": 84612474.51
+        },
+        "young_family_housing": {
+          "row": 95,
+          "code": "68 2 01 L497 0",
+          "limit_rub": 1321530,
+          "outflow_rub": 1234800
+        },
+        "young_specialist_education": {
+          "row": 53,
+          "code": "27 4 01 7123 0",
+          "limit_rub": 1097000,
+          "outflow_rub": 1091589
+        },
+        "young_specialist_rent_reimbursement": {
+          "row": 60,
+          "code": "27 4 02 4223 0",
+          "limit_rub": 24000,
+          "outflow_rub": 24000
+        }
+      }
+    },
+    "consolidated_2026_12_01": {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/322/2859/Otchet_forma_428_na_01.12.2026.xlsx",
+      "file": "budget-consolidated-2026-12-01.xlsx",
+      "sha256": "08232c83f037211ec8c11a5da48ce131ea42eed763333a14b925b69367c480af",
+      "location": "Form0503317 historical OKTMO73625000, Доходы F16/W16; Расходы F7/W7 etc.",
+      "status": "partial-year actual as of Dec1, NOT annual execution or successor budget",
+      "revenue_plan_rub": 1080540051.11,
+      "revenue_actual_rub": 1002081548.96,
+      "expense_plan_rub": 1155721414.59,
+      "expense_actual_rub": 927885966.38,
+      "actual_expenses_rub": {
+        "national_economy": 62316674.56,
+        "transport": 3698921.08,
+        "road": 56137091.55,
+        "housing_utilities": 62477742.36,
+        "education": 558184170.7,
+        "social_policy": 55387913.23
+      },
+      "cells": {
+        "national_economy": "W114",
+        "transport": "W123",
+        "road": "W130",
+        "housing_utilities": "W145",
+        "education": "W199",
+        "social_policy": "W258"
+      }
+    },
+    "successor_2027_budget_draft": {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/467/3222/Otkrytyy_byudzhet_na_2027_2029_god_okrug_1_.pdf",
+      "file": "budget-draft-2027.pdf",
+      "sha256": "13aff73840306917f486af5ad036321b6e73e767090c229136e88d1c4128cdae",
+      "location": "pp1–2,12,24,25,30",
+      "status": "official citizen presentation explicitly PROJECT 2027–29; not adopted act or implementation; rounded totals",
+      "years": [
+        2027,
+        2028,
+        2029
+      ],
+      "revenue_and_expense_each_rub": [
+        1083300000,
+        934500000,
+        943500000
+      ],
+      "planned_deficit_rub": [
+        0,
+        0,
+        0
+      ],
+      "proposed_program_rub": {
+        "transport": [
+          81204719.94,
+          90170276.96,
+          91517276.96
+        ],
+        "regulated_route_cofinance": [
+          3516099.94,
+          3018873.68,
+          3018873.68
+        ],
+        "road_activity_cofinance": [
+          49023800,
+          39100781.42,
+          39100781.42
+        ],
+        "yard_access_repair": [
+          10000000,
+          30600000,
+          30600000
+        ],
+        "local_road_transfers": [
+          18664820,
+          17450621.86,
+          18797621.86
+        ],
+        "young_family_housing_support": [
+          592200,
+          705600,
+          1323000
+        ],
+        "young_specialist_education_support": [
+          492836,
+          588458,
+          494130
+        ],
+        "municipal_land_management_ag_land_cadastral_works": [
+          923747.91,
+          0,
+          0
+        ]
+      },
+      "adopted_budget": null,
+      "available_discretionary": null
+    }
+  },
+  "adopted_programs": [
+    {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/635/3656/MP_Razvitie_transportnoy_sistemy_2027_2029ggoda_i_prognoz_do_2032_goda.pdf",
+      "file": "program-transport-2027.pdf",
+      "sha256": "c5d18a514ca56d43d59215dba04462a1ae24a038f5a03d4e77996f6fab9a25bc",
+      "location": "signed p1, pp3–4",
+      "status": "signed approval verified visually, effective publication date not independently established; point3 repeal old 1326 from 01.01.2027; annual adjustment subject to budget/subsidy",
+      "decision": "1811",
+      "decision_date": "2026-11-25",
+      "authority": "district administration",
+      "scope": "local roads, maintenance/improvement, regular bus service, rural connectivity and cofinance; not federal roads or actual operation"
+    },
+    {
+      "url": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/635/3656/MP_Obespechenie_zhil_em_2027_2029gody_i_prognoz_do_2032_goda.pdf",
+      "file": "program-housing-2027.pdf",
+      "sha256": "e61f0a00b8ced77bc33899bd292dbe28394a956521aaa4daf6381baadf658f2a",
+      "location": "signed p1 visually verified",
+      "status": "approved program; effective 01.01.2027; replaces old 1365 from 08.11.2024",
+      "decision": "1777",
+      "decision_date": "2026-11-13",
+      "authority": "district administration",
+      "scope": "young-family housing support, not confirmed housing units; budget financing requires allocation"
+    }
+  ],
+  "contracts": {
+    "route278_2026": {
+      "source": "https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000096",
+      "mirror": "https://zakupki.kontur.ru/0168300011026000096",
+      "status": "mirror reported contract; official access unavailable, actual service unknown",
+      "km": 2612.4,
+      "rub": 124898.84
+    },
+    "route278_2027": {
+      "source": "https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168300011026000132",
+      "mirror": "https://b2b.house/purchase/558b4fe3-544c-4621-9e32-89124c22ffea_a71294c1/",
+      "status": "mirror reported contract disputed dates25/30 Dec26; no primary verified execution or schedule",
+      "km": 7464,
+      "rub": 414550.56,
+      "deadline": "2027-09-30"
+    },
+    "Kanadey_FAP": {
+      "source": "https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0168500000626004013",
+      "mirror": "https://poisktenderov.ru/item/0168500000626004013/",
+      "notice_date": "2026-12-02",
+      "initial_price_rub": 13543500,
+      "status": "notice price only, contract/current capacity/commissioning unknown",
+      "deadline": "2027-12-31"
+    }
+  },
+  "authority_checks": [
+    {
+      "type": "HousingUnits",
+      "authority": "district planning/municipal program + land ownership, GP/PZZ and permits + implementation budget/capability; competent authority verify redistribution",
+      "source": "https://www.consultant.ru/document/cons_doc_LAW_51040/dec48f9d22a38b1fe436e3a606492ae123d0c258/",
+      "article": "ГрК art8",
+      "not_automatic": "funding support != built homes; no inferred capacity from draft legal polygons"
+    },
+    {
+      "type": "Jobs",
+      "authority": "municipality may support local development/land/infrastructure; actual employers + region/employment agencies and budget as competent; no guarantee of private employment",
+      "source": "housing/education support and land management draft evidence; 33-ФЗ transitional scope",
+      "not_automatic": "transfers/support != employment numbers"
+    },
+    {
+      "type": "ServiceSlots",
+      "authority": "regional health authority/provider and OMS budget as relevant; local logistical support distinct",
+      "source": "procurement and 2025 tariff FAP evidence https://base.garant.ru/411473263/9e534a707b90f3959c591b7a385541ab/",
+      "not_automatic": "procurement or facility presence != delivered capacity"
+    },
+    {
+      "type": "CloseRoads",
+      "authority": "competent owner/authority according to road classification and conditions; federal M5 not automatically municipal",
+      "source": "https://www.consultant.ru/document/cons_doc_LAW_72386/d815e149e72342151144533709e7ebcf7aa60b8c/",
+      "article": "257-ФЗ art30",
+      "not_automatic": "simulation closure not real authorization; assess detour/accessibility, no legal advice"
+    },
+    {
+      "type": "Transit",
+      "authority": "municipal authorized organ vs intermunicipal regional authorities",
+      "source": "https://www.consultant.ru/document/cons_doc_LAW_182659/2145d79fdbef45cb9d93bb7ef72edb9dfc3e12a0/",
+      "article": "220-ФЗ art11",
+      "not_automatic": "route procurement != schedule or actual passengers"
+    },
+    {
+      "type": "Planning",
+      "source": "https://nikolaevskoe-r73.gosweb.gosuslugi.ru/netcat_files/128/3518/STP.pdf",
+      "status": "11.12.2026 №2012 preparation of changes to existing SТП №142 15.02.2011; not amended adopted plan. GP/PZZ predecessor applicability conditional. No fake legal polygon."
+    }
+  ],
+  "unknown_actual": {
+    "successor_2027_adopted_budget": null,
+    "successor_2027_free_discretionary_budget": null,
+    "full_2026_actual_execution": null,
+    "housing_actual_units_constructed": null,
+    "housing_unit_cost": null,
+    "jobs_created_or_cost_per_job": null,
+    "actual_health_service_slots": null,
+    "actual_route_timetable": null,
+    "actual_contract_delivery": null,
+    "current_legal_geometry_complete": null
+  },
+  "hypothetical_S6_example": {
+    "scenario_only": true,
+    "note": "fictional comparative test not official policy, not affordability proof or political prediction; envelope MUST be separately user-specified, no inferred budget headroom",
+    "years": [
+      2027,
+      2028,
+      2029
+    ],
+    "annual_envelope_rub": [
+      6000000,
+      6000000,
+      6000000
+    ],
+    "total_envelope_rub": 18000000,
+    "baseline_annual_housing_units_delta": 0,
+    "baseline_sector_jobs_delta": 0,
+    "policy_A_housing": {
+      "effective_date": "2027-01-01",
+      "annual_units_delta": [
+        2,
+        2,
+        2
+      ],
+      "annual_capex_rub": [
+        5000000,
+        5000000,
+        5000000
+      ],
+      "annual_opex_rub": [
+        1000000,
+        1000000,
+        1000000
+      ],
+      "note": "purely hypothetical funding/physical new units, unlike documented support. No inferred cost or delivery."
+    },
+    "policy_B_employment": {
+      "effective_date": "2027-01-01",
+      "annual_jobs_delta": [
+        10,
+        10,
+        10
+      ],
+      "annual_capex_rub": [
+        4000000,
+        4000000,
+        4000000
+      ],
+      "annual_opex_rub": [
+        2000000,
+        2000000,
+        2000000
+      ],
+      "sector": "manufacturing_or_services_user_selected",
+      "note": "purely hypothetical additional capacity/jobs, no guarantee employer uptake"
+    },
+    "policy_selected_day_service": {
+      "date": "2027-06-01",
+      "settlements": "user-picked verified settlement proxy, no invented facility",
+      "slots_each_delta": 12,
+      "annual_cost_rub": null,
+      "note": "separate optional S2 and explicit extra budget; unknown actual capacity"
+    },
+    "policy_selected_day_closure": {
+      "date": "2027-06-01",
+      "roads": "user-picked eligible corridor only",
+      "cost_rub": null,
+      "note": "S4 hypothetical closure, do not give legal approval or automatically select real road"
+    },
+    "tests": [
+      "equal capex+opex 18m A/B and per year 6m, reject overspend or unknown funding",
+      "annual housing/jobs only Jan1; selected-day effects only valid date",
+      "prevent double counting of subsidy vs physical units or jobs",
+      "resolve scope and stable IDs, reject missing or ambiguous targets",
+      "same baseline/seed/horizon, source facts never silently changed",
+      "actual facts and scenario outputs distinct, confidence/causal uncertainty explicit",
+      "unknown observed values null, not zero"
+    ]
+  }
+}
