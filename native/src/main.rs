@@ -32,6 +32,7 @@ mod environment;
 use environment::*;
 mod network;
 mod simulation;
+mod phases;
 use network::*;
 #[cfg(feature="photo-starter")]
 mod starter_assets;
@@ -92,6 +93,11 @@ fn main() {
         let result=std::env::args_os().nth(2).zip(std::env::args_os().nth(3)).ok_or("Specify private .urbanthat and new output directory".to_owned()).and_then(|(path,out)|project::capture_traffic_frames(std::path::Path::new(&path),std::path::Path::new(&out)));
         match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;
     }
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--phases-self-test"){match project::check_phases_fixture(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--phases-pilot"){let result=std::env::args_os().nth(2).ok_or("Specify .urbanthat".to_owned()).and_then(|p|project::check_phases_project(std::path::Path::new(&p)));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--planning-private-frames"){let result=std::env::args_os().nth(2).zip(std::env::args_os().nth(3)).ok_or("Specify private .urbanthat and new output directory".to_owned()).and_then(|(path,out)|project::capture_planning_frames(std::path::Path::new(&path),std::path::Path::new(&out)));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--economy-self-test"){match simulation::economy_fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
+    if std::env::args_os().nth(1).is_some_and(|s|s=="--economy-pilot"){let result=std::env::args_os().nth(2).ok_or("Specify .urbanthat".to_owned()).and_then(|p|project::check_economy_project(std::path::Path::new(&p)));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--traffic-self-test"){match simulation::traffic_fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--traffic-pilot"){let result=std::env::args_os().nth(2).ok_or("Укажите файл .urbanthat".to_owned()).and_then(|p|project::check_traffic_project(std::path::Path::new(&p)));match result{Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
     if std::env::args_os().nth(1).is_some_and(|s|s=="--residents-self-test"){match simulation::residents_fixture_check(){Ok(info)=>println!("{info}"),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;}
@@ -121,7 +127,7 @@ fn main() {
     let preview=args.iter().any(|a|a=="--mobility-demo"||a=="--architecture-demo"||a=="--visual-test"||a=="--visual-smoke");
     let output=args.iter().position(|a|a=="--visual-smoke").and_then(|i|args.get(i+1)).cloned();
     let mut app=App::new();
-    let capture_path=args.iter().position(|a|a=="--traffic-private-ui-smoke").and_then(|i|args.get(i+2)).or_else(||args.iter().position(|a|a=="--simulation-ui-smoke"||a=="--residents-ui-smoke"||a=="--traffic-ui-smoke").and_then(|i|args.get(i+1))).cloned();
+    let capture_path=args.iter().position(|a|a=="--traffic-private-ui-smoke").and_then(|i|args.get(i+2)).or_else(||args.iter().position(|a|a=="--simulation-ui-smoke"||a=="--residents-ui-smoke"||a=="--traffic-ui-smoke"||a=="--economy-ui-smoke"||a=="--phases-ui-smoke").and_then(|i|args.get(i+1))).cloned();
     if let Some(path)=capture_path{
         if simulation::traffic_private() && !matches!(std::fs::symlink_metadata(&path),Err(e) if e.kind()==std::io::ErrorKind::NotFound){
             eprintln!("Private capture output must be a new file, never an existing path or symlink");std::process::exit(1);
@@ -263,7 +269,13 @@ fn setup(mut atlas:ResMut<Atlas>,mut env:ResMut<Environment>,mut c:Commands,mut 
         let center=(lo+hi)*0.5;orbit.target=Vec3::new(center.x,0.,center.y);orbit.distance=((hi-lo).max_element()*1.7).clamp(100.,600000.);orbit.top=true;
         project.autosave=false;return;
     }
-    if std::env::args().any(|a|a=="--simulation-ui-smoke"||a=="--residents-ui-smoke"||a=="--traffic-ui-smoke"){simulation::seed_smoke(&mut plan,&mut streets);atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Simulation;orbit.target=Vec3::new(1400.,0.,800.);orbit.distance=5000.;orbit.top=true;project.autosave=false;return;}
+    if std::env::args().any(|a|a=="--phases-ui-smoke"){
+        simulation::seed_smoke(&mut plan,&mut streets);
+        plan.districts.push(planning::districts::Feature::new(planning::districts::Kind::Forest,vec![Vec2::new(500.,100.),Vec2::new(750.,100.),Vec2::new(750.,450.),Vec2::new(500.,450.)],"QA лес".into()));
+        if let Err(e)=plan.phase_demo(&streets){eprintln!("{e}");std::process::exit(1);}
+        atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Map;project.autosave=false;return;
+    }
+    if std::env::args().any(|a|a=="--simulation-ui-smoke"||a=="--residents-ui-smoke"||a=="--traffic-ui-smoke"||a=="--economy-ui-smoke"){simulation::seed_smoke(&mut plan,&mut streets);atlas.scale=Scale::Plan;atlas.locked=Some(Scale::Plan);atlas.desk=Desk::Simulation;orbit.target=Vec3::new(1400.,0.,800.);orbit.distance=5000.;orbit.top=true;project.autosave=false;return;}
     if std::env::args().any(|a|a=="--generator-demo"){
         generator_demo(&mut plan,&mut streets);
         streets.quality=2;orbit.distance=510.;orbit.pitch=0.98;orbit.yaw=0.22;orbit.target=Vec3::ZERO;

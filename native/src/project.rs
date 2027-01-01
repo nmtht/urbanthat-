@@ -13,7 +13,7 @@ const VERSION:u32=2;
 #[derive(Clone,serde::Serialize,serde::Deserialize)]
 struct ProjectData{#[serde(default)] rings:Vec<RingRecord>,#[serde(default)] albums:crate::publishing::Library,#[serde(default)] views:crate::views::Book,#[serde(default)] link:crate::territory::Link,#[serde(default)] terrain:TerrainProject,#[serde(default)] junction_edits:Vec<JunctionEdit>,version:u32,streets:Vec<Street>,planning:PlanningData,environment:Environment,origin:Option<[f64;2]>,hour:f32,night_gain:f32,quality:u8,default_profile:Profile}
 impl ProjectData{
-    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:VERSION,streets:streets.streets.clone(),planning:plan.snapshot(),environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
+    fn capture(streets:&StreetEditor,plan:&Planning,env:&Environment,import:&ImportState)->Self{let mut planning=plan.snapshot();planning.retain_phases(&streets.streets);Self{rings:streets.rings.clone(),albums:import.albums.clone(),views:import.views.clone(),link:import.link.clone(),terrain:import.terrain.clone(),junction_edits:streets.junction_edits.clone(),version:VERSION,streets:streets.streets.clone(),planning,environment:env.clone(),origin:import.origin,hour:streets.hour,night_gain:streets.night_gain,quality:streets.quality,default_profile:streets.default_profile.clone()}}
     fn apply(self,streets:&mut StreetEditor,plan:&mut Planning,env:&mut Environment,import:&mut ImportState){streets.replace(self.streets);streets.rings=self.rings;streets.junction_edits=self.junction_edits;plan.restore(self.planning);*env=self.environment;streets.season=env.season;streets.hour=self.hour;streets.shown_hour=self.hour;streets.quality=self.quality.min(2);streets.night_gain=self.night_gain;streets.default_profile=self.default_profile;import.albums=self.albums;import.views=self.views;import.link=self.link;import.origin=self.origin;import.terrain=self.terrain;import.terrain_revision=import.terrain_revision.wrapping_add(1);streets.dirty=true;plan.dirty=true;}
     fn decode(bytes:&[u8])->Result<Self,String>{
         let mut d:Self=serde_json::from_slice(bytes).map_err(|e|e.to_string())?;
@@ -24,7 +24,7 @@ impl ProjectData{
         if d.junction_edits.iter().any(|edit| !edit.valid() || !junction_ids.insert(edit.id)) {
             return Err("Ошибка настроек перекрёстка".into());
         }
-        d.albums.validate()?;d.views.validate()?;d.planning.validate()?;let mut ids=d.planning.object_ids();ids.extend(d.streets.iter().map(|s|s.id));let mut seen=std::collections::BTreeSet::new();if ids.iter().any(|&id|id==0||id==u64::MAX||!seen.insert(id)){return Err("Повторяющиеся или неверные коды объектов".into())}if let Some(max)=ids.into_iter().chain(junction_ids).max(){NEXT_ID.fetch_max(max,Ordering::Relaxed);}
+        d.albums.validate()?;d.views.validate()?;d.planning.validate()?;d.planning.validate_phases(&d.streets)?;let mut ids=d.planning.object_ids();ids.extend(d.streets.iter().map(|s|s.id));let mut seen=std::collections::BTreeSet::new();if ids.iter().any(|&id|id==0||id==u64::MAX||!seen.insert(id)){return Err("Повторяющиеся или неверные коды объектов".into())}if let Some(max)=ids.into_iter().chain(junction_ids).max(){NEXT_ID.fetch_max(max,Ordering::Relaxed);}
         Ok(d)
     }
 }
@@ -153,6 +153,66 @@ pub(crate) fn capture_traffic_frames(path:&Path,out:&Path)->Result<serde_json::V
     load_traffic_capture(path,&mut streets,&mut plan,&mut env,&mut import)?;
     let mut result=crate::simulation::traffic_frames(&plan,&streets,out)?;
     if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}
+    result["source_unchanged"]=serde_json::json!(true);Ok(result)
+}
+fn phase_diagnostic(mut streets:StreetEditor,mut plan:Planning,env:Environment,import:ImportState)->Result<serde_json::Value,String>{
+    let timer=std::time::Instant::now();let original_book=plan.phases.clone();
+    let before=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+    let ids=plan.phase_demo(&streets)?;
+    let (edits,groups)=plan.coordinate_table_diagnostic()?;
+    let after=serde_json::to_vec(&ProjectData::capture(&streets,&plan,&env,&import)).map_err(|e|e.to_string())?;
+    let expected_book=plan.phases.clone();let cards=plan.phase_objects(&streets);let kinds=cards.iter().map(|o|o.kind.as_str()).collect::<std::collections::BTreeSet<_>>();
+    let mut session=ProjectSession::default();session.reset_history(before.clone(),true);session.observe(after.clone());
+    let undo=session.undo.back().ok_or("История не записала этапы")?;let undone=undo.apply(&after,false)?;let redone=undo.apply(&undone,true)?;
+    if undone!=before||redone!=after{return Err("Undo/redo этапов не восстановил документ".into())}
+    let d=ProjectData::decode(&undone)?;let(mut s,mut p,mut e,mut i)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());d.apply(&mut s,&mut p,&mut e,&mut i);
+    if p.phases!=original_book{return Err("Undo не восстановил исходную книгу этапов".into())}
+    let dir=std::env::temp_dir().join(format!("UrbanThat-phase-{}",new_id()));std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let path=dir.join("private-phase-proof.urbanthat");let disk=(||{storage::save(&path,&redone,false)?;storage::load(&path).map(|x|x.0)})();let _=std::fs::remove_dir_all(&dir);let reopened=disk?;
+    reopened.apply(&mut streets,&mut plan,&mut e,&mut i);
+    if plan.phases!=expected_book||!plan.coordinate_table_diagnostic_state(&edits){return Err("Сохранение этапов, координатных объектов или источников не восстановлено".into())}
+    // Real physical deletion of an allowed thematic object must clear its phase and dangling dependency.
+    let old=plan.districts.len();plan.districts.retain(|f|f.id!=ids[1]);if plan.districts.len()+1!=old{return Err("QA объект не удалён".into())}
+    let deleted=ProjectData::capture(&streets,&plan,&e,&i);
+    let raw=serde_json::to_vec(&deleted).map_err(|e|e.to_string())?;let checked=ProjectData::decode(&raw)?;
+    checked.apply(&mut s,&mut p,&mut e,&mut i);
+    if p.phases.assignments.contains_key(&ids[1])||p.phases.assignments.values().any(|b|[&b.base,&b.a,&b.b].into_iter().flatten().any(|x|x.depends_on.contains(&ids[1]))){return Err("Удалённый объект сохранил висящее назначение".into())}
+    Ok(serde_json::json!({"phase_schema":1,"stages":expected_book.stages.len(),"assignments":expected_book.assignments.len(),"object_cards":cards.len(),"object_kinds":kinds,"scenario_inheritance":true,"date_state":true,"source_geometry_preserved_in_history":true,"undo_redo":true,"save_reopen":true,"delete_prunes":true,"coordinate_table_fragments":edits.len(),"coordinate_table_groups":groups,"coordinate_table_hidden_default":true,"coordinate_table_edit_save_source":true,"elapsed_ms":timer.elapsed().as_millis()}))
+}
+pub(crate) fn check_phases_fixture()->Result<serde_json::Value,String>{
+    let (mut streets,mut plan)=(StreetEditor::default(),Planning::default());crate::simulation::seed_smoke(&mut plan,&mut streets);
+    plan.districts.push(planning::districts::Feature::new(planning::districts::Kind::Forest,vec![Vec2::new(500.,100.),Vec2::new(750.,100.),Vec2::new(750.,450.),Vec2::new(500.,450.)],"QA лес".into()));
+    phase_diagnostic(streets,plan,Environment::default(),ImportState::default())
+}
+pub(crate) fn check_phases_project(path:&Path)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
+    let (mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    load_traffic_capture(path,&mut streets,&mut plan,&mut env,&mut import)?;
+    let mut output=phase_diagnostic(streets,plan,env,import)?;
+    if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}
+    output["source_unchanged"]=serde_json::json!(true);Ok(output)
+}
+pub(crate) fn capture_planning_frames(path:&Path,out:&Path)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
+    let (mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    load_traffic_capture(path,&mut streets,&mut plan,&mut env,&mut import)?;
+    // Exclusive new directory; never overwrite any supplied project or screenshot.
+    std::fs::create_dir(out).map_err(|e|e.to_string())?;
+    crate::simulation::economy_frame(&plan,&streets)?.save(out.join("economy.png")).map_err(|e|e.to_string())?;
+    plan.phase_demo(&streets)?;
+    crate::phases::offscreen(|ctx|{
+        egui::TopBottomPanel::top("phase_offscreen_qa").show(ctx,|ui|{ui.strong("OFFSCREEN · реальная исходная геометрия / условные тестовые этапы (НЕ записаны в модель)");});
+        plan.phase_workspace(ctx,&streets);
+    }).save(out.join("phases.png")).map_err(|e|e.to_string())?;
+    if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Source changed".into())}
+    Ok(serde_json::json!({"source_unchanged":true,"mode":"offscreen_native_egui","phase_demo_only":true,"frames":2}))
+}
+pub(crate) fn check_economy_project(path:&Path)->Result<serde_json::Value,String>{
+    let before=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?);
+    let (mut streets,mut plan,mut env,mut import)=(StreetEditor::default(),Planning::default(),Environment::default(),ImportState::default());
+    load_traffic_capture(path,&mut streets,&mut plan,&mut env,&mut import)?;
+    let mut result=crate::simulation::economy_check(plan.simulation_input(&streets))?;
+    if before!=md5::compute(std::fs::read(path).map_err(|e|e.to_string())?){return Err("Исходный файл изменился".into())}
     result["source_unchanged"]=serde_json::json!(true);Ok(result)
 }
 pub(crate) fn check_traffic_project(path:&Path)->Result<serde_json::Value,String>{
@@ -287,10 +347,10 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
     let now=time.elapsed_secs();let recovery_result=session.recovery_worker.as_ref().and_then(|job|{match job.rx.lock().ok()?.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Запись копии прервана".into())),Err(std::sync::mpsc::TryRecvError::Empty)=>None}});if let Some(result)=recovery_result{if let Some(job)=session.recovery_worker.take(){match result{Ok(())=>session.last_recovery=Some(job.bytes),Err(e)=>session.message=format!("Ошибка автосохранения — {e}")}}}
     if !session.open&&session.request.is_none()&&!streets.keyboard_blocked&&!import.map_open{
         let cmd=keys.pressed(KeyCode::SuperLeft)||keys.pressed(KeyCode::SuperRight)||keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
-        if atlas.desk!=Desk::Simulation&&cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
+        if (atlas.desk!=Desk::Simulation||plan.phase_ui.open)&&cmd&&keys.just_pressed(KeyCode::KeyZ){session.request=Some(if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){ProjectAction::Redo}else{ProjectAction::Undo});}
         if cmd&&keys.just_pressed(KeyCode::KeyS){if keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight){session.show_file_dialog(ProjectAction::Save);}else{session.request=Some(ProjectAction::Save);}}
         if cmd&&keys.just_pressed(KeyCode::KeyN){session.request=Some(ProjectAction::New);}
-        if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && plan.kind_matches(atlas.desk) && cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
+        if cmd&&keys.just_pressed(KeyCode::KeyO){session.show_file_dialog(ProjectAction::Open);}if !plan.phase_ui.open && !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && plan.kind_matches(atlas.desk) && cmd&&keys.just_pressed(KeyCode::KeyD){plan.duplicate_selected(&mut streets);}if !plan.phase_ui.open&&cmd&&keys.just_pressed(KeyCode::KeyC){plan.copy_selection(&streets);}if !plan.phase_ui.open && !matches!(atlas.desk,Desk::Analytics|Desk::Simulation) && !atlas.access.open && cmd&&keys.just_pressed(KeyCode::KeyV){plan.paste_selection(&mut streets);}
     }
     if session.current.is_some() && (streets.ui_dragging||mouse.pressed(MouseButton::Left))&&session.request.is_none(){return}
     if session.current.is_none()||now>=session.check_at||session.request.is_some()||mouse.just_released(MouseButton::Left)||keys.get_just_pressed().next().is_some(){
@@ -348,9 +408,11 @@ pub fn project_tick(mut closing:EventReader<bevy::window::WindowCloseRequested>,
                 match session.replay(action==ProjectAction::Redo){
                     Ok(Some(data))=>{
                         let editing=plan.district_ui.open;
+                        let phase_open=plan.phase_ui.open;
                         let brief=plan.brief_open;
                         data.apply(&mut streets,&mut plan,&mut env,&mut import);
                         plan.district_ui.open=editing;
+                        if phase_open{plan.phase_launch(&streets);}
                         plan.brief_open=brief;
                         import.cancel_pending();
                         session.message=if action==ProjectAction::Undo{"Отменить".into()}else{"Повторить".into()};
@@ -699,3 +761,6 @@ fn simulation_view_native_document_is_main83_compatible(){
     // Optional source-only fixture for exact historical executable smoke; absent in normal CI.
     if let Some(path)=std::env::var_os("UT_SIM_COMPAT_FIXTURE"){storage::save(Path::new(&path),&bytes,false).unwrap();}
 }
+
+#[test]
+fn phase_project_native_history_and_persistence(){assert!(check_phases_fixture().unwrap()["undo_redo"]==true);}

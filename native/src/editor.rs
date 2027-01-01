@@ -427,6 +427,7 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
                 ui.checkbox(&mut streets.snap_enabled,"Привязка к геометрии");ui.separator();ui.small(&project.message);
             });
             if ui.button(if project.dirty{"Сохранить •"}else{"Сохранить"}).on_hover_text(&project.message).clicked(){project.request=Some(ProjectAction::Save);}
+            if ui.selectable_label(plan.phase_ui.open,"Этапность").clicked(){if plan.phase_ui.open{plan.phase_ui.open=false;}else{plan.phase_launch(&streets);}}
             if !narrow {
             let name=std::path::Path::new(&project.path).file_stem().and_then(|s|s.to_str()).unwrap_or("Без названия");ui.add_sized([144.,ui.spacing().interact_size.y],egui::Label::new(egui::RichText::new(name).strong()).truncate()).on_hover_text(&project.path);
             }
@@ -499,6 +500,12 @@ pub fn workspace_ui(mut studio:ResMut<rendering::Studio>,mut atlas:ResMut<Atlas>
         });
         });
     });
+    if plan.phase_ui.open{
+        plan.phase_workspace(ctx,&streets);
+        project_ui(ctx,&mut project,&mut clipboard,&keys,parent);
+        streets.ui_blocked=true;streets.keyboard_blocked=ctx.wants_keyboard_input();streets.ui_dragging=ctx.is_using_pointer()&&ctx.input(|i|i.pointer.primary_down());
+        return
+    }
     if atlas.desk==Desk::Territory{atlas.browser.update_wizard(ctx,&mut state,&mut orbit);}
     if !plan.hold_scale(&streets,atlas.locked){
         atlas.update(orbit.distance,ctx.screen_rect().height(),state.terrain_editor.open||plan.tool==PlanTool::Junction);

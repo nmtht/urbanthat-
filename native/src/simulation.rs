@@ -10,6 +10,7 @@ use std::{
 use urbanthat_sim as sim;
 mod residents;
 mod traffic;
+mod economy;
 pub(crate) fn traffic_private() -> bool {
     std::env::args().any(|a| {
         a == "--traffic-private-ui-smoke"
@@ -802,6 +803,8 @@ pub(crate) struct Panel {
     residents: residents::Panel,
     traffic_tab: bool,
     traffic: traffic::Panel,
+    economy_tab: bool,
+    economy: economy::Panel,
 }
 impl Panel {
     fn poll(&mut self, ctx: &egui::Context, key: (u64, u64, u64)) {
@@ -850,6 +853,7 @@ impl Panel {
     ) {
         let key = (project, streets.revision, plan.simulation_stamp());
         self.poll(ui.ctx(), key);
+        if std::env::args().any(|a| a == "--economy-ui-smoke") { self.economy_tab=true; self.residents_tab=false; self.traffic_tab=false; }
         if std::env::args().any(|a| a == "--residents-ui-smoke") {
             self.residents_tab = true;
         }
@@ -860,13 +864,14 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .selectable_label(
-                    !self.residents_tab && !self.traffic_tab,
+                    !self.residents_tab && !self.traffic_tab && !self.economy_tab,
                     "Доступность · S0–S2",
                 )
                 .clicked()
             {
                 self.residents_tab = false;
                 self.traffic_tab = false;
+                self.economy_tab = false;
             }
             if ui
                 .selectable_label(self.residents_tab, "Жители · S3")
@@ -874,6 +879,7 @@ impl Panel {
             {
                 self.residents_tab = true;
                 self.traffic_tab = false;
+                self.economy_tab = false;
             }
             if ui
                 .selectable_label(self.traffic_tab, "Транспорт · S4")
@@ -881,8 +887,11 @@ impl Panel {
             {
                 self.residents_tab = false;
                 self.traffic_tab = true;
+                self.economy_tab = false;
             }
+            if ui.selectable_label(self.economy_tab,"Экономика · S5").clicked(){self.economy_tab=true;self.traffic_tab=false;self.residents_tab=false;}
         });
+        if self.economy_tab {self.economy.show(ui,plan,streets,key,parent);return;}
         if self.traffic_tab {
             self.traffic.show(
                 ui,
@@ -1149,6 +1158,7 @@ impl Panel {
         map: bool,
         scene: Option<(&Camera, &GlobalTransform, &ImportState)>,
     ) {
+        if self.economy_tab {return;}
         if self.traffic_tab {
             if map || scene.is_some() {
                 self.traffic
@@ -1526,6 +1536,9 @@ pub(crate) fn traffic_frames(
 pub(crate) fn traffic_check(input: Input) -> Result<serde_json::Value, String> {
     traffic::check(input)
 }
+pub(crate) fn economy_frame(plan:&Planning,streets:&StreetEditor)->Result<image::RgbImage,String>{economy::frame(plan,streets)}
+pub(crate) fn economy_check(input:Input)->Result<serde_json::Value,String>{economy::check(input)}
+pub(crate) fn economy_fixture_check()->Result<serde_json::Value,String>{economy::check(fixture_input())}
 pub(crate) fn traffic_fixture_check() -> Result<serde_json::Value, String> {
     let mut r = traffic::check(fixture_input())?;
     r["fixture"] = serde_json::json!("synthetic_grid_not_actual_geography");
@@ -1566,6 +1579,7 @@ pub(crate) fn seed_smoke(plan: &mut Planning, streets: &mut StreetEditor) {
     });
     plan.dirty = true;
 }
+pub(crate) fn mark_smoke_ready(){SMOKE_READY.store(true,std::sync::atomic::Ordering::Release);}
 static SMOKE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[derive(Resource)]
 pub(crate) struct SmokeCapture {

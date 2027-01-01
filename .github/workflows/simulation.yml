@@ -1,4 +1,4 @@
-name: Simulation S0-S4 Live
+name: Simulation S0-S5 and Phases
 on:
   push:
     branches: [simulation-s0-s2]
@@ -58,6 +58,15 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
           "$binary" --traffic-self-test > traffic-smoke.json
           python tools/traffic_verify.py traffic-smoke.json
+      - name: Native annual economics and stages
+        shell: bash
+        run: |
+          binary=target/debug/urbanthat-native
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          "$binary" --economy-self-test > economy-smoke.json
+          python tools/economy_verify.py economy-smoke.json
+          "$binary" --phases-self-test > phases-smoke.json
+          python -c 'import json; d=json.load(open("phases-smoke.json")); assert d["phase_schema"]==1 and d["assignments"]==3 and d["stages"]==3 and d["undo_redo"] and d["save_reopen"] and d["delete_prunes"] and d["scenario_inheritance"],d; print(d)'
       - uses: actions/upload-artifact@v4
         with:
           name: Simulation-diagnostic-${{ runner.os }}
@@ -65,6 +74,8 @@ jobs:
             native/simulation-smoke.json
             native/residents-smoke.json
             native/traffic-smoke.json
+            native/economy-smoke.json
+            native/phases-smoke.json
             native/build-info.json
       - name: Actual simulation desk screenshot
         if: runner.os == 'Linux'
@@ -77,6 +88,10 @@ jobs:
           test -s "$RUNNER_TEMP/residents.png"
           timeout 300s xvfb-run -a ./target/debug/urbanthat-native --traffic-ui-smoke "$RUNNER_TEMP/traffic.png"
           test -s "$RUNNER_TEMP/traffic.png"
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --economy-ui-smoke "$RUNNER_TEMP/economy.png"
+          test -s "$RUNNER_TEMP/economy.png"
+          timeout 180s xvfb-run -a ./target/debug/urbanthat-native --phases-ui-smoke "$RUNNER_TEMP/phases.png"
+          test -s "$RUNNER_TEMP/phases.png"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -85,6 +100,8 @@ jobs:
             ${{ runner.temp }}/simulation.png
             ${{ runner.temp }}/residents.png
             ${{ runner.temp }}/traffic.png
+            ${{ runner.temp }}/economy.png
+            ${{ runner.temp }}/phases.png
       - name: Smoke executable stdio MCP
         shell: bash
         run: |
@@ -100,7 +117,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
       - uses: actions/upload-artifact@v4
         with:
-          name: UrbanThat-Simulation-S0-S4-Live-${{ runner.os }}-${{ runner.arch }}
+          name: UrbanThat-Simulation-S0-S5-Phases-${{ runner.os }}-${{ runner.arch }}
           path: |
             native/target/debug/urbanthat-native
             native/target/debug/urbanthat-native.exe

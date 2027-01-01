@@ -9,6 +9,8 @@ use std::{
 pub const VERSION: &str = "s0-s2/4";
 pub mod residents;
 pub mod traffic;
+pub mod economy;
+pub mod phases;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Walk,

@@ -20,7 +20,7 @@ pub(super) fn legal_layer_stats(items:&[Feature])->Value {
 pub(crate) struct LegalLayers{gp:bool,pzz:bool,other:bool,context:bool,rough_draft:bool}
 impl Default for LegalLayers{fn default()->Self{Self{gp:true,pzz:true,other:true,context:true,rough_draft:false}}}
 impl LegalLayers{
-    fn visible(self,x:&Feature)->bool{if x.kind!=LegalZone{return self.context}if x.rough_draft()&&!self.rough_draft{return false}match x.document_group(){DocumentGroup::Gp=>self.gp,DocumentGroup::Pzz=>self.pzz,DocumentGroup::Other=>self.other}}
+    pub(crate) fn visible(self,x:&Feature)->bool{if x.kind!=LegalZone{return self.context}if x.rough_draft()&&!self.rough_draft{return false}match x.document_group(){DocumentGroup::Gp=>self.gp,DocumentGroup::Pzz=>self.pzz,DocumentGroup::Other=>self.other}}
     fn ui(&mut self,ui:&mut egui::Ui,draft_fragments:usize)->bool{let mut changed=false;ui.collapsing("Слои документов ГП / ПЗЗ",|ui|{
         changed|=ui.checkbox(&mut self.gp,"ГП · функциональные зоны").changed();
         changed|=ui.checkbox(&mut self.pzz,"ПЗЗ · территориальные зоны").changed();
@@ -158,12 +158,13 @@ impl Feature{
     fn raster_derived(&self)->bool{self.attr("geometry_origin")==Some("digitized_from_official_raster")}
     fn approximate(&self)->bool{self.raster_derived()||self.attr("geometry_accuracy")==Some("approximate_non_legal_coordinates")}
     fn legal_warning(&self,ui:&mut egui::Ui){
-        if self.rough_draft(){ui.colored_label(ui.visuals().error_fg_color,"ЧЕРНОВИК НИЗКОЙ УВЕРЕННОСТИ. Частичная ориентировочная оцифровка; не использовать как подтверждённую зону.");}
+        if self.rough_draft(){ui.colored_label(ui.visuals().error_fg_color,"ЧЕРНОВИК НИЗКОЙ УВЕРЕННОСТИ. Ориентировочная геометрия; не использовать как подтверждённую зону.");}
         if self.attr("coverage_partial").is_some_and(|v|v.eq_ignore_ascii_case("true")||v=="1"){ui.small("Охват частичный: отсутствие зоны на карте не означает её отсутствие в документе.");}
         if self.raster_derived(){ui.colored_label(Ink::from_rgb(225,126,30),"Оцифровка растровой карты: приближённая геометрия, не официальные координаты границы.");}
+        else if self.attr("geometry_origin")==Some("transformed_official_coordinate_table"){ui.colored_label(Ink::from_rgb(225,126,30),"Координатная таблица первичного документа: ориентировочное преобразование в координаты модели. Система координат/преобразование и актуальность требуют проверки.");}
         else if self.approximate(){ui.colored_label(Ink::from_rgb(225,126,30),"Приближённый контур; не официальные координаты границы.");}
         else{ui.small("Координатная точность и юридическая сила геометрии не подтверждаются редактором.");}
-        for (k,label) in [("document_date","Дата документа"),("document_number","Номер документа"),("map_type","Тип карты"),("map_sheet","Лист"),("zone_code","Код зоны"),("zone_name","Наименование зоны"),("zone_class","Класс по исходной легенде"),("source_feature_id","Исходная геометрия"),("source_group_id","Код исходной группы"),("part_index","Часть"),("part_count","Частей у источника"),("control_points","Контрольные точки"),("rmse_m","RMSE, м"),("holdout_max_m","Максимальная ошибка контрольных точек, м"),("confidence_tier","Уровень уверенности"),("accuracy_note","Примечание о точности")]{if let Some(v)=self.attr(k){ui.small(format!("{label}: {v}"));}}
+        for (k,label) in [("document_date","Дата документа"),("document_number","Номер документа"),("map_type","Тип карты"),("map_sheet","Лист"),("zone_code","Код зоны"),("zone_name","Наименование зоны"),("zone_class","Класс по исходной легенде"),("source_feature_id","Исходная геометрия"),("source_group_id","Код исходной группы"),("part_index","Часть"),("part_count","Частей у источника"),("control_points","Контрольные точки"),("rmse_m","RMSE, м"),("holdout_max_m","Максимальная ошибка контрольных точек, м"),("confidence_tier","Уровень уверенности"),("source_crs","Исходная CRS"),("document_revision","Редакция"),("accuracy_note","Примечание о точности")]{if let Some(v)=self.attr(k){ui.small(format!("{label}: {v}"));}}
         ui.small("Не создаёт застройку автоматически. Для юридических решений сверяйте действующий первичный документ и официальные координаты.");
     }
     pub fn apply(&self,z:&mut ZoneSpec){
@@ -404,6 +405,29 @@ impl Planning{
         Err("Не найден редактируемый контур документа".into())
     }
     pub(crate) fn legal_diagnostic_state(&self,e:&LegalEditEvidence)->bool{self.legal_layers==e.layers&&self.districts.iter().any(|x|x.id==e.id&&x.points==e.points&&x.source==e.source)}
+    /// New sourced coordinate-table objects use the normal native pick + geometry edit.
+    /// Mutate only the supplied in-memory QA copy; call project history/save-reopen afterwards.
+    pub(crate) fn coordinate_table_diagnostic(&mut self)->Result<(Vec<(u64,Vec<Vec2>,Option<ObjectSource>,String)>,usize),String>{
+        use geo::InteriorPoint;
+        let mut groups=std::collections::BTreeSet::new();let mut evidence=vec![];
+        for f in &mut self.districts{
+            if f.kind!=LegalZone||f.attr("geometry_origin")!=Some("transformed_official_coordinate_table"){continue;}
+            if !f.rough_draft()||!f.approximate()||LegalLayers::default().visible(f){return Err("Непроверенная координатная таблица должна быть hidden draft".into())}
+            if let Some(key)=f.legal_group_key(){groups.insert(format!("{key:?}"));}
+            let p=poly(&f.points).interior_point().map(|p|Vec2::new(p.x()as f32,p.y()as f32)).ok_or("Нет внутренней точки")?;
+            let on=LegalLayers{rough_draft:true,..Default::default()};
+            if pick_visible(std::slice::from_ref(f),p,0.01,on)!=Some(0){return Err("Контур из таблицы не выбирается".into())}
+            let id=f.id;let source=f.source.clone();let points=f.points.iter().map(|p|*p+Vec2::splat(1.)).collect::<Vec<_>>();
+            set_points(f,points.clone())?;f.note.push_str(" · QA — только временная правка");
+            if f.source!=source||f.id!=id||!f.valid(){return Err("Не сохранена геометрия/источник".into())}
+            evidence.push((id,points,source,f.note.clone()));
+        }
+        Ok((evidence,groups.len()))
+    }
+    pub(crate) fn coordinate_table_diagnostic_state(&self,e:&[(u64,Vec<Vec2>,Option<ObjectSource>,String)])->bool{
+        e.iter().all(|(id,points,source,note)|self.districts.iter().any(|x|x.id==*id&&x.points==*points&&x.source==*source&&x.note==*note))
+    }
+
 }
 fn simplify_trace(v:&mut Vec<Vec2>,eps:f32){
     if v.len()<3{return}
@@ -1129,6 +1153,7 @@ fn narrow_park_fill_uses_only_original_vertices(){
 fn typed_native_features_create_edit_export_with_source(){
     let mut panel=Panel::default();let mut items=vec![];
     for kind in TYPES{panel.start(kind,Edit::New);panel.mode=ShapeMode::Nodes;panel.source=ObjectSource{provider:"Test planning document".into(),reference:"test map sheet 1".into(),..default()};panel.draft=if kind.point(){vec![Vec2::ZERO]}else if kind.area(){vec![Vec2::ZERO,Vec2::X*20.,Vec2::splat(20.),Vec2::Y*20.]}else{vec![Vec2::ZERO,Vec2::X*20.]};panel.finish(&mut items).unwrap();}
+    for f in &mut items{let id=f.id;let source=f.source.clone();let points=f.points.iter().map(|p|*p+Vec2::splat(2.)).collect();set_points(f,points).unwrap();f.name.push_str(" edited");assert!(f.valid()&&f.id==id&&f.source==source);}
     assert_eq!(items.len(),TYPES.len());assert_eq!(items.iter().map(|x|x.id).collect::<std::collections::BTreeSet<_>>().len(),items.len());
     let legal=items.iter().find(|x|x.kind==LegalZone).unwrap();assert!(legal.source.as_ref().unwrap().identified());
     let mut missing=legal.clone();missing.source=None;assert!(!missing.valid());
