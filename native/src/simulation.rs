@@ -1918,14 +1918,19 @@ mod tests {
         .unwrap();
         assert_eq!(canonical.baseline, alternate.baseline);
         assert_eq!(canonical.comparison.baseline, alternate.comparison.baseline);
-        assert_ne!(canonical.settings.target, alternate.settings.target);
+        assert_eq!(
+            alternate.settings.target, 102,
+            "largest uncovered synthetic population"
+        );
         assert!(
             alternate.comparison.a[0].metrics.served
                 >= alternate.comparison.baseline[0].metrics.served
         );
         assert_eq!(
-            alternate.comparison.a[0].capex_rub + alternate.comparison.a[0].opex_rub,
-            alternate.comparison.b[0].capex_rub + alternate.comparison.b[0].opex_rub
+            alternate.comparison.a[0].capex_rub
+                + alternate.comparison.a[0].opex_rub
+                + alternate.comparison.a[0].balance_rub,
+            alternate.settings.budget
         );
     }
     #[test]

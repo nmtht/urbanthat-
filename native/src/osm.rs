@@ -185,7 +185,7 @@ fn sizes([w, s, e, n]: [f64; 4]) -> [f64; 2] {
     ]
 }
 // Approximate 4 × 4 km extent centred on GeoNames 521966.
-#[cfg(test)] const PILOT: &str = "11.98, 44.98, 12.02, 45.02";
+#[cfg(test)] const PILOT: &str = "11.9746, 44.982, 12.0254, 45.018";
 
 fn new_package(stem: &str) -> String {
     let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
@@ -608,10 +608,10 @@ fn pasted_coordinates_with_line_breaks() {
 }
 
 #[test]
-fn pilot_contains_nikolayevka() {
+fn synthetic_bbox_contains_center_and_has_requested_extent() {
     let bbox = parse_box(PILOT).unwrap();
     let [w, s, e, n] = bbox;
-    assert!(w < 47.21153 && e > 47.21153 && s < 53.1309 && n > 53.1309);
+    assert!(w < 12.0 && e > 12.0 && s < 45.0 && n > 45.0);
     assert!(sizes(bbox).iter().all(|d| (3.9..4.1).contains(d)));
 }
 
