@@ -20,6 +20,18 @@ impl Object{
 }
 const LABELS:[&str;5]=["Не назначено","Запланирован","Существует","Изменён","Снят/снесён"];
 const COLORS:[Color32;5]=[Color32::from_rgb(148,151,149),Color32::from_rgb(48,120,238),Color32::from_rgb(40,151,87),Color32::from_rgb(237,156,40),Color32::from_rgb(215,61,74)];
+fn omit_micro(shape:Shape,small:bool,selected:bool,state:State)->bool{
+    // A point always has zero bounding-box extent. It is a native symbol,
+    // not a tiny polygon/line; keep it visible at every zoom unless filtered.
+    shape!=Shape::Point&&small&&!selected&&state==State::Unscheduled
+}
+#[test]
+fn phase_map_point_is_not_microgeometry(){
+    assert!(!omit_micro(Shape::Point,true,false,State::Unscheduled));
+    assert!(omit_micro(Shape::Area,true,false,State::Unscheduled));
+    assert!(!omit_micro(Shape::Area,true,false,State::Planned));
+    assert!(!omit_micro(Shape::Line,true,true,State::Unscheduled));
+}
 fn date_text(d:u32)->String{format!("{:04}-{:02}-{:02}",d/10000,d/100%100,d%100)}
 fn parse_date(s:&str)->Option<u32>{let x=s.trim();if x.len()!=10||x.as_bytes()[4]!=b'-'||x.as_bytes()[7]!=b'-'{return None}let y=x.get(..4)?.parse::<u32>().ok()?;let m=x.get(5..7)?.parse::<u32>().ok()?;let d=x.get(8..)?.parse::<u32>().ok()?;let n=y.checked_mul(10000)?.checked_add(m*100+d)?;urbanthat_sim::phases::valid_date(n).then_some(n)}
 pub(crate) struct Panel{
@@ -79,7 +91,8 @@ impl Panel{
         let mut selected=None;
         egui::ScrollArea::vertical().id_salt("phase_objects").max_height(170.).show_rows(ui,21.,result.len(),|ui,rows|{
             for i in rows{let o=&self.objects[result[i]];let state=book.state(o.id,self.variant,date);
-                if ui.selectable_label(self.selected==Some(o.id),format!("{} · {} · {}",LABELS[state.index()],o.kind,o.name)).on_hover_text(format!("ID {}",o.id)).clicked(){selected=Some(o.id);}}
+                let label=format!("{} · {} · {}",LABELS[state.index()],o.kind,o.name);
+                if ui.add_sized([ui.available_width(),21.],egui::Button::new(&label).selected(self.selected==Some(o.id)).truncate()).on_hover_text(format!("{label} · ID {}",o.id)).clicked(){selected=Some(o.id);}}
         });
         if let Some(id)=selected{self.selected=Some(id);self.draft_for=None;}
         let Some(id)=self.selected else{ui.small("Выберите объект из списка или на карте.");return};
@@ -158,7 +171,7 @@ impl Panel{
                 let bounds=egui::Rect::from_two_pos(project(o.lo),project(o.hi));if !bounds.expand(5.).intersects(rect){continue}
                 let color=COLORS[state.index()];let chosen=self.selected==Some(o.id);
                 let small=bounds.size().x.max(bounds.size().y)<2.;
-                if small&&!chosen&&state==State::Unscheduled{simplified+=1;continue}
+                if omit_micro(shape,small,chosen,state){simplified+=1;continue}
                 if drawn>=30000&&!chosen{simplified+=1;continue}
                 drawn+=1;
                 let stroke=Stroke::new(if chosen{3.0_f32}else if state==State::Unscheduled{0.7_f32}else{1.8_f32},color);

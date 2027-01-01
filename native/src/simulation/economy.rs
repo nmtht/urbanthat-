@@ -104,7 +104,7 @@ fn result_ui(ui:&mut egui::Ui,s:&Snapshot,year:&mut usize,variant:&mut usize,met
     let r=[&s.comparison.baseline,&s.comparison.a,&s.comparison.b];
     let n=r[0].years.len();*year=(*year).min(n-1);
     ui.heading("Годовой горизонт · Baseline / A / B");
-    ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::LIGHT_GRAY,"Base");ui.colored_label(Color32::from_rgb(98,190,255),"A · жильё");ui.colored_label(Color32::from_rgb(235,191,76),"B · рабочие места");});
+    ui.horizontal_wrapped(|ui|{let dark=ui.visuals().dark_mode;ui.colored_label(ui.visuals().text_color(),"Base");ui.colored_label(if dark{Color32::from_rgb(98,190,255)}else{Color32::from_rgb(18,99,175)},"A · жильё");ui.colored_label(if dark{Color32::from_rgb(235,191,76)}else{Color32::from_rgb(158,95,5)},"B · рабочие места");});
     ui.horizontal_wrapped(|ui|{for(i,label)in ["Население","Дефицит жилья","Без работы","Лок. потребление"].into_iter().enumerate(){ui.selectable_value(metric,i,label);}});
     chart(ui,&r,*metric,*year);
     ui.horizontal(|ui|{ui.add(egui::Slider::new(year,0..=n-1).text("Лет от базы"));ui.strong(r[0].years[*year].year.to_string());});
@@ -157,7 +157,7 @@ impl Panel{
             ui.hyperlink_to("Показатели социально-экономического развития I пол. 2026","https://nikolaevka.gosuslugi.ru/netcat_files/274/2923/ekonomicheskie_pokazateli_za_1_polugodie_2026goda.pdf#page=1");
             ui.small("Суммы номинальные в году источника (не постоянные модельные цены). Противоречивые значения и null неизвестных сохранены в источниках JSON. Реальный бюджет нового округа не известен.");
         });
-        if smoke{ui.colored_label(Color32::YELLOW,"QA · СИНТЕТИЧЕСКАЯ СЕТКА; официальная численность только контроль");}
+        if smoke{ui.colored_label(ui.visuals().warn_fg_color,"QA · СИНТЕТИЧЕСКАЯ СЕТКА; официальная численность только контроль");}
         ui.collapsing("Общие исходные допущения",|ui|{
             for(i,name)in ["0–17","18–39","40–64","65+"].into_iter().enumerate(){field(ui,&format!("Условный вес возраста · {name}"),&mut self.settings.age_weights[i],0..=1000);}
             let c=&mut self.settings.common;
@@ -193,7 +193,7 @@ impl Panel{
         ui.label(&self.message);
         if let Some(s)=&self.snapshot{
             if self.key!=Some(key){ui.colored_label(Color32::LIGHT_RED,"Источник изменился, пересчитайте S5.");return;}
-            if s.settings!=self.settings{ui.colored_label(Color32::YELLOW,"Параметры изменились. Показан предыдущий расчёт.");}
+            if s.settings!=self.settings{ui.colored_label(ui.visuals().warn_fg_color,"Параметры изменились. Показан предыдущий расчёт.");}
             result_ui(ui,s,&mut self.year,&mut self.variant,&mut self.metric);
             if smoke{self.smoke_frames=self.smoke_frames.saturating_add(1);if self.smoke_frames>=8{SMOKE_READY.store(true,std::sync::atomic::Ordering::Release);}else{ui.ctx().request_repaint();}}
         }
