@@ -384,7 +384,7 @@ impl Planning{
     pub fn clear(&mut self){*self=Self::default();}
     pub fn delete(&mut self,streets:&mut StreetEditor){
         if let Some(i)=self.district_ui.selected.filter(|i|self.districts.get(*i).is_some_and(|d|d.amenity.is_some())){
-            let id=self.districts[i].id;
+            let id=self.districts[i].id;if self.locked.contains(&id){self.notice="Объект закреплён".into();return}
             if self.remove_district_id(id){self.phases.remove_object(id);self.wiki_prune(streets);self.notice="Объект благоустройства удалён".into();}
             return;
         }
@@ -2233,7 +2233,7 @@ pub fn inspector_ui(ui:&mut egui::Ui,plan:&mut Planning,streets:&mut StreetEdito
         PlanTool::Select|PlanTool::Vertex=>{
             if plan.amenity_inspector(ui,streets,orbit,import){return}
             if !plan.has_selection(){ui.label("Выберите объект непосредственно в сцене или откройте список.");}
-            ui.collapsing("Объекты проекта",|ui|{ui.horizontal_wrapped(|ui|{for (d,label) in [(Desk::Architecture,"Здания"),(Desk::Streets,"Улицы"),(Desk::Zones,"Зоны")]{if ui.selectable_label(plan.list_category==d,label).clicked(){plan.list_category=d;}}});plan.browse(ui,plan.list_category,streets);plan.amenity_list(ui);});
+            ui.collapsing("Объекты проекта",|ui|{ui.horizontal_wrapped(|ui|{for (d,label) in [(Desk::Architecture,"Здания"),(Desk::Streets,"Улицы"),(Desk::Zones,"Зоны")]{if ui.selectable_label(plan.list_category==d,label).clicked(){plan.list_category=d;}}});plan.browse(ui,plan.list_category,streets);plan.amenity_list(ui,streets);});
             plan.selection_ui(ui,streets);ui.separator();if plan.is_locked(streets){ui.label("Для правки открепите объект");return}match plan.selected{
             Some(Pick::Building(key))=>{if let Some(b)=plan.editable_building(key){
                 ui.label(if b.imported{"Существующая архитектура"}else{"Проектная архитектура"});

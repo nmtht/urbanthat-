@@ -629,7 +629,7 @@ impl Planning {
             self.amenity_draft = AssetSpec::default();
         }
     }
-    fn amenity_creation_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn amenity_creation_ui(&mut self, ui: &mut egui::Ui) {
         let area = self.tool == PlanTool::Surface;
         self.prepare_amenity_if_needed(area);
         ui.heading(if area {
@@ -701,7 +701,7 @@ impl Planning {
                 && poly(&x.points).intersects(&geo::Point::new(p.x as f64, p.y as f64))
         })
     }
-    pub(super) fn amenity_list(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn amenity_list(&mut self, ui: &mut egui::Ui, streets: &mut StreetEditor) {
         let rows = self
             .districts
             .iter()
@@ -727,6 +727,7 @@ impl Planning {
                         self.selected = None;
                         self.multi.clear();
                         self.district_ui.selected = Some(i);
+                        streets.selected = None;
                     }
                 }
             });

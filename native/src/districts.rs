@@ -240,7 +240,7 @@ impl Feature{
             }
         };
         if let Some(s)=self.amenity.as_ref().filter(|s|s.kind!=super::amenity::AssetKind::Paving && px*s.width.max(s.depth)>5.){
-            let ring=s.footprint(self.points[0]).into_iter().map(&project).collect::<Vec<_>>();fill_ring(p,&ring,color);let mut path=ring;path.push(path[0]);p.add(egui::Shape::line(path,egui::Stroke::new(if selected{2.}else{0.8},if selected{Ink::from_rgb(0,120,255)}else{Ink::from_gray(65)})));
+            let ring=s.footprint(self.points[0]).into_iter().map(&project).collect::<Vec<_>>();fill_ring(p,&ring,color);let mut path=ring;path.push(path[0]);p.add(egui::Shape::line(path,egui::Stroke::new(if selected{2.0_f32}else{0.8_f32},if selected{Ink::from_rgb(0,120,255)}else{Ink::from_gray(65)})));
         }else if wide&&!selected&&self.kind.point(){p.circle_filled(pts[0],4.0*unit,Ink::WHITE);p.circle_filled(pts[0],2.8*unit,color);}
         else if self.kind==Facility&&self.card.get().is_some(){
             for (r,ink) in [(13.,Ink::WHITE),(11.5,color)]{
