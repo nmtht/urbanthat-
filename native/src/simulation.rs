@@ -905,7 +905,7 @@ impl Panel {
             if ui.selectable_label(self.governance_tab,"Решения · S6").clicked(){self.governance_tab=true;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;self.calibration_tab=false;}
             if ui.selectable_label(self.calibration_tab,"Достоверность · S7").clicked(){self.calibration_tab=true;self.governance_tab=false;self.economy_tab=false;self.traffic_tab=false;self.residents_tab=false;}
         });
-        if self.calibration_tab{self.calibration.show(ui,plan,streets,key,parent);return;}
+        if self.calibration_tab{self.calibration.show(ui,plan,streets,(project,streets.revision,plan.residents_stamp()),parent);return;}
         if self.governance_tab {self.governance.show(ui,plan,streets,project,parent);return;}
         if self.economy_tab {self.economy.show(ui,plan,streets,key,parent);return;}
         if self.traffic_tab {
