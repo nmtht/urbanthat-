@@ -40,7 +40,7 @@ jobs:
       - run: cargo check --locked
       - name: Format changed simulation modules
         shell: bash
-        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs
+        run: rustfmt --edition 2021 --config skip_children=true --check src/simulation.rs src/simulation/project_inputs.rs src/simulation/calibration.rs src/simulation/s7_mcp.rs src/simulation/economy.rs src/simulation/governance.rs src/simulation/residents.rs src/simulation/traffic.rs src/wiki.rs src/districts/render_cache.rs src/street_spatial.rs src/building_spatial.rs src/performance.rs src/boundary_preview.rs
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
       - name: Baseline CPU profile binary (Linux only, not user distribution)

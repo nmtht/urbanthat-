@@ -58,6 +58,7 @@ pub fn update_terrain_surface(
     mut commands: Commands,
     mut surfaces: Query<(Entity, &mut Mesh3d, &mut Transform), With<GroundSurface>>,
 ) {
+    let _timer=crate::performance::terrain_timer();
     let key = (
         import.terrain_revision,
         import.origin,

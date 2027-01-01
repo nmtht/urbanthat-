@@ -19,7 +19,34 @@ static CAPTURE_DISPATCH_US: AtomicU64 = AtomicU64::new(0);
 static WORKSPACE_US: AtomicU64 = AtomicU64::new(0);
 static MAP_US: AtomicU64 = AtomicU64::new(0);
 static DISTRICT_US: AtomicU64 = AtomicU64::new(0);
-static LAST_FRAME_CPU: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static BOUNDARY_US: AtomicU64 = AtomicU64::new(0);
+static PROJECTION_US: AtomicU64 = AtomicU64::new(0);
+static VISIBILITY_US: AtomicU64 = AtomicU64::new(0);
+static TERRAIN_US: AtomicU64 = AtomicU64::new(0);
+static PLANNING_PREVIEW_US: AtomicU64 = AtomicU64::new(0);
+static BOUNDARY_TOTAL: AtomicU64 = AtomicU64::new(0);
+static BOUNDARY_CHUNKS: AtomicU64 = AtomicU64::new(0);
+static BOUNDARY_VISIBLE_CHUNKS: AtomicU64 = AtomicU64::new(0);
+static BOUNDARY_SUBMITTED: AtomicU64 = AtomicU64::new(0);
+static BOUNDARY_REBUILT: AtomicU64 = AtomicU64::new(0);
+static BOUNDARY_PLAN_SKIPPED: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn boundary_stats(
+    total: usize,
+    chunks: usize,
+    visible: usize,
+    submitted: usize,
+    rebuilt: bool,
+    plan_skipped: bool,
+) {
+    BOUNDARY_TOTAL.store(total as u64, Relaxed);
+    BOUNDARY_CHUNKS.store(chunks as u64, Relaxed);
+    BOUNDARY_VISIBLE_CHUNKS.store(visible as u64, Relaxed);
+    BOUNDARY_SUBMITTED.store(submitted as u64, Relaxed);
+    BOUNDARY_REBUILT.store(rebuilt as u64, Relaxed);
+    BOUNDARY_PLAN_SKIPPED.store(plan_skipped as u64, Relaxed);
+}
+
+static LAST_FRAME_CPU: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 pub(crate) fn snapshot_breakdown(
     prune: std::time::Duration,
     data: std::time::Duration,
@@ -56,15 +83,41 @@ pub(crate) fn map_timer() -> UiTimer {
 pub(crate) fn district_timer() -> UiTimer {
     timer(&DISTRICT_US)
 }
-pub(crate) fn take_frame_cpu() -> [f64; 3] {
-    let values = [&WORKSPACE_US, &MAP_US, &DISTRICT_US].map(|c| c.swap(0, Relaxed));
+pub(crate) fn boundary_timer() -> UiTimer {
+    timer(&BOUNDARY_US)
+}
+pub(crate) fn projection_timer() -> UiTimer {
+    timer(&PROJECTION_US)
+}
+pub(crate) fn visibility_timer() -> UiTimer {
+    timer(&VISIBILITY_US)
+}
+pub(crate) fn terrain_timer() -> UiTimer {
+    timer(&TERRAIN_US)
+}
+pub(crate) fn planning_preview_timer() -> UiTimer {
+    timer(&PLANNING_PREVIEW_US)
+}
+
+pub(crate) fn take_frame_cpu() -> [f64; 8] {
+    let values = [
+        &WORKSPACE_US,
+        &MAP_US,
+        &DISTRICT_US,
+        &BOUNDARY_US,
+        &PROJECTION_US,
+        &VISIBILITY_US,
+        &TERRAIN_US,
+        &PLANNING_PREVIEW_US,
+    ]
+    .map(|c| c.swap(0, Relaxed));
     for (slot, value) in LAST_FRAME_CPU.iter().zip(values) {
         slot.store(value, Relaxed);
     }
     values.map(|v| v as f64 / 1000.)
 }
 
-fn last_frame_cpu() -> [f64; 3] {
+fn last_frame_cpu() -> [f64; 8] {
     LAST_FRAME_CPU
         .each_ref()
         .map(|v| v.load(Relaxed) as f64 / 1000.)
@@ -90,7 +143,7 @@ pub(crate) fn counts() -> [u64; 4] {
     ]
 }
 pub(crate) fn counters() -> serde_json::Value {
-    serde_json::json!({"model_rebuilds":MODEL_REBUILDS.load(Relaxed),"visual_rebuilds":VISUAL_REBUILDS.load(Relaxed),"history_captures":SNAPSHOTS.load(Relaxed),"history_workers_completed":WORKER_COUNT.load(Relaxed),"last_plan_ms":REBUILD.load(Relaxed) as f64/1000.,"last_visual_ms":VISUAL_US.load(Relaxed) as f64/1000.,"last_history_clone_ms":CAPTURE_US.load(Relaxed) as f64/1000.,"last_history_live_prune_ms":CAPTURE_PRUNE_US.load(Relaxed) as f64/1000.,"last_history_capture_data_ms":CAPTURE_DATA_US.load(Relaxed) as f64/1000.,"last_history_dispatch_ms":CAPTURE_DISPATCH_US.load(Relaxed) as f64/1000.,"last_history_worker_ms":WORKER_US.load(Relaxed) as f64/1000.,"buildings":COUNT.load(Relaxed),"tile_queue":QUEUE.load(Relaxed),"process_cpu_single_core_percent":CPU.load(Relaxed) as f64/10.,"rss_mib":RSS.load(Relaxed) as f64/1024.})
+    serde_json::json!({"model_rebuilds":MODEL_REBUILDS.load(Relaxed),"visual_rebuilds":VISUAL_REBUILDS.load(Relaxed),"history_captures":SNAPSHOTS.load(Relaxed),"history_workers_completed":WORKER_COUNT.load(Relaxed),"last_plan_ms":REBUILD.load(Relaxed) as f64/1000.,"last_visual_ms":VISUAL_US.load(Relaxed) as f64/1000.,"last_history_clone_ms":CAPTURE_US.load(Relaxed) as f64/1000.,"last_history_live_prune_ms":CAPTURE_PRUNE_US.load(Relaxed) as f64/1000.,"last_history_capture_data_ms":CAPTURE_DATA_US.load(Relaxed) as f64/1000.,"last_history_dispatch_ms":CAPTURE_DISPATCH_US.load(Relaxed) as f64/1000.,"last_history_worker_ms":WORKER_US.load(Relaxed) as f64/1000.,"buildings":COUNT.load(Relaxed),"tile_queue":QUEUE.load(Relaxed),"process_cpu_single_core_percent":CPU.load(Relaxed) as f64/10.,"rss_mib":RSS.load(Relaxed) as f64/1024.,"boundary_preview":{"cached_segments":BOUNDARY_TOTAL.load(Relaxed),"cached_chunks":BOUNDARY_CHUNKS.load(Relaxed),"visible_chunks":BOUNDARY_VISIBLE_CHUNKS.load(Relaxed),"submitted_segments":BOUNDARY_SUBMITTED.load(Relaxed),"cache_rebuilt":BOUNDARY_REBUILT.load(Relaxed)!=0,"plan_skipped":BOUNDARY_PLAN_SKIPPED.load(Relaxed)!=0}})
 }
 pub(crate) fn percentiles(samples: &[f64]) -> serde_json::Value {
     if samples.is_empty() {
@@ -254,7 +307,7 @@ pub(crate) struct UiRun {
     frame: usize,
     last: Option<Instant>,
     samples: Vec<f64>,
-    scopes: [Vec<f64>; 4],
+    scopes: [Vec<f64>; 9],
     baseline: [u64; 4],
     results: Vec<serde_json::Value>,
     home: Option<(Vec3, f32)>,
@@ -356,13 +409,20 @@ pub(crate) fn ui_benchmark(
     if run.frame > WARM {
         if let Some(last) = run.last.replace(now) {
             let wall = now.duration_since(last).as_secs_f64() * 1000.;
-            let [workspace, map, district] = last_frame_cpu();
+            let [workspace, map, district, boundary, projection, visibility, terrain, preview] =
+                last_frame_cpu();
             run.samples.push(wall);
-            for (samples, value) in
-                run.scopes
-                    .iter_mut()
-                    .zip([workspace, map, district, (wall - workspace).max(0.)])
-            {
+            for (samples, value) in run.scopes.iter_mut().zip([
+                workspace,
+                map,
+                district,
+                (wall - workspace).max(0.),
+                boundary,
+                projection,
+                visibility,
+                terrain,
+                preview,
+            ]) {
                 samples.push(value);
             }
         }
@@ -427,7 +487,7 @@ pub(crate) fn ui_benchmark(
         "district_3d_pan",
         "wiki_note_edit_undo",
     ];
-    let result = serde_json::json!({"mode":names[stage],"frame_wall":percentiles(&run.samples[..N]),"scope_wall_ms":{"workspace":percentiles(&run.scopes[0][..N]),"map_painter":percentiles(&run.scopes[1][..N]),"district_painter":percentiles(&run.scopes[2][..N]),"outside_workspace":percentiles(&run.scopes[3][..N])},"model_rebuild_delta":current[0].saturating_sub(run.baseline[0]),"visual_rebuild_delta":current[1].saturating_sub(run.baseline[1]),"snapshot_delta":current[2].saturating_sub(run.baseline[2]),"worker_completed_delta":current[3].saturating_sub(run.baseline[3]),"district_draw":atlas.district_cache.stats,"tile_queue":QUEUE.load(Relaxed)});
+    let result = serde_json::json!({"mode":names[stage],"frame_wall":percentiles(&run.samples[..N]),"scope_wall_ms":{"workspace":percentiles(&run.scopes[0][..N]),"map_painter":percentiles(&run.scopes[1][..N]),"district_painter":percentiles(&run.scopes[2][..N]),"outside_workspace":percentiles(&run.scopes[3][..N]),"boundary_preview":percentiles(&run.scopes[4][..N]),"terrain_projection":percentiles(&run.scopes[5][..N]),"visibility":percentiles(&run.scopes[6][..N]),"terrain_mesh":percentiles(&run.scopes[7][..N]),"planning_preview":percentiles(&run.scopes[8][..N])},"model_rebuild_delta":current[0].saturating_sub(run.baseline[0]),"visual_rebuild_delta":current[1].saturating_sub(run.baseline[1]),"snapshot_delta":current[2].saturating_sub(run.baseline[2]),"worker_completed_delta":current[3].saturating_sub(run.baseline[3]),"district_draw":atlas.district_cache.stats,"district_draw_current":atlas.district_draw_current&&atlas.map(),"tile_queue":QUEUE.load(Relaxed)});
     run.results.push(result);
     run.stage += 1;
     run.frame = 0;

@@ -694,6 +694,7 @@ pub fn planning_input(atlas:Res<Atlas>,mut plan:ResMut<Planning>,mut streets:Res
     if plan.draft.len()==2&&matches!(plan.tool,PlanTool::Bridge|PlanTool::Tunnel|PlanTool::Viaduct){complete(plan,streets);}
 }
 pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEditor>,mut gizmos:Gizmos,import:Res<ImportState>){
+    let _timer=crate::performance::planning_preview_timer();
     let v=|p:Vec2|Vec3::new(p.x,0.40,p.y);let c=Color::srgb(0.1,0.65,0.95);
     if (atlas.desk==Desk::Analytics || plan.stats_open) && plan.stats_tab==0 {
     for (i,node) in plan.network.anchors.iter().enumerate(){
@@ -732,7 +733,6 @@ pub fn preview_planning(atlas:Res<Atlas>,plan:Res<Planning>,streets:Res<StreetEd
         if plan.precision.measuring{points.extend(plan.hover);}
         for w in points.windows(2){projection::line(&mut gizmos,&import,v(w[0]),v(w[1]),Color::srgb(1.,0.4,0.1));}
     }
-    if plan.boundary.len()>=3{for i in 0..plan.boundary.len(){projection::line(&mut gizmos,&import,v(plan.boundary[i]),v(plan.boundary[(i+1)%plan.boundary.len()]),c);}}
     if plan.tool==PlanTool::None{return}
     if let Some(Pick::Parking(index))=plan.selected {
         if let Some(check)=plan.metrics.parking_access.get(index) {

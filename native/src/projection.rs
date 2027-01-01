@@ -46,6 +46,7 @@ pub fn project_city(
         Or<(With<StreetMesh>, With<PlanMesh>, With<CityGeometry>)>,
     >,
 ) {
+    let _timer=crate::performance::projection_timer();
     let key = (import.terrain_revision, import.origin);
     let changed = *last != Some(key);
     *last = Some(key);
@@ -199,6 +200,9 @@ fn road_crosses_crest() {
 }
 
 pub fn line(gizmos: &mut Gizmos, import: &ImportState, a: Vec3, b: Vec3, color: Color) {
+    sample_line(import,a,b,|a,b|gizmos.line(a,b,color));
+}
+pub(crate) fn sample_line(import:&ImportState,a:Vec3,b:Vec3,mut emit:impl FnMut(Vec3,Vec3)) {
     let steps = if import.terrain.has_grid() {
         (a.distance(b) / 4.).ceil().clamp(1., 2048.) as usize
     } else {
@@ -208,7 +212,7 @@ pub fn line(gizmos: &mut Gizmos, import: &ImportState, a: Vec3, b: Vec3, color: 
     let mut previous = lift(a);
     for i in 1..=steps {
         let next = lift(a.lerp(b, i as f32 / steps as f32));
-        gizmos.line(previous, next, color);
+        emit(previous,next);
         previous = next;
     }
 }

@@ -50,6 +50,7 @@ pub struct Atlas {
     pub locked: Option<Scale>,
     cache: Vec<AreaFill>,
     pub(crate) district_cache:super::districts::RenderCache,
+    pub(crate) district_draw_current:bool,
     road_map:RoadMapCache,
     area_screen:Option<(AreaView,egui::Mesh)>,
     last_wide_view:Option<ViewKey>,
@@ -281,7 +282,7 @@ impl Atlas {
         import: &ImportState,
         overlays: &[egui::Rect],
     ) {
-        let _map_timer=crate::performance::map_timer();
+        let _map_timer=crate::performance::map_timer();self.district_draw_current=false;
         if !self.map() {
             if !import.publishing { self.base.scene(ctx,import.origin,orbit.target.xz(),orbit.distance); }
             if import.link.attached() {
@@ -646,7 +647,7 @@ impl Atlas {
         if self.desk==Desk::Territory && plan.district_ui.open && plan.district_ui.wash>0{
             paint.rect_filled(clip,0.,egui::Color32::from_white_alpha((plan.district_ui.wash as f32*2.55) as u8));
         }
-        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){let _district_timer=crate::performance::district_timer();plan.draw_districts_cached(&paint,project,px,min,max,&mut self.district_cache);}
+        if self.desk==Desk::Territory || (!import.publishing && self.base.context) || (self.desk==Desk::Map&&plan.brief_open&&!self.access.open){self.district_draw_current=true;let _district_timer=crate::performance::district_timer();plan.draw_districts_cached(&paint,project,px,min,max,&mut self.district_cache);}
         let start = panel.min;
         let font = egui::FontId::proportional(12.);
         let north = compass.center();
