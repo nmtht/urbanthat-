@@ -43,7 +43,7 @@ fn input_basis(input:&Input)->Result<(e::Basis,String,usize),String>{
     let basis=e::Basis{year:2025,population:20875,female:11094,age_weights:[180,240,370,210],
         population_basis:provenance(POP_URL,"2025-01-01","20 875; городской 5523, сельский 15352; прежний район",false),
         sex_basis:provenance("https://doi.org/10.48612/tochno/settlements","ВПН-2021 → условное масштабирование 2025","ВПН 10369 мужчин, 11752 женщин; модельный итог 9781/11094 после городского/сельского масштабирования, не фактическая структура 2025",true),
-        age_basis:hypothesis("Условные возрастные веса 18/24/37/21%; внутри каждого интервала равные веса по однолетним когортам; точных однолетних данных района нет")};
+        age_basis:provenance("S5 · условные редактируемые возрастные предпосылки","2025, не наблюдение","Условные возрастные веса 18/24/37/21%; внутри каждого интервала равные веса по однолетним когортам; точных однолетних данных района нет",true)};
     let hash=sim::fingerprint(&(&basis,&found))?;
     Ok((basis,hash,found.len()))
 }
@@ -174,9 +174,18 @@ impl Panel{
         });
         ui.collapsing("A · условная жилищная программа",|ui|{field(ui,"Новые единицы/год",&mut self.settings.a_new_units,0..=100000);field(ui,"Выбытие единиц/год",&mut self.settings.a_retired,0..=100000);field(ui,"Выбыло жителей /1000",&mut self.settings.a_migration_out,0..=100);});
         ui.collapsing("B · условная программа занятости",|ui|{for i in 0..4{drag_i(ui,e::SECTORS[i],&mut self.settings.b_jobs_delta[i]);}field(ui,"Выбыло жителей /1000",&mut self.settings.b_migration_out,0..=100);});
-        if ui.button("Рассчитать Base / A / B").clicked()||(smoke&&self.snapshot.is_none()&&self.message.is_empty()){
-            match compute(&plan.simulation_input(streets),&self.settings){Ok(s)=>{self.year=s.settings.common.years as usize;self.snapshot=Some(s);self.key=Some(key);self.message="Готово. Исходный проект не изменён.".into();},Err(e)=>self.message=e}
+        // Like the other simulation smoke tests, wait for the production geometry
+        // rebuild. An early calculation can precede streets.revision increment.
+        let auto=smoke&&!plan.dirty&&!streets.dirty&&(self.snapshot.is_none()||self.key!=Some(key));
+        if ui.button("Рассчитать Base / A / B").clicked()||auto{
+            match compute(&plan.simulation_input(streets),&self.settings){
+                Ok(s)=>{self.year=s.settings.common.years as usize;self.snapshot=Some(s);self.key=Some(key);self.smoke_frames=0;self.message="Готово. Исходный проект не изменён.".into();
+                    if smoke{println!("S5_UI_READY / settled geometry");}
+                },
+                Err(e)=>{self.message=e;if smoke{eprintln!("S5 smoke calculation: {}",self.message);std::process::exit(1);}}
+            }
         }
+        if smoke&&self.key!=Some(key){ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
         ui.horizontal_wrapped(|ui|{
             if ui.button("Загрузить отдельный JSON S5").clicked(){if let Some(path)=dialog(parent).add_filter("JSON",&["json"]).pick_file(){match load(&path,&plan.simulation_input(streets)){Ok(s)=>{self.settings=s.settings.clone();self.year=s.settings.common.years as usize;self.snapshot=Some(s);self.key=Some(key);self.message="Снимок проверен повторным расчётом.".into();},Err(e)=>self.message=e}}}
             if self.key==Some(key)&&self.snapshot.as_ref().is_some_and(|s|s.settings==self.settings)&&ui.button("Сохранить JSON S5").clicked(){if let Some(path)=dialog(parent).add_filter("JSON",&["json"]).set_file_name("urbanthat-economy-s5.json").save_file(){self.message=match save(&path,self.snapshot.as_ref().unwrap()){Ok(())=>"Сохранён отдельный снимок.".into(),Err(e)=>e}}}
